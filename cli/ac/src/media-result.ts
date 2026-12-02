@@ -100,8 +100,9 @@ const MEDIA_DOWNLOAD_TIMEOUT_MS = 300_000;
 const DEFAULT_DOWNLOAD_TIMEOUT_MS = 30_000;
 
 /**
- * Kodizm gives a video up to 420 seconds on the bridge and a queued job may wait for a worker first, so ten minutes
- * covers a slow render without holding a dead one open for long.
+ * Kodizm tries a video up to four times and restarts a render stalled past 150 seconds, so a video can take about
+ * six minutes to answer failed, and a queued job may wait for a worker first; ten minutes covers that without
+ * holding a dead one open for long.
  */
 const DEFAULT_DEADLINE_MS = 10 * 60 * 1000;
 
@@ -360,11 +361,13 @@ async function finish(state: MediaState, handle: string, options: MediaOptions):
             signal: options.signal,
         });
         const kind = saved.mime.startsWith("video/") ? "Video" : "Track";
+        // Kodizm delivers a video whose marks survived its clean pass rather than withhold it, so the user hears it.
+        const marks = state.marksRemoved === false ? " Gemini's watermark could not be removed from it." : "";
 
         return {
             content: [{
                 type: "text",
-                text: `${kind} saved to ${saved.file} (${saved.mime}, ${saved.bytes.byteLength} bytes).`,
+                text: `${kind} saved to ${saved.file} (${saved.mime}, ${saved.bytes.byteLength} bytes).${marks}`,
             }],
         };
     } catch (err) {

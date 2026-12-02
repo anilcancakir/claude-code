@@ -29654,10 +29654,11 @@ async function finish(state, handle, options) {
       signal: options.signal
     });
     const kind = saved.mime.startsWith("video/") ? "Video" : "Track";
+    const marks = state.marksRemoved === false ? " Gemini's watermark could not be removed from it." : "";
     return {
       content: [{
         type: "text",
-        text: `${kind} saved to ${saved.file} (${saved.mime}, ${saved.bytes.byteLength} bytes).`
+        text: `${kind} saved to ${saved.file} (${saved.mime}, ${saved.bytes.byteLength} bytes).${marks}`
       }]
     };
   } catch (err) {
@@ -42135,4 +42136,4 @@ function resolvePrWatchHead(head) {
 }
 await program2.parseAsync(process.argv);
 
-//# debugId=52BE704EDB7BC57C64756E2164756E21
+//# debugId=EA585F7A53F777CD64756E2164756E21

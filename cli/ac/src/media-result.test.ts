@@ -169,6 +169,25 @@ test("generateMedia waits longer between polls for a video than for a track", as
 
     expect(time.slept).toEqual([15_000]);
     expect(textOf(result)).toMatch(/saved to \S+\.mp4 \(video\/mp4, 12 bytes\)/);
+    expect(textOf(result)).not.toContain("watermark");
+});
+
+test("collectMedia delivers a video whose marks could not be removed and says so", async () => {
+    const remote = scripted([
+        state({
+            status: "done",
+            handle: "v-2",
+            url: linkTo("/clip.mp4"),
+            mime: "video/mp4",
+            bytes: 12,
+            marks_removed: false,
+        }),
+    ]);
+
+    const result = await collectMedia(remote, "v-2", { directory, ...clock() });
+
+    expect(result.isError).toBeUndefined();
+    expect(textOf(result)).toMatch(/saved to \S+\.mp4 \(video\/mp4, 12 bytes\)\. Gemini's watermark could not be removed/);
 });
 
 test("generateMedia passes a refusal through and never polls", async () => {
