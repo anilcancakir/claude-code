@@ -2,7 +2,7 @@
 name: plan
 description: "Plan a change: research in parallel, ask only the decisions the user must make, write a tiered plan. Writes no code. Use only when the user asks for a written plan, runs /ac/plan, or passes a .ac/tasks/*.yaml file. Request text: [--auto] [--lane] [--slug <s>] [--revise] <topic description | .ac/tasks/*.yaml>."
 ---
-<!-- ported-from: plugins/ac/skills/plan/SKILL.md sha256:38ce49b692d6c3d8aef75a1f208d594d6ce7144d30750aba45269c444d69b784 -->
+<!-- ported-from: plugins/ac/skills/plan/SKILL.md sha256:19f46f09642386fc848090419e33ea056b514d1c9194a2c258be4a8358d01daa -->
 
 # /ac/plan
 

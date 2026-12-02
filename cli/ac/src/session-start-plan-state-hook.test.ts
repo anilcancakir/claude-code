@@ -247,3 +247,110 @@ test("a resumed coordinator run carries no compaction guidance", () => {
     expect(text).not.toContain("5,000");
     expect(text).not.toContain("the ac:coordinate body");
 });
+
+// ac:flow keeps .ac/state/flow.json while a run lives. The hook injects the run's header, and the
+// plan itself on compact, only for the owning session, inside 24 hours, with a readable plan.
+const FLOW_SLUG = "tidy-hooks";
+const FLOW_PLAN = `.ac/flow/${FLOW_SLUG}/plan.md`;
+const FLOW_HEADER = `Active ac:flow run ${FLOW_SLUG}: plan at ${FLOW_PLAN}; re-read it before acting, continue at the first slice whose Status is not done, unless the user has moved on since (then delete .ac/state/flow.json).`;
+
+function utc(hoursAgo: number): string {
+    return new Date(Date.now() - hoursAgo * 3600 * 1000).toISOString().replace(/\.\d{3}Z$/, "Z");
+}
+
+function writeFlow(fields: Record<string, unknown> = {}, planBody: string | null = "# Flow plan\n\nSLICE-ONE-MARKER\n"): void {
+    writeFileSync(
+        join(project, ".ac", "state", "flow.json"),
+        JSON.stringify({ slug: FLOW_SLUG, session_id: SESSION, started_at: utc(1), plan: FLOW_PLAN, ...fields }),
+    );
+
+    if (planBody !== null) {
+        mkdirSync(join(project, ".ac", "flow", FLOW_SLUG), { recursive: true });
+        writeFileSync(join(project, FLOW_PLAN), planBody);
+    }
+}
+
+test("a fresh flow marker this session owns adds the header and, on compact, the plan", () => {
+    writeFlow();
+
+    const text = context(runHook(SESSION, "compact"));
+
+    expect(text).toContain(FLOW_HEADER);
+    expect(text).toContain("SLICE-ONE-MARKER");
+});
+
+test("on startup and resume a flow run adds the header without the plan content", () => {
+    writeFlow();
+
+    for (const source of ["startup", "resume"]) {
+        const text = context(runHook(SESSION, source));
+
+        expect(text).toContain(FLOW_HEADER);
+        expect(text).not.toContain("SLICE-ONE-MARKER");
+    }
+});
+
+test("a flow plan over 6000 characters is cut with a note", () => {
+    writeFlow({}, `START\n${"x".repeat(7000)}\nEND-OF-PLAN\n`);
+
+    const text = context(runHook(SESSION, "compact"));
+
+    expect(text).toContain("START");
+    expect(text).not.toContain("END-OF-PLAN");
+    expect(text).toContain("cut at 6000 characters");
+});
+
+test("a flow run stands beside a plan block and a coordinator note", () => {
+    writePlan();
+    writeCoordinateMarker();
+    writeFlow();
+
+    const text = context(runHook());
+
+    expect(text).toContain("Active plan: demo-plan");
+    expect(text).toContain("ship-auth");
+    expect(text).toContain(FLOW_HEADER);
+});
+
+test("a flow marker of another session, 25 hours old, malformed or without a plan injects nothing", () => {
+    writeFlow({ session_id: "sess-other" });
+    expect(runHook(SESSION, "compact")).toBe("");
+
+    writeFlow({ started_at: utc(25) });
+    expect(runHook(SESSION, "compact")).toBe("");
+
+    writeFlow({ started_at: "yesterday" });
+    expect(runHook(SESSION, "compact")).toBe("");
+
+    writeFileSync(join(project, ".ac", "state", "flow.json"), "{not json");
+    expect(runHook(SESSION, "compact")).toBe("");
+
+    writeFlow({}, null);
+    rmSync(join(project, ".ac", "flow"), { recursive: true, force: true });
+    expect(runHook(SESSION, "compact")).toBe("");
+});
+
+test("a flow plan path that leaves the project is not read", () => {
+    writeFlow({ plan: "../../etc/passwd" });
+
+    expect(runHook(SESSION, "compact")).toBe("");
+});
+
+test("a cwd that holds only flow.json is accepted as the project dir", () => {
+    const bare = join(root, "bare");
+    mkdirSync(join(bare, ".ac", "state"), { recursive: true });
+    mkdirSync(join(bare, ".ac", "flow", FLOW_SLUG), { recursive: true });
+    writeFileSync(join(bare, FLOW_PLAN), "# Flow plan\n");
+    writeFileSync(
+        join(bare, ".ac", "state", "flow.json"),
+        JSON.stringify({ slug: FLOW_SLUG, session_id: SESSION, started_at: utc(1), plan: FLOW_PLAN }),
+    );
+
+    const result = Bun.spawnSync(["sh", HOOK], {
+        stdin: Buffer.from(JSON.stringify({ session_id: SESSION, cwd: bare, source: "resume" })),
+        env: { ...process.env, CLAUDE_PROJECT_DIR: join(root, "elsewhere") },
+    });
+
+    expect(result.exitCode).toBe(0);
+    expect(context(result.stdout.toString())).toContain(FLOW_HEADER);
+});

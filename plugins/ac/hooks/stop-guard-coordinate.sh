@@ -114,6 +114,13 @@ if [ -f "$qw_lib" ]; then
     qw_active "$hook_session" "$transcript_path" && exit 0
 fi
 
+# 5a'. A scheduled checkpoint compacts the session after this turn and resumes it, so ending the turn
+#      is what the model was asked to do (lib/checkpoint-pending.sh).
+if [ -r "$(dirname "$0")/lib/checkpoint-pending.sh" ]; then
+    . "$(dirname "$0")/lib/checkpoint-pending.sh"
+    ac_checkpoint_pending "$transcript_path" && exit 0
+fi
+
 # 5b. Status lines. The skill asks every turn end for three lines read off state.json and the marker; a Sonnet
 #     coordinator measured on 2026-10-27 dropped the phase from every one, so the owner could not tell an
 #     integration from a dispatch. Checked once per prompt (`stop_hook_active` false), whatever is running, and

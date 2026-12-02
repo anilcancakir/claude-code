@@ -276,3 +276,27 @@ test("a marker owned by another session is never blocked on", () => {
 
     expectAllow(runGuard());
 });
+
+test("a scheduled checkpoint at the end of the transcript lets a blocked stop through", () => {
+    mkdirSync(join(project, ".ac", "auto", SLUG), { recursive: true });
+    writeAutoMarker({ source: "new" });
+    const transcript = join(root, "session.jsonl");
+    const result = (text: string) =>
+        JSON.stringify({
+            type: "user",
+            message: { role: "user", content: [{ type: "tool_result", tool_use_id: "toolu_cp", content: text }] },
+        });
+    const call = JSON.stringify({
+        type: "assistant",
+        message: {
+            role: "assistant",
+            content: [{ type: "tool_use", id: "toolu_cp", name: "mcp__ac-checkpoint__checkpoint", input: {} }],
+        },
+    });
+
+    writeFileSync(transcript, `${call}\n${result("Checkpoint not now: a worker is running.")}\n`);
+    blockReason(runGuard(SESSION, { transcript_path: transcript }));
+
+    writeFileSync(transcript, `${call}\n${result("Checkpoint scheduled: compacts after this turn.")}\n`);
+    expectAllow(runGuard(SESSION, { transcript_path: transcript }));
+});

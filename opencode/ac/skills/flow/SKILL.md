@@ -2,11 +2,11 @@
 name: flow
 description: "Run a medium or large request on the main thread: parallel research, interview, build in slices, oracle review. Use before building anything that touches several files, an unfamiliar area or an open behaviour choice; not for a one-file change or an explicit /ac/plan."
 ---
-<!-- ported-from: plugins/ac/skills/flow/SKILL.md sha256:4b140343f8cd963ef39eca63978bb29e2a25588c6a01a3cb403dba231e8bac75 -->
+<!-- ported-from: plugins/ac/skills/flow/SKILL.md sha256:e68f8cc10a59e0c0816780a2d4a938e8845b7ced5669f1ef5bcb477cf6478161 -->
 
 # flow
 
-The default build flow for a request the working rules sized M or L. You stay on the main thread: research runs on cheap subagents, the user settles what only they can, you build (L: through tiered workers), and one `ac/oracle` reviews the result. No plan file is written. `/ac/plan` and `/ac/coordinate` start only when the user asks for them.
+The default build flow for a request the working rules sized M or L. You stay on the main thread: research runs on cheap subagents, the user settles what only they can, you build (L: through tiered workers), and one `ac/oracle` reviews the result. A short plan file under `.ac/flow/` carries the run across a compaction; it is yours, not the workers'. `/ac/plan` and `/ac/coordinate` start only when the user asks for them.
 
 ## Standing rules
 
@@ -54,12 +54,14 @@ Answer from the code and the research first; ask only a preference, a priority, 
 
 ## 4. Build
 
+Before the first edit, write `.ac/flow/<YYYY-MM-DD>-<short-slug>/plan.md` (the slug is fixed for the run): the success check on one line, one line per interview decision or assumed default, then the steps (M) or the slice table (L) with a `Status` (`open`, `running`, `done`, `blocked`) column. Update a row as it changes, keep it under about 60 lines, and re-read it after a compaction before acting.
+
 M: implement it yourself, in the order that keeps each step verifiable.
 
-L: write the slice table in your reply; it is also the progress list. Mark a row as it lands.
+L: write the slice table in your reply too; it is the user's progress list. Mark a row as it lands, in the reply and in the plan.
 
-| # | Goal | Files | After | Tier | Done when |
-|---|------|-------|-------|------|-----------|
+| # | Goal | Files | After | Tier | Done when | Status |
+|---|------|-------|-------|------|-----------|--------|
 
 - Files are disjoint across slices that run together. Two slices that touch one file are one slice, or run in order.
 - Tier: the lowest that fits the slice, from the table in `references/worker-brief.md`.

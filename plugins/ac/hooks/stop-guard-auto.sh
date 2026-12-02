@@ -162,6 +162,13 @@ if [ -f "$qw_lib" ]; then
     qw_active "$hook_session" "$transcript_path" && exit 0
 fi
 
+# 3a'. A scheduled checkpoint compacts the session after this turn and resumes it, so ending the turn
+#      is what the model was asked to do (lib/checkpoint-pending.sh).
+if [ -r "$(dirname "$0")/lib/checkpoint-pending.sh" ]; then
+    . "$(dirname "$0")/lib/checkpoint-pending.sh"
+    ac_checkpoint_pending "$transcript_path" && exit 0
+fi
+
 # 3b. Work in flight that will wake the session (a background worker, a monitor, a finite shell):
 #     ending the turn is how the run waits for it, so allow the stop without spending budget.
 #     stop-guard.sh carries the measurement behind this; lib/wake-count.jq decides what counts.

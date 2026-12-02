@@ -120,6 +120,13 @@ if [ -f "$qw_lib" ]; then
     qw_active "$hook_session" "$transcript_path" && exit 0
 fi
 
+# 3a'. A scheduled checkpoint compacts the session after this turn and resumes it, so ending the turn
+#      is what the model was asked to do (lib/checkpoint-pending.sh).
+if [ -r "$(dirname "$0")/lib/checkpoint-pending.sh" ]; then
+    . "$(dirname "$0")/lib/checkpoint-pending.sh"
+    ac_checkpoint_pending "$transcript_path" && exit 0
+fi
+
 # 3b. Work in flight that will wake the session. A wave's workers run with run_in_background, and
 #     each completion arrives as a task-notification that starts the next turn, so ending the turn
 #     is how the orchestrator waits for them. Blocking that stop is what made runs poll evidence

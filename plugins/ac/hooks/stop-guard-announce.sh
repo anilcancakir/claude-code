@@ -108,6 +108,13 @@ if [ -f "$qw_lib" ]; then
     qw_active "$session_id" "$transcript_path" && exit 0
 fi
 
+# A scheduled checkpoint compacts the session after this turn and resumes it, so ending the turn is
+# what the model was asked to do (lib/checkpoint-pending.sh).
+if [ -r "$(dirname "$0")/lib/checkpoint-pending.sh" ]; then
+    . "$(dirname "$0")/lib/checkpoint-pending.sh"
+    ac_checkpoint_pending "$transcript_path" && exit 0
+fi
+
 # Something already armed will wake the session; ending the turn is correct. A long-lived shell
 # (a dev server, a mock) is not counted: it never finishes, so it wakes nothing, and counting it
 # switched this guard off for as long as one ran. lib/wake-count.jq decides; a jq failure allows.

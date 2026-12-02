@@ -6,18 +6,21 @@ when_to_use: "Use before building anything that touches several files, an unfami
 
 # ac:flow
 
-The default build flow for a request the working rules sized M or L. You stay on the main thread: research runs on cheap subagents, the user settles what only they can, you build (L: through tiered workers), and one `ac:oracle` reviews the result. No plan file is written. `/ac:plan` and `/ac:coordinate` start only when the user asks for them.
+The default build flow for a request the working rules sized M or L. You stay on the main thread: research runs on cheap subagents, the user settles what only they can, you build (L: through tiered workers), and one `ac:oracle` reviews the result. A short plan file under `.ac/flow/` carries the run across a compaction; it is yours, not the workers'. `/ac:plan` and `/ac:coordinate` start only when the user asks for them.
+
+Arguments `resume <slug>`: the session compacted at a checkpoint. Read `.ac/flow/<slug>/plan.md` and continue at the first slice whose Status is not `done`, in the phase the plan shows.
 
 ## Standing rules
 
 These hold for the whole run and sit before the procedure so a compaction keeps them.
 
 - Sizes are the working rules' S, M and L. Between two sizes take the larger; when research changes the picture, resize and say so in one line.
-- Spend. Research runs on `ac:explore` (this repository) and `ac:librarian` (anything external), building on `ac:plan-worker-*`, review on `ac:oracle`. Never `general-purpose`: it inherits this session's model and effort, which makes it the costliest way to run a slice.
+- Spend. Research runs on `ac:explore` (this repository) and `ac:librarian` (anything external), building on `ac:plan-worker-*`, review on `ac:oracle`. Never `general-purpose`: it inherits this session's model and effort, which makes it the costliest way to run a slice. Never fork a slice (`subagent_type: "fork"`) either: a fork re-reads the whole main context on every call, which at the context a build reaches costs about three times a fresh worker; a hook denies it above 150k tokens.
 - One message per fan-out. Every independent Agent call of a phase goes out together. Each brief names one angle; two angles are two briefs.
 - Interactive sessions run every subagent in the background. After a fan-out, end the turn with a one-line status and continue on the notification. Do not poll, sleep, or read an output file.
 - A subagent report is a claim. Open what it cites before it changes a decision.
 - The review in phase 6 is the only reviewer. Do not spawn an agent to re-check your own work.
+- A run that stops short of phase 7 (the user redirects or takes over, a blocker ends it, it shrinks to S) deletes `.ac/state/flow.json` (`rm -f`) before anything else, because while the marker lives every compaction tells the session to resume this plan.
 - Ceiling. More than six slices, or work that will not finish in this sitting: stop before phase 4 and ask once with `AskUserQuestion` whether to continue here or to hand the work to `/ac:plan` or `/ac:coordinate`. Do not invoke either yourself.
 
 ## 1. Size and success check
@@ -52,18 +55,25 @@ Answer from the code and the research first; ask only a preference, a priority, 
 
 ## 4. Build
 
+Before the first edit, `Write` two files; the slug is fixed for the run:
+
+- `.ac/flow/<YYYY-MM-DD>-<short-slug>/plan.md`: the success check on one line, one line per interview decision or assumed default, then the steps (M) or the slice table (L) with a `Status` (`open`, `running`, `done`, `blocked`) and a `Worker` (agent id) column. Update a row with `Edit` as it changes. Keep it under about 60 lines: it is re-read after a compaction, so it holds state, not prose.
+- `.ac/state/flow.json`: `{"slug": "<slug>", "session_id": "${CLAUDE_SESSION_ID}", "started_at": "<date -u +%Y-%m-%dT%H:%M:%SZ>", "plan": ".ac/flow/<slug>/plan.md"}`. The session-start hook injects the plan after a compaction while this marker lives.
+
 M: implement it yourself, in the order that keeps each step verifiable.
 
-L: write the slice table in your reply; it is also the progress list. Mark a row as it lands.
+L: write the slice table in your reply too; it is the user's progress list. Mark a row as it lands, in the reply and in the plan.
 
-| # | Goal | Files | After | Tier | Done when |
-|---|------|-------|-------|------|-----------|
+| # | Goal | Files | After | Tier | Done when | Status | Worker |
+|---|------|-------|-------|------|-----------|--------|--------|
 
 - Files are disjoint across slices that run together. Two slices that touch one file are one slice, or run in order.
 - Tier: the lowest that fits the slice, from the table in `${CLAUDE_SKILL_DIR}/references/worker-brief.md`.
 - Dispatch each ready wave (slices whose `After` is met, files disjoint) as `ac:plan-worker-<tier>` calls, at most three at once, with the brief from `${CLAUDE_SKILL_DIR}/references/worker-brief.md`. Fill every section; a worker never opens anything you did not put in the brief.
 - After a wave: compare `git diff --stat` with the slice file lists. A hunk no worker claimed, or a file outside a list, is yours to fix or revert. Then run, once for the wave and in parallel, the per-file checks on the wave's touched files, their related tests and one project-wide static analysis; never the full suite here (`${CLAUDE_PLUGIN_ROOT}/references/verification.md`).
+- Continue, do not respawn, when a ready slice depends on a finished worker's slice, touches the same files and fits the same tier: `SendMessage` that worker right after its report, while its prompt cache (five minutes) is warm. The message carries the slice's Goal, Files, Done when and test directive, and names each constraint of the earlier brief that no longer holds. Spawn fresh instead when the report showed confusion or the worker's context passed about 150k tokens. Measured: a continued worker did a dependent slice for half the cost of a fresh spawn.
 - Fix remediation yourself. Re-spawn a worker only for a `[BRIEFING GAP]` (repair the brief) or a tier mismatch (one tier up).
+- Checkpoint at a wave boundary, once the wave is verified, the plan is updated and no agent runs. `ToolSearch` `select:mcp__ac-checkpoint__checkpoint`; when it finds nothing the mod is not installed, so carry on. Otherwise call it with `resume: "/ac:flow resume <slug>"` and `instructions` in four parts: progress and decisions, constraints and user preferences, next steps, critical references (the plan path, open worker ids). On a result starting `Checkpoint scheduled:` end the turn with one line; the session compacts and resumes itself. Any other result: carry on in this turn.
 - Records: after each wave, append to `.ac/flow/<YYYY-MM-DD>-<short-slug>/wisdom.md` (create it on the first record; the slug is fixed for the run): `[REMEDIATION] Step <slice#> <tier>: <what you fixed>` for each fix you made to a worker's output, and `[RETRY] Step <slice#> <tier>: rung <n>, <cause>` for each re-spawn, with the tier of the worker that failed. Write nothing when there was none. `ac plan-stats` reads these lines to compare what each tier costs in fixes.
 
 ## 5. Verify
@@ -76,7 +86,7 @@ In a project whose `CLAUDE.md` has a `## Verification gate: ci` section, on a ru
 
 ## 7. Report
 
-Result first: what changed, what the review found and what you did about it, the defaults you assumed, and what stayed unverified. When user-facing work landed, name `/ac:qa` as the next step. When the run settled a convention every later session must follow, or changed the architecture, name the file it belongs in and its writer (`ac:claude-md-rules-creator`, `ac:architecture-md-writer`, `ac:design-md-writer`, `ac:project-md-writer`) instead of writing it unasked.
+Delete `.ac/state/flow.json` (`rm -f`) first, so a later compaction does not inject a finished plan. Result first: what changed, what the review found and what you did about it, the defaults you assumed, and what stayed unverified. When user-facing work landed, name `/ac:qa` as the next step. When the run settled a convention every later session must follow, or changed the architecture, name the file it belongs in and its writer (`ac:claude-md-rules-creator`, `ac:architecture-md-writer`, `ac:design-md-writer`, `ac:project-md-writer`) instead of writing it unasked.
 
 ## References
 

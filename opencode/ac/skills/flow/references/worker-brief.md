@@ -1,7 +1,7 @@
-<!-- ported-from: plugins/ac/skills/flow/references/worker-brief.md sha256:fd5d8cc0828f2414069a9335d83f88b7c4feafa96276926fdc8355650498b3bf -->
+<!-- ported-from: plugins/ac/skills/flow/references/worker-brief.md sha256:1d1be843127eb345fb6fb5b0ffdaf6367952dd9f14614cb23145916aae9adbf2 -->
 # Worker briefing for flow
 
-The briefing passed to `ac/plan-worker-quick`, `-junior`, `-junior-high` and `-senior` when the `flow` skill builds a slice. It is the six-section shape the worker bodies expect (the same one `/ac/execute` sends), cut down to what a slice has: there is no plan file, so nothing is copied from one. A worker reads only this briefing, so a missing fact is a `[BRIEFING GAP]` and a wasted spawn.
+The briefing passed to `ac/plan-worker-quick`, `-junior`, `-junior-high` and `-senior` when the `flow` skill builds a slice. It is the six-section shape the worker bodies expect (the same one `/ac/execute` sends), cut down to what a slice has: the run's `plan.md` is the orchestrator's state, not the worker's, so the worker never reads it. A worker reads only this briefing, so a missing fact is a `[BRIEFING GAP]` and a wasted spawn.
 
 Section names stay as written; the worker bodies refer to them by name. Write the Description once per slice from its goal and the research. Copy Files and Done when from the slice table without paraphrase, because a paraphrase can invert what is in or out of scope.
 
@@ -28,7 +28,7 @@ Standard toolset; no additional tools required.
 
 ## 4. MUST DO
 
-- There is no plan file. Everything you need is in this briefing; if something is missing, stop and report `[BRIEFING GAP]` with the missing block.
+- You get no plan file. Everything you need is in this briefing; if something is missing, stop and report `[BRIEFING GAP]` with the missing block.
 - Follow the project instructions (AGENTS.md and the project's CLAUDE.md files, already in your context).
 - <test directive, one of: "Write the failing test first, confirm it fails for the right reason, then implement" (a bug fix, or when the project instructions ask for TDD) | "Write a test for the behaviour after you implement it" (new behaviour in a surface that has a test suite) | omit when the slice has no testable behaviour>
 - Stop on an internal contradiction: if Description, Done when or QA cannot be met without breaking a Must NOT or a guardrail below, stop and report `[CONTRADICTION]` under Issues.

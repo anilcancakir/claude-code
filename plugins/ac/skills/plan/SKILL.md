@@ -574,8 +574,14 @@ the file is right, since it survives a compaction.
 
 When `LANE_MODE = true`, skip this chain whatever `AUTO_MODE` holds; the coordinator runs execute.
 
-When `AUTO_MODE = true` and `LANE_MODE = false`, do not end the turn after the summary. Emit one line naming the handoff, then invoke the
-`ac:execute` skill with `skill: "ac:execute"` and `args: "<slug> --auto"`, and keep going in the same turn until
-execute reaches its own terminal state or a BLOCKER halts it.
+When `AUTO_MODE = true` and `LANE_MODE = false`, do not end the turn after the summary. Emit one line naming the handoff.
+Then offer the context a checkpoint, because planning filled it with research execute does not need:
+`ToolSearch` `select:mcp__ac-checkpoint__checkpoint`, and when it finds the tool, call it with
+`resume: "/ac:execute <slug> --auto"` and `instructions` in four parts: progress and decisions, constraints and user
+preferences, next steps, critical references (`PLAN_PATH`, the auto marker). On a result starting
+`Checkpoint scheduled:` end the turn with that one line; the session compacts and the mod starts execute. When the
+tool is absent or answers anything else, invoke the `ac:execute` skill with `skill: "ac:execute"` and
+`args: "<slug> --auto"`, and keep going in the same turn until execute reaches its own terminal state or a BLOCKER
+halts it.
 
 When `AUTO_MODE = false`, end the turn after the summary. The user reviews the plan and runs execute themselves.

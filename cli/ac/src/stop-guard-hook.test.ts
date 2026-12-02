@@ -48,7 +48,11 @@ interface Block {
     systemMessage: string;
 }
 
-function runGuard(session: string = SESSION, env: Record<string, string> = {}): HookResult {
+function runGuard(
+    session: string = SESSION,
+    env: Record<string, string> = {},
+    extra: Record<string, unknown> = {},
+): HookResult {
     const stdin = JSON.stringify({
         hook_event_name: "Stop",
         session_id: session,
@@ -56,6 +60,7 @@ function runGuard(session: string = SESSION, env: Record<string, string> = {}): 
         transcript_path: "",
         stop_hook_active: false,
         background_tasks: [],
+        ...extra,
     });
     const result = Bun.spawnSync(["sh", HOOK], {
         stdin: Buffer.from(stdin),
@@ -190,4 +195,27 @@ test("a marker file whose name is not a plain slug is ignored", () => {
     );
 
     expectAllow(runGuard());
+});
+
+test("a scheduled checkpoint at the end of the transcript lets a blocked stop through", () => {
+    seedRun("demo");
+    const transcript = join(root, "session.jsonl");
+    const result = (text: string) =>
+        JSON.stringify({
+            type: "user",
+            message: { role: "user", content: [{ type: "tool_result", tool_use_id: "toolu_cp", content: text }] },
+        });
+    const call = JSON.stringify({
+        type: "assistant",
+        message: {
+            role: "assistant",
+            content: [{ type: "tool_use", id: "toolu_cp", name: "mcp__ac-checkpoint__checkpoint", input: {} }],
+        },
+    });
+
+    writeFileSync(transcript, `${call}\n${result("No checkpoint needed: small context.")}\n`);
+    block(runGuard(SESSION, {}, { transcript_path: transcript }));
+
+    writeFileSync(transcript, `${call}\n${result("Checkpoint scheduled: compacts after this turn.")}\n`);
+    expectAllow(runGuard(SESSION, {}, { transcript_path: transcript }));
 });

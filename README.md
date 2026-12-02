@@ -46,7 +46,7 @@ Then describe what you want. `/ac:install` is optional and interactive: it write
 
 ## What you get
 
-- **A default flow that asks little.** `ac:flow` runs any medium or large request on the main thread: parallel research, an interview scaled to the size, slices on tiered workers, one review. It writes no plan file.
+- **A default flow that asks little.** `ac:flow` runs any medium or large request on the main thread: parallel research, an interview scaled to the size, slices on tiered workers, one review. It keeps a short plan file for itself so a compaction loses nothing, and continues a finished worker for a dependent slice instead of spawning a new one.
 - **A plan on disk when you want a document.** `/ac:plan` researches, interviews you for the decisions only you can make, has an adversarial reviewer read the plan cold, and writes a wave-and-step plan with a model tier on every step. `/ac:execute` runs it wave by wave with a commit per wave.
 - **Work that finishes while you are away.** `/ac:auto` carries the run already under way to its end, logs every choice it made for you, and stops at a read-only verifier.
 - **Requests too big for one plan.** `/ac:coordinate` splits a request into bundles and runs each in its own git worktree.
@@ -97,7 +97,7 @@ The same workflow runs on [opencode](https://opencode.ai): eight commands, thirt
 
 | Skill | What it does |
 |-------|--------------|
-| `/ac:flow` | The default build flow for a medium or large request: parallel research on cheap agents, an interview for what blocks, slices built on the worker tiers, one `ac:oracle` review. Writes no plan file. The working rules start it; you can also type it. |
+| `/ac:flow` | The default build flow for a medium or large request: parallel research on cheap agents, an interview for what blocks, slices built on the worker tiers, one `ac:oracle` review. Keeps a short `.ac/flow/<slug>/plan.md` that survives a compaction. The working rules start it; you can also type it. |
 | `/ac:plan` | Parallel research, an intent interview, a reuse and efficiency audit, then a tier-assigned plan at `.ac/plans/<slug>/plan.md`. Starts only when you ask for a written plan. |
 | `/ac:execute` | Runs an approved plan wave by wave with layered verification and a checkpoint commit per wave, closing with one code review and, when the plan asks for one, a QA pass. |
 | `/ac:auto` | Away mode: carries the run already going (a coordinate run, a plan, an execute run, ad-hoc work) to its end without asking you anything, or starts a new one from the request, against completion criteria frozen under a hash, then gates the result with a read-only verifier. Pushes, merges or deploys only what you named. |
@@ -132,6 +132,8 @@ Eight further skills write and audit the files Claude reads: `ac:skill-creator`,
 
 `ac-lsp` runs language servers for Dart, PHP, TypeScript and JavaScript, Python, Go, Swift and HTML through a small proxy that keeps each server in step with the disk, drops the hints and missing-dependency errors an agent cannot act on, and stops a server that has been idle for ten minutes until it is needed again. Claude Code tells a language server only about its own Edit and Write changes, so without it an edit from Bash, git, a formatter or another session leaves the server analysing old content. Intelephense also skips `build/` and `.claude/worktrees/`, so indexing finishes in Flutter monorepos. Disable the stock plugins for those languages first (the list is in the plugin README), then `/plugin install ac-lsp@ac`; [`plugins/ac-lsp/README.md`](plugins/ac-lsp/README.md) has the details and the per-project override.
 
+`ac-checkpoint` lets a run compact itself at a safe point. Claude cannot run `/compact`, so a long `ac:plan` or `ac:flow` run used to carry its research into the build and pay for it on every turn. With this mod installed, `ac:plan` in auto mode and `ac:flow` between waves call its `checkpoint` tool: when the context is over 500k tokens and no agent is running, the session compacts after the turn and starts the next step by itself. Without it, the skills carry on as before. `/plugin install ac-checkpoint@ac`; [`plugins/ac-checkpoint/README.md`](plugins/ac-checkpoint/README.md) has the tool contract.
+
 ## Repository layout
 
 ```
@@ -139,6 +141,7 @@ plugins/ac/          The plugin: skills, agents, hooks, output styles, reference
 plugins/ac/docs/     Human-facing guides, such as the hook list and the iTerm2 terminal setup.
 plugins/ac/cli/      Bundled MCP runtime (ac.js), built from cli/ac/.
 plugins/ac-lsp/      Eight language servers behind a disk-sync proxy (bin/ built from cli/ac/).
+plugins/ac-checkpoint/  A Claude Code mod: the checkpoint tool that compacts and resumes a run.
 cli/ac/              CLI source, TypeScript on Bun.
 .claude-plugin/      Marketplace manifest.
 ```

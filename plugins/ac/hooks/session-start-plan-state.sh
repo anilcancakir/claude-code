@@ -19,6 +19,10 @@
 # block, and stands alone when no plan is in progress. On the compact source those coordinator
 # lines also state the 5,000-token retention for the ac:coordinate body.
 #
+# An ac:flow run whose marker .ac/state/flow.json this session owns (under 24 hours old, plan file
+# readable) adds one header line naming the plan, and on the compact source the plan itself, capped
+# at 6,000 characters, since after a compaction the plan is the record of which slice comes next.
+#
 # Advisory only: prints nothing and exits 0 on any error or when no plan is in progress, so
 # a broken scan never blocks a session start.
 
@@ -38,7 +42,8 @@ payload_dir="$(printf '%s' "$input" | jq -r '.cwd // empty' 2>/dev/null)"
 project_dir=""
 for _cand in "$payload_dir" "${CLAUDE_PROJECT_DIR:-}"; do
     [ -n "$_cand" ] || continue
-    if [ -e "$_cand/.ac/plans" ] || [ -e "$_cand/.ac/state/active-coordinate.json" ]; then
+    if [ -e "$_cand/.ac/plans" ] || [ -e "$_cand/.ac/state/active-coordinate.json" ] \
+        || [ -e "$_cand/.ac/state/flow.json" ]; then
         project_dir="$_cand"
         break
     fi
@@ -65,6 +70,29 @@ if [ -n "$hook_session" ] && [ -f "$coord_marker" ] && jq -e . "$coord_marker" >
     fi
 fi
 
+# 0b. A live ac:flow run this session owns. The marker is trusted only while its session_id is ours,
+#     its started_at is under 24 hours old and its plan file is readable inside the project
+#     (lib/flow-marker.sh decides, so the PreCompact hook agrees); the plan content itself follows
+#     on the compact source only, because after a compaction the plan is the one record of which
+#     slice comes next. An unreadable lib means no flow note.
+flow_note=""
+flow_lib="$(dirname "$0")/lib/flow-marker.sh"
+if [ -r "$flow_lib" ]; then
+    . "$flow_lib"
+    if flow_marker_run "$project_dir" "$hook_session"; then
+        flow_note="Active ac:flow run $FLOW_RUN_SLUG: plan at $FLOW_RUN_PLAN; re-read it before acting, \
+continue at the first slice whose Status is not done, unless the user has moved on since (then delete .ac/state/flow.json)."
+        if [ "$source_kind" = "compact" ]; then
+            flow_text="$(jq -Rrs 'if length > 6000
+                then .[:6000] + "\n[plan cut at 6000 characters; read the file for the rest]" else . end' \
+                "$project_dir/$FLOW_RUN_PLAN" 2>/dev/null)"
+            [ -n "$flow_text" ] && flow_note="$flow_note
+Plan content ($FLOW_RUN_PLAN):
+$flow_text"
+        fi
+    fi
+fi
+
 emit() {
     jq -cn --arg c "$1" '{
       hookSpecificOutput: {
@@ -75,10 +103,13 @@ emit() {
     exit 0
 }
 
-# Where there is no plan to report, the coordinator note is all there is.
+# Where there is no plan to report, the coordinator and flow notes are all there is.
 exit_without_plan() {
     [ -n "$coord_note" ] && emit "ac coordinator state for this repository:
-$coord_note"
+$coord_note${flow_note:+
+$flow_note}"
+    [ -n "$flow_note" ] && emit "ac:flow state for this repository:
+$flow_note"
     exit 0
 }
 
@@ -162,5 +193,7 @@ fi
 
 [ -n "$coord_note" ] && context="$context
 $coord_note"
+[ -n "$flow_note" ] && context="$context
+$flow_note"
 
 emit "$context"

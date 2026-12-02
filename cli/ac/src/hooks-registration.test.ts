@@ -86,6 +86,24 @@ test("the iTerm2 status hook is registered once, unfiltered, on each event iTerm
     ]);
 });
 
+test("the fork guard is registered once on the PreToolUse Agent|Task matcher", () => {
+    const command = `${ROOT_TOKEN}hooks/pretooluse-fork-guard.sh`;
+    const groups = readHooks().hooks.PreToolUse?.filter((group) => group.hooks.some((hook) => hook.command === command));
+
+    expect(groups).toHaveLength(1);
+    expect(groups?.[0]?.matcher).toBe("Agent|Task");
+    expect(groups?.[0]?.hooks).toEqual([{ type: "command", command }]);
+});
+
+test("the run-state PreCompact hook is registered once, unfiltered, so manual and auto compaction both reach it", () => {
+    const command = `${ROOT_TOKEN}hooks/precompact-run-state.sh`;
+    const groups = readHooks().hooks.PreCompact?.filter((group) => group.hooks.some((hook) => hook.command === command));
+
+    expect(groups).toHaveLength(1);
+    expect(groups?.[0]?.matcher).toBeUndefined();
+    expect(groups?.[0]?.hooks).toEqual([{ type: "command", command }]);
+});
+
 test("every script hooks.json registers is executable by its owner", () => {
     const notExecutable = registeredScripts().filter((script) => (statSync(join(PLUGIN, script)).mode & 0o100) === 0);
     expect(notExecutable).toEqual([]);

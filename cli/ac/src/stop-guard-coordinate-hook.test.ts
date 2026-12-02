@@ -332,6 +332,30 @@ describe("status lines", () => {
         expectAllow(runGuard(SESSION, { last_assistant_message: "Waiting on Lane block? for b2." }));
     });
 
+    test("a turn ending on a scheduled checkpoint is not sent back for the status lines", () => {
+        seedRun();
+        const transcript = join(root, "session.jsonl");
+        const call = JSON.stringify({
+            type: "assistant",
+            message: {
+                role: "assistant",
+                content: [{ type: "tool_use", id: "toolu_cp", name: "mcp__ac-checkpoint__checkpoint", input: {} }],
+            },
+        });
+        const result = (text: string) =>
+            JSON.stringify({
+                type: "user",
+                message: { role: "user", content: [{ type: "tool_result", tool_use_id: "toolu_cp", content: text }] },
+            });
+        const extra = { transcript_path: transcript, last_assistant_message: "Compacting now." };
+
+        writeFileSync(transcript, `${call}\n${result("No checkpoint needed: small context.")}\n`);
+        expectBlock(runGuard(SESSION, extra));
+
+        writeFileSync(transcript, `${call}\n${result("Checkpoint scheduled: compacts after this turn.")}\n`);
+        expectAllow(runGuard(SESSION, extra));
+    });
+
     test("the final report after the verdict needs no status lines", () => {
         seedRun();
         writeFileSync(join(runDir(), "verdict.md"), "# Verdict\n");

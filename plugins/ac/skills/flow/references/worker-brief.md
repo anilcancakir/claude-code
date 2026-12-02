@@ -1,6 +1,6 @@
 # Worker briefing for ac:flow
 
-The briefing passed to `ac:plan-worker-quick`, `-junior`, `-junior-high` and `-senior` when `ac:flow` builds a slice. It is the six-section shape the worker bodies expect (the same one `/ac:execute` sends), cut down to what a slice has: there is no plan file, so nothing is copied from one. A worker reads only this briefing, so a missing fact is a `[BRIEFING GAP]` and a wasted spawn.
+The briefing passed to `ac:plan-worker-quick`, `-junior`, `-junior-high` and `-senior` when `ac:flow` builds a slice. It is the six-section shape the worker bodies expect (the same one `/ac:execute` sends), cut down to what a slice has: the run's `plan.md` is the orchestrator's state, not the worker's, so the worker never reads it. A worker reads only this briefing, so a missing fact is a `[BRIEFING GAP]` and a wasted spawn.
 
 Section names stay as written; the worker bodies refer to them by name. Write the Description once per slice from its goal and the research. Copy Files and Done when from the slice table without paraphrase, because a paraphrase can invert what is in or out of scope.
 
@@ -27,7 +27,7 @@ Standard toolset; no additional tools required.
 
 ## 4. MUST DO
 
-- There is no plan file. Everything you need is in this briefing; if something is missing, stop and report `[BRIEFING GAP]` with the missing block.
+- You get no plan file. Everything you need is in this briefing; if something is missing, stop and report `[BRIEFING GAP]` with the missing block.
 - Follow the CLAUDE.md conventions already in your context.
 - <test directive, one of: "Write the failing test first, confirm it fails for the right reason, then implement" (a bug fix, or when CLAUDE.md asks for TDD) | "Write a test for the behaviour after you implement it" (new behaviour in a surface that has a test suite) | omit when the slice has no testable behaviour>
 - Stop on an internal contradiction: if Description, Done when or QA cannot be met without breaking a Must NOT or a guardrail below, stop and report `[CONTRADICTION]` under Issues.
@@ -86,3 +86,19 @@ Read the Files list and the references in full before changing anything. "I look
 | `senior` | Opus, medium | Cross-layer change, a migration, or edge cases that need design |
 
 Pick the lowest tier whose scope fits the slice. A worker that reports a tier mismatch under Issues is a reason to go one tier up on the retry, not to widen the brief.
+
+## Continuation message
+
+When the next slice depends on a finished worker's slice, touches the same files and fits the same tier, `SendMessage` that worker instead of spawning a fresh one. It keeps the files it read and the reasoning behind its edits, so the message is short:
+
+```markdown
+Next slice <#>: <title>, in the same files. Keep your earlier change.
+Goal: <one or two sentences>
+Files to Modify: <the slice's Files, verbatim from the table>
+Done when: <verbatim from the table>
+<test directive, as in section 4>
+No longer holds from the earlier brief: <each Must NOT or guardrail this slice lifts, or "nothing">
+Report in the same Output Format as before.
+```
+
+Name a lifted constraint explicitly: a continued worker still holds the earlier brief, and without the line it either refuses the change or makes it and reports a deviation.
