@@ -1,7 +1,7 @@
 {
     "$schema": "https://json.schemastore.org/claude-code-plugin-manifest.json",
     "name": "ac-checkpoint",
-    "version": "0.1.0",
+    "version": "0.1.1",
     "description": "A checkpoint tool for the main thread: called at a safe boundary while context is large and no agent runs, the session compacts once the turn ends and a resume prompt starts the next turn by itself.",
     "author": {
         "name": "Anilcan Cakir",

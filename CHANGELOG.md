@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `ac-checkpoint` 0.1.1 measures its 70% rule against the compaction window instead of the model's window. With `autoCompactWindow` at 500k on a 1M model, the engine compacts by itself near 467k, so a checkpoint at 500k tokens or 70% of 1M could never be scheduled; it now schedules at 350k there and stays at 500k on a 1M compaction window. The window comes from `$.session.usage({ breakdown: 'summary' })`, which sends no request, and the answer names it ("24% of the 100000-token compaction window" in a live check with the setting at 100k).
+
 ## [0.49.0] - 2026-12-02
 
 ### Added

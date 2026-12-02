@@ -2,6 +2,7 @@ import type {
     AgentInfo,
     On,
     SessionCompactResult,
+    SessionContextBreakdown,
     TurnCompleteInput,
 } from 'claude-code'
 import { expect, mock, test } from 'claude-code/testing'
@@ -21,7 +22,7 @@ type World = {
 type WorldOptions = {
     tokens?: number;
     window?: number;
-    percent?: number;
+    compactWindow?: number;
     unknownCommand?: string;
     agents?: AgentInfo['taskStatus'][];
     compact?: SessionCompactResult;
@@ -35,6 +36,27 @@ type TurnEndOverrides = {
     agentId?: string;
     reason?: 'answer' | 'aborted' | 'error';
 };
+
+/**
+ * The summary breakdown the engine answers, measured against the compaction window.
+ */
+function breakdownOf(tokens: number, compactWindow: number): SessionContextBreakdown {
+    return {
+        categories: [],
+        totalTokens: tokens,
+        maxTokens: compactWindow,
+        rawMaxTokens: compactWindow,
+        autocompactSource: 'settings',
+        percentage: Math.round((tokens / compactWindow) * 100),
+        gridRows: [],
+        model: 'claude-opus-5-5',
+        memoryFiles: [],
+        mcpTools: [],
+        agents: [],
+        isAutoCompactEnabled: true,
+        apiUsage: null,
+    }
+}
 
 /**
  * Stands the engine up beneath the plugin and records what the plugin asks of it.
@@ -52,17 +74,24 @@ function world(on: On, options: WorldOptions = {}): World {
     mock.env(on, options.env ?? {})
     on('session.start', (_, e) => ({ cwd: e.cwd }))
     on('tool.register', () => ({ value: { tool: TOOL } }))
-    on('session.usage', () => ({
-        value: {
-            startedAt: 0,
-            context: {
-                tokens: options.tokens ?? 600_000,
-                window: options.window ?? 1_000_000,
-                ...(options.percent === undefined ? {} : { percent: options.percent }),
+    on('session.usage', (_, e) => {
+        const tokens = options.tokens ?? 600_000
+        const window = options.window ?? 1_000_000
+        const compactWindow = options.compactWindow ?? window
+
+        return {
+            value: {
+                startedAt: 0,
+                context: {
+                    tokens,
+                    window,
+                    percent: Math.round((tokens / window) * 100),
+                    ...(e.breakdown === undefined ? {} : { breakdown: breakdownOf(tokens, compactWindow) }),
+                },
+                rateLimits: [],
             },
-            rateLimits: [],
-        },
-    }))
+        }
+    })
     on('agent.list', () => ({ value: (options.agents ?? []).map(agent) }))
     on('turn.complete', (_, e) => ({ text: e.answer }))
     on('state.set', { plugin: 'ac-checkpoint', key: 'pending' }, (_, e, next) => {
@@ -317,15 +346,33 @@ test('a compaction refused while the turn winds down is retried', async ($, on) 
 })
 
 test('70 percent of a small window schedules under the token threshold', async ($, on) => {
-    const seen = world(on, { tokens: 150_000, window: 200_000, percent: 75 })
+    const seen = world(on, { tokens: 150_000, window: 200_000 })
     await start($)
 
     expect((await checkpoint($, '/x y')).startsWith('Checkpoint scheduled:')).toBe(true)
     expect(seen.pendingWrites).toHaveLength(1)
 })
 
+test('70 percent of a smaller compaction window schedules under the token threshold', async ($, on) => {
+    const seen = world(on, { tokens: 380_000, window: 1_000_000, compactWindow: 500_000 })
+    await start($)
+
+    expect((await checkpoint($, '/x y')).startsWith('Checkpoint scheduled:')).toBe(true)
+    expect(seen.pendingWrites).toHaveLength(1)
+})
+
+test('the percentage in the answer is of the compaction window', async ($, on) => {
+    world(on, { tokens: 300_000, window: 1_000_000, compactWindow: 500_000 })
+    await start($)
+
+    const text = await checkpoint($, '/x y')
+
+    expect(text.startsWith('No checkpoint needed:')).toBe(true)
+    expect(text).toContain('60% of the 500000-token compaction window')
+})
+
 test('under both the token threshold and 70 percent no checkpoint is needed', async ($, on) => {
-    world(on, { tokens: 120_000, window: 200_000, percent: 60 })
+    world(on, { tokens: 120_000, window: 200_000 })
     await start($)
 
     expect((await checkpoint($, '/x y')).startsWith('No checkpoint needed:')).toBe(true)

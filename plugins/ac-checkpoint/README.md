@@ -34,7 +34,7 @@ A subagent's turn end is ignored: only the main loop's turn runs a checkpoint.
 
 ## Threshold
 
-The tool schedules a checkpoint once the context holds 500,000 tokens or fills 70% of the model's window, whichever comes first. The percentage keeps a model with a small window (200,000 tokens) from reaching the engine's own auto-compaction mid-step before a checkpoint could ever be scheduled.
+The tool schedules a checkpoint once the context holds 500,000 tokens or fills 70% of the compaction window, whichever comes first. The compaction window is the model's window, or the smaller `autoCompactWindow` setting when one is set (read through `$.session.usage({ breakdown: 'summary' })`, which sends no request). The percentage keeps a small window (a 200,000-token model, or a 500,000-token setting on a 1M model) from reaching the engine's own auto-compaction mid-step before a checkpoint could ever be scheduled.
 
 `AC_CHECKPOINT_MIN_TOKENS` in the session's environment replaces the token threshold with any positive integer, higher or lower than the default; anything else is ignored. The 70% rule holds either way.
 

@@ -130,15 +130,18 @@ export const register: Register = on => {
  */
 async function schedule($: EngineInterface, resume: string, instructions: string): Promise<string> {
     const minTokens = await thresholdOf($)
-    const { context } = await $.session.usage()
+    const { context } = await $.session.usage({ breakdown: 'summary' })
     const tokens = context.tokens ?? 0
-    const percent = context.percent ?? 0
+
+    // An autoCompactWindow setting can sit below the model's window, and the engine compacts against it.
+    const compactWindow = context.breakdown?.rawMaxTokens ?? context.window
+    const percent = Math.round((tokens / compactWindow) * 100)
 
     // A small window reaches auto-compaction before the token threshold, so its fill schedules too.
     if (tokens < minTokens && percent < MIN_PERCENT) {
         return [
-            `No checkpoint needed: the context holds ${tokens} tokens (${percent}% of the window),`,
-            `under ${minTokens} and ${MIN_PERCENT}%; continue in this turn.`,
+            `No checkpoint needed: the context holds ${tokens} tokens (${percent}% of the ${compactWindow}-token`,
+            `compaction window), under ${minTokens} and ${MIN_PERCENT}%; continue in this turn.`,
         ].join(' ')
     }
 
