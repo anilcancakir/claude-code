@@ -18,7 +18,7 @@ These hold for the whole run and sit before the procedure so a compaction keeps 
 - Ground the screen in its subject. The audience, the job and the subject's own vocabulary are where distinctive choices come from; the hero shows the most characteristic thing in that world, and a big number with supporting stats and a gradient accent is the default to avoid. Words are design content: a button names its action, an error says how to fix it, an empty state invites (`anti-slop.md`, Subject, hero and copy).
 - One platform family per surface. iOS-feel follows the HIG, Android and Material-feel web follow Material 3, Flutter uses the adaptive widgets; numbers in `${CLAUDE_SKILL_DIR}/references/tokens-and-platforms.md`.
 - UX first. Every screen designs loading, empty, error and success, not only the happy path. Touch targets 48 px or larger, visible keyboard focus, text contrast 4.5:1, `prefers-reduced-motion` honoured, one signature motion per screen and feedback under 200 ms (`${CLAUDE_SKILL_DIR}/references/motion.md`).
-- Build what the brief lists. Sonnet adds tests, docs and extra components nobody asked for; name such an idea in the report instead of building it.
+- Build what the brief lists. Models add tests, docs and extra components nobody asked for; name such an idea in the report instead of building it.
 - Judge by the render. Your description of the result is not evidence; a screenshot is.
 - `ac:design-director` cannot ask the user anything, so the choice it recommends goes to the user through `AskUserQuestion`, in the user's language.
 

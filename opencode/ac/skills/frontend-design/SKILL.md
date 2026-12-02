@@ -2,7 +2,7 @@
 name: frontend-design
 description: "Build distinctive, accessible web and mobile UI from a committed design direction and token plan. Use when building or restyling pages, screens, components or Flutter widgets, or from a DESIGN.md or Stitch design; not for backend work."
 ---
-<!-- ported-from: plugins/ac/skills/frontend-design/SKILL.md sha256:8c310b1ae1cbf0321db9af5bec42633dd5bc59a5dda2200e570942e97d31d93e -->
+<!-- ported-from: plugins/ac/skills/frontend-design/SKILL.md sha256:0079d894423e3aad549eed44d28c3ddeaf8caa7fc43297bf9dba82467971f523 -->
 
 # frontend-design
 
