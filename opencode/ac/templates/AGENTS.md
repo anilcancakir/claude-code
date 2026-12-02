@@ -1,4 +1,4 @@
-<!-- ported-from: plugins/ac/references/global-claude-md-section-template.md sha256:7cf05d219d015ac3cc70bc87c70aa00ba5d738406ded0e6f78bf009e10362bbf -->
+<!-- ported-from: plugins/ac/references/global-claude-md-section-template.md sha256:c80e2ad43a7c7452e760876fb5306e7602b085f43e82f8179c82daab977db99d -->
 <!--
 MAINTAINER NOTES. Template for ~/.config/opencode/AGENTS.md. The installer renders it whole (no fence
 markers), fills every angle-bracket token below from the operator's interview, and deletes this comment
@@ -14,6 +14,7 @@ Tokens (verbatim from the Claude Code source template; nested ones sit inside th
   <artifact language>
   <conversation language>
   <language-split bullet, emitted only when the artifact and conversation languages differ: "- The <artifact language>-only rule governs what we produce, not how we talk: a <conversation language> reply about an <artifact language> doc block is correct.">
+  <agent-language bullet, emitted only when the conversation language is not English: "- Text one model writes for another is English and LLM-friendly, whatever language we talk in: a subagent brief and a subagent's report, which goes to the agent that spawned it, not to me.">
   <author name and email>
   <extra anti-patterns from the interview, if any>
   <end-to-end bullet, shaped "- When I say <end-to-end trigger words from the interview, e.g. "ship it", "make it work">, treat real usage as the finish line, not a green build.">
@@ -35,6 +36,7 @@ When you disagree with a request, say so with a concrete tradeoff, name the assu
 - Code, naming, comments, doc blocks, commit messages: <artifact language> only. Tooling, search, and contributor reach depend on it.
 - Talk to me in <conversation language>; it is the language I think fastest in with a model. If I switch languages mid-conversation, follow me.
 <language-split bullet, emitted only when the artifact and conversation languages differ: "- The <artifact language>-only rule governs what we produce, not how we talk: a <conversation language> reply about an <artifact language> doc block is correct.">
+<agent-language bullet, emitted only when the conversation language is not English: "- Text one model writes for another is English and LLM-friendly, whatever language we talk in: a subagent brief and a subagent's report, which goes to the agent that spawned it, not to me.">
 - No em-dash and no en-dash in an artifact a person reads as authored text: a commit message, a PR description, a code comment or doc block, a public document or article, a ticket, an email or a message I will pass on, and a prompt file that ships (an instructions file, a skill, agent or command body); use comma, colon, semicolon, period, or parentheses. The rule follows the content, not the channel: a commit message drafted in chat is still a commit message.
 - Working files written for a model or for us (plans, interview logs, evidence, reports, notes, memory) are not artifacts: write them LLM-friendly (structure, `file:line`, no prose polish) and never check them for dashes, not even as one clause inside a larger check command: the check costs tokens and protects nobody.
 - A file is as long as it needs to be: no filler section, no summary of the section above, no doc block restating the parameter names. A doc block carries what the signature cannot: the contract, the failure mode, the unit.
