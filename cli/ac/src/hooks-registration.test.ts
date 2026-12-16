@@ -104,6 +104,17 @@ test("the run-state PreCompact hook is registered once, unfiltered, so manual an
     expect(groups?.[0]?.hooks).toEqual([{ type: "command", command }]);
 });
 
+test("the keep-awake hook is registered once, unfiltered, on Stop and on SessionEnd", () => {
+    const command = `${ROOT_TOKEN}hooks/stop-keep-awake.sh`;
+    for (const event of ["Stop", "SessionEnd"]) {
+        const groups = readHooks().hooks[event]?.filter((group) => group.hooks.some((hook) => hook.command === command));
+
+        expect(groups).toHaveLength(1);
+        expect(groups?.[0]?.matcher).toBeUndefined();
+        expect(groups?.[0]?.hooks).toEqual([{ type: "command", command }]);
+    }
+});
+
 test("every script hooks.json registers is executable by its owner", () => {
     const notExecutable = registeredScripts().filter((script) => (statSync(join(PLUGIN, script)).mode & 0o100) === 0);
     expect(notExecutable).toEqual([]);
