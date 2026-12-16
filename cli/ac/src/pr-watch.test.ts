@@ -112,6 +112,11 @@ class FakeGitHub {
     checkRuns: Row[] = [];
     threads: Row[] = [];
     threadsMore = false;
+    /** `mergeable_state` the pull request reports on each read; the last one repeats. */
+    mergeStates: string[] = ["clean"];
+    /** The answer to the one `compare ... --jq .behind_by` call. */
+    compare: GhResult = { code: 0, stdout: "0\n", stderr: "" };
+    readonly comparePaths: string[] = [];
     jobLog: string | undefined;
     readonly logPaths: string[] = [];
     pageSize = 100;
@@ -169,6 +174,11 @@ class FakeGitHub {
 
             return this.jobLog === undefined ? failed("gh: HTTP 404") : { code: 0, stdout: this.jobLog, stderr: "" };
         }
+        if (args.includes("--jq")) {
+            this.comparePaths.push(args.at(-1) ?? "");
+
+            return this.compare;
+        }
         if (args[1] === "graphql") {
             const connection = { pageInfo: { hasNextPage: this.threadsMore }, nodes: this.threads };
             const body = { data: { repository: { pullRequest: { reviewThreads: connection } } } };
@@ -218,7 +228,12 @@ class FakeGitHub {
     private resource(path: string): Row | Row[] {
         switch (path) {
             case HEAD_PATH:
-                return { number: 42, head: { sha: next(this.heads) } };
+                return {
+                    number: 42,
+                    head: { sha: next(this.heads) },
+                    base: { ref: "main" },
+                    mergeable_state: next(this.mergeStates),
+                };
             case COMMENTS_PATH:
                 return this.comments;
             case INLINE_PATH:
@@ -271,6 +286,7 @@ describe("rule 1: line shapes", () => {
             "CHECK Kodizm review: skipping",
             "GATE green",
             "BASELINE comments=1 inline=0 reviews=2",
+            "MERGE state=clean behind=0",
             "VERDICT green head=aaaaaaa",
         ]);
     });
@@ -330,6 +346,7 @@ describe("rule 3: head pin", () => {
             "BASELINE comments=0 inline=0 reviews=0",
             "CHECK ci: pass",
             "GATE green",
+            "MERGE state=clean behind=0",
             "VERDICT green head=aaaaaaa",
         ]);
     });
@@ -402,6 +419,7 @@ describe("rule 5: CHECK lines", () => {
             "CHECK CodeRabbit: pass (not a gate)",
             "CHECK ci: pass",
             "GATE green",
+            "MERGE state=clean behind=0",
             "VERDICT green head=aaaaaaa",
         ]);
     });
@@ -437,6 +455,7 @@ describe("rule 6: red", () => {
             "CHECK Kodizm CI: fail",
             "DETAIL Kodizm CI: - **test** t-1",
             "COMMENT 5 kodizm[bot]: fix the test",
+            "MERGE state=clean behind=0",
             "VERDICT red head=aaaaaaa",
         ]);
     });
@@ -475,8 +494,9 @@ describe("rule 7: green", () => {
 
         expect(await watch(fake, { ignore: /CodeRabbit|Copilot/, botsWaitSeconds: 60 })).toBe(0);
         expect(fake.clock).toBe(60_000);
-        expect(fake.lines.slice(-2)).toEqual([
+        expect(fake.lines.slice(-3)).toEqual([
             "NOTE bots still pending: CodeRabbit, Copilot",
+            "MERGE state=clean behind=0",
             "VERDICT green head=aaaaaaa",
         ]);
     });
@@ -560,6 +580,7 @@ describe("rule 9: comments", () => {
             "GATE green",
             "COMMENT 20 kodizm[bot]: first",
             "COMMENT 30 kodizm[bot]: second",
+            "MERGE state=clean behind=0",
             "VERDICT green head=aaaaaaa",
         ]);
     });
@@ -645,6 +666,7 @@ describe("rule 9: comments", () => {
             "BASELINE comments=1 inline=0 reviews=0",
             "CHECK ci: pass",
             "GATE green",
+            "MERGE state=clean behind=0",
             "VERDICT green head=aaaaaaa",
         ]);
         expect(notes(fake, "NOTE gh failing")).toEqual([]);
@@ -875,6 +897,53 @@ describe("rule 13: failure detail", () => {
         expect(fake.lines).toContain("DETAIL ci: no failure text in the check output");
     });
 
+    const KODIZM_HINT = "[logs: kodizm ci runs --repo o/r --pull 42; kodizm ci logs <run> --job <name>]";
+
+    test("a Kodizm CI check run without a Failures section gets the kodizm log commands", async () => {
+        const fake = new FakeGitHub();
+        fake.checks = [[check("Kodizm CI", "fail", "FAILURE")]];
+        fake.checkRuns = [checkRun(9, "Kodizm CI", "failure", "| Job | Status |\n| --- | --- |\n| lint | failed |")];
+
+        await watch(fake);
+
+        expect(notes(fake, "DETAIL")).toEqual([`DETAIL Kodizm CI: | Job | Status | | --- | --- | | lint | failed | ${KODIZM_HINT}`]);
+    });
+
+    test("an empty Kodizm CI check run gets the hint after the no-text note", async () => {
+        const fake = new FakeGitHub();
+        fake.checks = [[check("Kodizm CI", "fail", "FAILURE")]];
+        fake.checkRuns = [checkRun(9, "Kodizm CI", "failure", "")];
+
+        await watch(fake);
+
+        expect(notes(fake, "DETAIL")).toEqual([`DETAIL Kodizm CI: no failure text in the check output ${KODIZM_HINT}`]);
+    });
+
+    test("without --repo the hint asks for the repository instead of printing gh's placeholder", async () => {
+        const fake = new FakeGitHub();
+        fake.checks = [[check("Kodizm CI", "fail", "FAILURE")]];
+        fake.checkRuns = [checkRun(9, "Kodizm CI", "failure", "table")];
+
+        await watch(fake, { repo: undefined });
+
+        expect(notes(fake, "DETAIL")[0]).toEndWith("[logs: kodizm ci runs --repo <owner/repo> --pull 42; kodizm ci logs <run> --job <name>]");
+    });
+
+    test("no hint when the Kodizm CI output has a Failures section, or for another check", async () => {
+        const failures = new FakeGitHub();
+        failures.checks = [[check("Kodizm CI", "fail", "FAILURE")]];
+        failures.checkRuns = [checkRun(9, "Kodizm CI", "failure", "table\n\n### Failures\n\n- **test** t-1")];
+        await watch(failures);
+
+        const other = new FakeGitHub();
+        other.checks = [[check("lint", "fail", "FAILURE")]];
+        other.checkRuns = [checkRun(9, "lint", "failure", "table only")];
+        await watch(other);
+
+        expect(notes(failures, "DETAIL")).toEqual(["DETAIL Kodizm CI: - **test** t-1"]);
+        expect(notes(other, "DETAIL")).toEqual(["DETAIL lint: table only"]);
+    });
+
     test("a check run list that cannot be read is said so and the verdict still follows", async () => {
         const fake = new FakeGitHub();
         fake.checks = [[check("ci", "fail", "FAILURE")]];
@@ -936,9 +1005,10 @@ describe("rule 14: review threads", () => {
 
         expect(await watch(fake)).toBe(0);
         expect(fake.lines.indexOf("INLINE 7 coderabbitai[bot] app/Model.php:12: nit")).toBeGreaterThan(0);
-        expect(fake.lines.slice(-3)).toEqual([
+        expect(fake.lines.slice(-4)).toEqual([
             "THREAD PRRT_a comment=7 app/Model.php:12 kodizm",
             "THREADS open=1 resolved=0 outdated=0",
+            "MERGE state=clean behind=0",
             "VERDICT green head=aaaaaaa",
         ]);
     });
@@ -955,7 +1025,7 @@ describe("rule 14: review threads", () => {
 
         expect(await watch(fake)).toBe(0);
         expect(notes(fake, "THREAD ")).toEqual([]);
-        expect(fake.lines.at(-2)).toBe("THREADS open=2 resolved=1 outdated=1 before=2");
+        expect(fake.lines.at(-3)).toBe("THREADS open=2 resolved=1 outdated=1 before=2");
     });
 
     test("only the thread that is new is listed when an older one is still open", async () => {
@@ -971,7 +1041,7 @@ describe("rule 14: review threads", () => {
         await watch(fake);
 
         expect(notes(fake, "THREAD ")).toEqual(["THREAD PRRT_new comment=9 b.php:4 kodizm"]);
-        expect(fake.lines.at(-2)).toBe("THREADS open=2 resolved=0 outdated=0 before=1");
+        expect(fake.lines.at(-3)).toBe("THREADS open=2 resolved=0 outdated=0 before=1");
     });
 
     test("--include-existing lists the open threads that predate the watch, outdated ones marked", async () => {
@@ -986,7 +1056,7 @@ describe("rule 14: review threads", () => {
             "THREAD PRRT_live comment=1 app/Model.php:12 kodizm",
             "THREAD PRRT_old comment=2 app/Model.php:12 kodizm (outdated)",
         ]);
-        expect(fake.lines.at(-2)).toBe("THREADS open=2 resolved=0 outdated=1");
+        expect(fake.lines.at(-3)).toBe("THREADS open=2 resolved=0 outdated=1");
     });
 
     test("a pull request without threads gets no THREADS line", async () => {
@@ -1013,9 +1083,10 @@ describe("rule 14: review threads", () => {
         fake.threads = [thread("PRRT_a", 7)];
 
         expect(await watch(fake)).toBe(1);
-        expect(fake.lines.slice(-3)).toEqual([
+        expect(fake.lines.slice(-4)).toEqual([
             "THREAD PRRT_a comment=7 app/Model.php:12 kodizm",
             "THREADS open=1 resolved=0 outdated=0",
+            "MERGE state=clean behind=0",
             "VERDICT red head=aaaaaaa",
         ]);
     });
@@ -1050,9 +1121,10 @@ describe("rule 14: review threads", () => {
 
         await watch(fake);
 
-        expect(fake.lines.slice(-3)).toEqual([
+        expect(fake.lines.slice(-4)).toEqual([
             "THREADS open=1 resolved=0 outdated=0",
             "NOTE more than 100 review threads, only the first 100 are counted",
+            "MERGE state=clean behind=0",
             "VERDICT green head=aaaaaaa",
         ]);
     });
@@ -1134,5 +1206,88 @@ describe("rule 13: failure detail from an Actions job log", () => {
 
         expect(fake.logPaths).toEqual([]);
         expect(notes(fake, "DETAIL")[0]).toContain("read the log with gh run view 77 --log-failed");
+    });
+});
+
+describe("rule 15: merge readiness before the verdict", () => {
+    const COMPARE_PATH = `repos/o/r/compare/main...${HEAD}`;
+
+    test("one compare call at verdict time puts MERGE right before the green verdict, over many ticks", async () => {
+        const fake = new FakeGitHub();
+        fake.checks = [RUNNING, RUNNING, PASS];
+        fake.mergeStates = ["behind"];
+        fake.compare = { code: 0, stdout: "3\n", stderr: "" };
+
+        expect(await watch(fake)).toBe(0);
+        expect(fake.lines.slice(-2)).toEqual(["MERGE state=behind behind=3", "VERDICT green head=aaaaaaa"]);
+        expect(fake.comparePaths).toEqual([COMPARE_PATH]);
+        expect(fake.calls.filter((call) => call.includes("--jq"))).toEqual([["api", "--jq", ".behind_by", COMPARE_PATH]]);
+    });
+
+    test("a red verdict carries the MERGE line too", async () => {
+        const fake = new FakeGitHub();
+        fake.checks = [[check("ci", "fail", "FAILURE")]];
+        fake.mergeStates = ["dirty"];
+
+        expect(await watch(fake)).toBe(1);
+        expect(fake.lines.slice(-2)).toEqual(["MERGE state=dirty behind=0", "VERDICT red head=aaaaaaa"]);
+    });
+
+    test("a stuck verdict has no MERGE line and reads no compare", async () => {
+        const fake = new FakeGitHub();
+        fake.checks = [[]];
+
+        expect(await watch(fake, { startWaitSeconds: 0 })).toBe(2);
+        expect(notes(fake, "MERGE")).toEqual([]);
+        expect(fake.comparePaths).toEqual([]);
+    });
+
+    test("an unknown state is read again once, without the etag, before it is reported", async () => {
+        const fake = new FakeGitHub();
+        fake.checks = [PASS];
+        // Reads: the tick, the re-check before the green (a 304, same body), then the extra read at verdict time.
+        fake.mergeStates = ["unknown", "unknown", "blocked"];
+
+        expect(await watch(fake)).toBe(0);
+        expect(fake.lines.slice(-2)).toEqual(["MERGE state=blocked behind=0", "VERDICT green head=aaaaaaa"]);
+        expect(fake.callsTo(HEAD_PATH)).toHaveLength(3);
+        expect(fake.callsTo(HEAD_PATH).at(-1)).not.toContain("If-None-Match: ");
+    });
+
+    test("a state that stays unknown after the re-read is printed as unknown with its behind count", async () => {
+        const fake = new FakeGitHub();
+        fake.checks = [PASS];
+        fake.mergeStates = ["unknown"];
+        fake.compare = { code: 0, stdout: "2\n", stderr: "" };
+
+        expect(await watch(fake)).toBe(0);
+        expect(fake.lines.slice(-2)).toEqual(["MERGE state=unknown behind=2", "VERDICT green head=aaaaaaa"]);
+        expect(fake.callsTo(HEAD_PATH)).toHaveLength(3);
+    });
+
+    test("a failed re-read gives MERGE state=unknown, no compare call and the same verdict", async () => {
+        const fake = new FakeGitHub();
+        fake.checks = [PASS];
+        fake.mergeStates = ["unknown"];
+        let reads = 0;
+        fake.intercept = (args) => (args.at(-1) === HEAD_PATH && ++reads === 3 ? failed("gh: HTTP 502") : undefined);
+
+        expect(await watch(fake)).toBe(0);
+        expect(fake.lines.slice(-2)).toEqual(["MERGE state=unknown", "VERDICT green head=aaaaaaa"]);
+        expect(fake.comparePaths).toEqual([]);
+    });
+
+    test("a failed compare gives MERGE state=unknown and never changes the exit code", async () => {
+        const green = new FakeGitHub();
+        green.checks = [PASS];
+        green.compare = failed("gh: HTTP 404");
+        const red = new FakeGitHub();
+        red.checks = [[check("ci", "fail", "FAILURE")]];
+        red.compare = { code: 0, stdout: "not a number", stderr: "" };
+
+        expect(await watch(green)).toBe(0);
+        expect(await watch(red)).toBe(1);
+        expect(green.lines.slice(-2)).toEqual(["MERGE state=unknown", "VERDICT green head=aaaaaaa"]);
+        expect(red.lines.slice(-2)).toEqual(["MERGE state=unknown", "VERDICT red head=aaaaaaa"]);
     });
 });

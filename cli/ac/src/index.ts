@@ -29,6 +29,8 @@ import { openHistoryStore } from "./history-store.ts";
 import { registerDesignCommands } from "./design-cli.ts";
 import { registerReviewCommands } from "./review-cli.ts";
 import { registerStitchCommands } from "./stitch-cli.ts";
+import { registerPrThreadsCommands } from "./pr-threads.ts";
+import { registerRepoCommands } from "./repo.ts";
 
 const program = new Command();
 
@@ -511,5 +513,7 @@ function resolvePrWatchHead(head: string | undefined): string {
 registerReviewCommands(program);
 registerDesignCommands(program);
 registerStitchCommands(program);
+registerPrThreadsCommands(program);
+registerRepoCommands(program);
 
 await program.parseAsync(process.argv);

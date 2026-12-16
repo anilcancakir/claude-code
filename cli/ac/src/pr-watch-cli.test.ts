@@ -29,8 +29,9 @@ case "$1 $2" in
       */issues/*/comments*) fixture comments.json ;;
       */pulls/*/comments*) fixture inline.json ;;
       */pulls/*/reviews*) fixture reviews.json ;;
-      */pulls/*) echo '{"head":{"sha":"${HEAD}"}}' ;;
+      */pulls/*) echo '{"head":{"sha":"${HEAD}"},"base":{"ref":"main"},"mergeable_state":"clean"}' ;;
     esac ;;
+  "api --jq") echo 0 ;;
 esac
 `;
 
@@ -173,9 +174,10 @@ describe("ac pr-watch", () => {
         const result = watch();
 
         expect(result.code).toBe(0);
-        expect(result.lines.slice(-3)).toEqual([
+        expect(result.lines.slice(-4)).toEqual([
             "THREAD PRRT_x comment=11 a.php:3 kodizm",
             "THREADS open=1 resolved=0 outdated=0",
+            "MERGE state=clean behind=0",
             "VERDICT green head=aaaaaaa",
         ]);
     });

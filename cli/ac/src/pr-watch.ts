@@ -86,7 +86,7 @@ interface CommentEvent {
 }
 
 /** One review thread as GraphQL reports it; `comment` is the root comment's REST id, the one a reply goes to. */
-interface Thread {
+export interface Thread {
     readonly id: string;
     readonly resolved: boolean;
     readonly outdated: boolean;
@@ -94,9 +94,15 @@ interface Thread {
     readonly line: number;
     readonly comment: number;
     readonly author: string;
+    /** The root comment's raw body. */
+    readonly body: string;
+    /** Comments after the root one. */
+    readonly replies: number;
+    /** Author of the newest comment; the root author when there is no reply. */
+    readonly lastAuthor: string;
 }
 
-interface ThreadPage {
+export interface ThreadPage {
     readonly threads: readonly Thread[];
     /** More than one page of threads exists; only the first is read. */
     readonly truncated: boolean;
@@ -131,6 +137,7 @@ const GH_MISSING_CODE = 127;
 const GH_TIMEOUT_MILLIS = 30_000;
 const GH_MAX_BUFFER_BYTES = 64 * 1024 * 1024;
 const BODY_LIMIT = 300;
+const KODIZM_CI = "Kodizm CI";
 const EVENTS_PER_TICK = 25;
 const FAILURE_FIRST_NOTE = 3;
 const FAILURE_NOTE_EVERY = 15;
@@ -142,12 +149,12 @@ const LOG_LINE_LIMIT = 200;
 const THREAD_PAGE_SIZE = 100;
 // `reviewThreads` is GraphQL only: REST comments carry no resolved or outdated state. One query costs one
 // point of the 5,000 an hour, and GraphQL answers carry no ETag, so the watch asks once, before the verdict.
-const THREADS_QUERY = `query($owner:String!,$name:String!,$pr:Int!){repository(owner:$owner,name:$name){pullRequest(number:$pr){reviewThreads(first:${THREAD_PAGE_SIZE}){pageInfo{hasNextPage}nodes{id isResolved isOutdated path line originalLine comments(first:1){nodes{databaseId author{login}}}}}}}}`;
+const THREADS_QUERY = `query($owner:String!,$name:String!,$pr:Int!){repository(owner:$owner,name:$name){pullRequest(number:$pr){reviewThreads(first:${THREAD_PAGE_SIZE}){pageInfo{hasNextPage}nodes{id isResolved isOutdated path line originalLine comments(first:1){totalCount nodes{databaseId body author{login}}} latest:comments(last:1){nodes{author{login}}}}}}}}`;
 
 /**
  * Watches one pull request until its head commit is green, red or cannot be gated, writing one event
  * line per check settle, failure cause, comment, review, review thread, gate result and verdict. The
- * verdict line is always the last line written. A gh failure is a handled result, never a throw; the
+ * verdict line is always the last line written, and a green or red one follows a `MERGE` line. A gh failure is a handled result, never a throw; the
  * caller's `timeout` bounds the run.
  *
  * @returns 0 green, 1 red, 2 stuck (gh unavailable, head never appeared or superseded, no checks, queued).
@@ -203,6 +210,8 @@ class PrWatch {
     private readonly baselines = new Map<CommentKind, number>();
     private began = 0;
     private lastHead: string | undefined;
+    private mergeState: string | undefined;
+    private baseRef: string | undefined;
     private headMatched = false;
     private gateSeen = false;
     private queuedSince: number | undefined;
@@ -403,7 +412,7 @@ class PrWatch {
         for (const check of failed.slice(0, DETAIL_CHECKS_PER_TICK)) {
             const described = runs === undefined
                 ? `unavailable (${reason.slice(0, FAILURE_DETAIL_LIMIT)})`
-                : describeFailure(check, runs, slug);
+                : describeFailure(check, runs, slug, this.options.pr);
             const text = typeof described === "string" ? described : await this.explainJob(described, slug);
             this.deps.write(`DETAIL ${check.name}: ${text}`);
         }
@@ -446,9 +455,40 @@ class PrWatch {
                 return { failure: `no head.sha in gh api ${this.headPath}` };
             }
             this.lastHead = sha;
+            this.rememberMergeability(body);
         }
 
         return this.lastHead ?? { failure: `no head.sha in gh api ${this.headPath}` };
+    }
+
+    private rememberMergeability(body: unknown): void {
+        const state = pick(body, "mergeable_state");
+        const ref = pick(body, "base", "ref");
+        this.mergeState = typeof state === "string" ? state : undefined;
+        this.baseRef = typeof ref === "string" ? ref : undefined;
+    }
+
+    // Merge readiness is advice for the caller, never a gate: any read that fails reads as `unknown`. GitHub
+    // computes `mergeable_state` lazily, so an `unknown` from the polling reads is asked for once more, without
+    // the etag, right before it is reported. `behind` counts the base commits the head lacks; one call, only here.
+    private async mergeLine(): Promise<string> {
+        const unknown = "MERGE state=unknown";
+        if (this.mergeState === undefined || this.mergeState === "unknown") {
+            const fetched = await this.fetch(this.headPath, false);
+            if (fetched.kind !== "ok") {
+                return unknown;
+            }
+            this.rememberMergeability(fetched.body);
+        }
+        if (this.mergeState === undefined || this.baseRef === undefined) {
+            return unknown;
+        }
+
+        const slug = this.options.repo ?? "{owner}/{repo}";
+        const result = await this.deps.gh(["api", "--jq", ".behind_by", `repos/${slug}/compare/${this.baseRef}...${this.options.head}`]);
+        const behind = result.stdout.trim();
+
+        return result.code === 0 && /^\d+$/.test(behind) ? `MERGE state=${this.mergeState} behind=${behind}` : unknown;
     }
 
     private async readChecks(): Promise<readonly Check[] | Failure> {
@@ -576,36 +616,8 @@ class PrWatch {
     }
 
     /** @returns the first page of review threads, or the reason they could not be read. */
-    private async readThreads(): Promise<ThreadPage | string> {
-        // `-F` expands gh's `{owner}` and `{repo}` placeholders and `-f` does not; `-f` keeps a numeric repo name a string.
-        const flag = this.options.repo === undefined ? "-F" : "-f";
-        const [owner = "{owner}", name = "{repo}"] = this.options.repo?.split("/") ?? [];
-        const result = await this.deps.gh([
-            "api",
-            "graphql",
-            flag,
-            `owner=${owner}`,
-            flag,
-            `name=${name}`,
-            "-F",
-            `pr=${this.options.pr}`,
-            "-f",
-            `query=${THREADS_QUERY}`,
-        ]);
-        if (result.code !== 0) {
-            return failureDetail(result, "gh api graphql failed");
-        }
-
-        const connection = pick(parseJson(result.stdout), "data", "repository", "pullRequest", "reviewThreads");
-        const nodes = pick(connection, "nodes");
-        if (!Array.isArray(nodes)) {
-            return "unreadable review thread reply";
-        }
-
-        return {
-            threads: nodes.flatMap((node) => threadFrom(node) ?? []),
-            truncated: pick(connection, "pageInfo", "hasNextPage") === true,
-        };
+    private readThreads(): Promise<ThreadPage | string> {
+        return readReviewThreads(this.deps.gh, this.options.repo, this.options.pr);
     }
 
     // A sweep that keeps failing (gh without --slurp, a 403 on one endpoint) would otherwise lose that kind of
@@ -708,7 +720,10 @@ class PrWatch {
         }
     }
 
-    private settle(verdict: "green" | "red"): Verdict {
+    // Green and red say whether the head is good; the MERGE line before them says whether it can land. A stuck
+    // verdict means CI could not be read, so it carries none.
+    private async settle(verdict: "green" | "red"): Promise<Verdict> {
+        this.deps.write(await this.mergeLine());
         this.deps.write(`VERDICT ${verdict} head=${short(this.options.head)}`);
 
         return { exit: verdict === "green" ? 0 : 1 };
@@ -773,6 +788,43 @@ function describeThread(thread: Thread): string {
     return `THREAD ${thread.id} comment=${thread.comment} ${thread.path}:${thread.line} ${thread.author}${outdated}`;
 }
 
+/** @returns the first page of review threads of one pull request, or the reason they could not be read. */
+export async function readReviewThreads(
+    gh: PrWatchDeps["gh"],
+    repo: string | undefined,
+    pr: string,
+): Promise<ThreadPage | string> {
+    // `-F` expands gh's `{owner}` and `{repo}` placeholders and `-f` does not; `-f` keeps a numeric repo name a string.
+    const flag = repo === undefined ? "-F" : "-f";
+    const [owner = "{owner}", name = "{repo}"] = repo?.split("/") ?? [];
+    const result = await gh([
+        "api",
+        "graphql",
+        flag,
+        `owner=${owner}`,
+        flag,
+        `name=${name}`,
+        "-F",
+        `pr=${pr}`,
+        "-f",
+        `query=${THREADS_QUERY}`,
+    ]);
+    if (result.code !== 0) {
+        return failureDetail(result, "gh api graphql failed");
+    }
+
+    const connection = pick(parseJson(result.stdout), "data", "repository", "pullRequest", "reviewThreads");
+    const nodes = pick(connection, "nodes");
+    if (!Array.isArray(nodes)) {
+        return "unreadable review thread reply";
+    }
+
+    return {
+        threads: nodes.flatMap((node) => threadFrom(node) ?? []),
+        truncated: pick(connection, "pageInfo", "hasNextPage") === true,
+    };
+}
+
 function threadFrom(node: unknown): Thread | undefined {
     if (!isRecord(node) || typeof node.id !== "string" || typeof node.isResolved !== "boolean") {
         return undefined;
@@ -781,6 +833,11 @@ function threadFrom(node: unknown): Thread | undefined {
     const comments = pick(node, "comments", "nodes");
     const root = Array.isArray(comments) ? comments[0] : undefined;
     const login = pick(root, "author", "login");
+    const body = pick(root, "body");
+    const latest = pick(node, "latest", "nodes");
+    const latestLogin = pick(Array.isArray(latest) ? latest[0] : undefined, "author", "login");
+    const author = typeof login === "string" ? login : "ghost";
+    const replies = Math.max((numberOrNull(pick(node, "comments", "totalCount")) ?? 1) - 1, 0);
 
     return {
         id: node.id,
@@ -789,7 +846,10 @@ function threadFrom(node: unknown): Thread | undefined {
         path: typeof node.path === "string" ? node.path : "",
         line: numberOrNull(node.line) ?? numberOrNull(node.originalLine) ?? 0,
         comment: numberOrNull(pick(root, "databaseId")) ?? 0,
-        author: typeof login === "string" ? login : "ghost",
+        author,
+        body: typeof body === "string" ? body : "",
+        replies,
+        lastAuthor: replies > 0 && typeof latestLogin === "string" ? latestLogin : author,
     };
 }
 
@@ -815,7 +875,15 @@ function checkRuns(body: unknown): readonly CheckRun[] | undefined {
     });
 }
 
-function describeFailure(check: Check, runs: readonly CheckRun[], slug: string): string | ActionsJob {
+// Kodizm CI sets no details_url, so a check run without a `### Failures` section (only the job table) leaves no
+// pointer to the logs; the kodizm CLI is the way to them. pr-watch only names the commands, it never runs them.
+function kodizmLogsHint(slug: string, pr: string): string {
+    const repo = slug.includes("{") ? "<owner/repo>" : slug;
+
+    return ` [logs: kodizm ci runs --repo ${repo} --pull ${pr}; kodizm ci logs <run> --job <name>]`;
+}
+
+function describeFailure(check: Check, runs: readonly CheckRun[], slug: string, pr: string): string | ActionsJob {
     const named = runs.filter((candidate) => candidate.name === check.name);
     const run = named.find((candidate) => candidate.conclusion === "failure" && candidate.detailsUrl === check.link)
         ?? named.find((candidate) => candidate.conclusion === "failure")
@@ -824,16 +892,19 @@ function describeFailure(check: Check, runs: readonly CheckRun[], slug: string):
         return "unavailable (no check run of that name on this head)";
     }
 
-    const cause = failureSection(run.summary) ?? run.summary;
-    const flat = flatten(cause.replace(/^[ \t]*(?:~{3,}|`{3,})[\w-]*[ \t]*$/gm, " "), DETAIL_LIMIT);
+    const section = failureSection(run.summary);
+    const hint = check.name === KODIZM_CI && section === undefined ? kodizmLogsHint(slug, pr) : "";
+    const flat = flatten((section ?? run.summary).replace(/^[ \t]*(?:~{3,}|`{3,})[\w-]*[ \t]*$/gm, " "), DETAIL_LIMIT);
     if (flat.text !== "") {
-        return flat.cut ? `${flat.text} [full: gh api repos/${slug}/check-runs/${run.id} --jq .output.summary]` : flat.text;
+        const full = flat.cut ? ` [full: gh api repos/${slug}/check-runs/${run.id} --jq .output.summary]` : "";
+
+        return `${flat.text}${full}${hint}`;
     }
 
     // A GitHub Actions job writes its output to a log, not to the check run.
     const runId = /\/actions\/runs\/(\d+)/.exec(run.detailsUrl)?.[1];
     if (runId === undefined) {
-        return "no failure text in the check output";
+        return `no failure text in the check output${hint}`;
     }
 
     return { run: runId, job: /\/job\/(\d+)/.exec(run.detailsUrl)?.[1] };
@@ -902,7 +973,7 @@ function failureSection(summary: string): string | undefined {
     return next < 0 ? rest : rest.slice(0, next);
 }
 
-function pick(value: unknown, ...keys: readonly string[]): unknown {
+export function pick(value: unknown, ...keys: readonly string[]): unknown {
     let current = value;
     for (const key of keys) {
         if (!isRecord(current)) {
@@ -947,7 +1018,7 @@ function parseHttpResponse(stdout: string): HttpResponse | undefined {
 }
 
 /** @returns the parsed value, or `undefined` when the text is not JSON (JSON itself never yields `undefined`). */
-function parseJson(text: string): unknown {
+export function parseJson(text: string): unknown {
     try {
         return JSON.parse(text);
     } catch (error) {
@@ -987,21 +1058,24 @@ function short(sha: string): string {
     return sha.slice(0, 7);
 }
 
-function runGh(args: readonly string[]): Promise<GhResult> {
+/** Runs gh with an argument array; a spawn failure or a timeout resolves to a failed result, it never rejects. */
+export function runGh(args: readonly string[], timeoutMillis = GH_TIMEOUT_MILLIS): Promise<GhResult> {
     return new Promise((resolve) => {
         execFile(
             "gh",
             args,
             {
                 encoding: "utf8",
-                timeout: GH_TIMEOUT_MILLIS,
+                timeout: timeoutMillis,
                 maxBuffer: GH_MAX_BUFFER_BYTES,
             },
             (error, stdout, stderr) => {
                 resolve({
                     code: exitCode(error),
                     stdout,
-                    stderr: error?.killed === true ? `gh timed out after ${GH_TIMEOUT_MILLIS / 1000}s` : stderr,
+                    stderr: error?.code === "ENOENT"
+                        ? "gh not found on PATH"
+                        : error?.killed === true ? `gh timed out after ${timeoutMillis / 1000}s` : stderr,
                 });
             },
         );

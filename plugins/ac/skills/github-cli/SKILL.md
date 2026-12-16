@@ -1,7 +1,7 @@
 ---
 name: github-cli
-description: "Work with GitHub repositories, issues, PRs, releases and Actions runs through the gh CLI instead of web fetches."
-when_to_use: "Use when researching a GitHub repository or reading and changing its issues, PRs, releases and Actions runs; local commits and history are ac:commit."
+description: "Work with GitHub through the gh CLI instead of web fetches."
+when_to_use: "Use for GitHub repositories, issues, PRs, releases and Actions runs; local history is ac:commit."
 ---
 
 # GitHub CLI
@@ -16,13 +16,21 @@ This file covers reading. Anything that changes state on GitHub is in `${CLAUDE_
 
 Pin reads to a commit SHA, not a branch, so the lines you cite stay the lines you read.
 
+### Read many files of a repository
+
+```bash
+node ${CLAUDE_PLUGIN_ROOT}/cli/ac.js repo OWNER/REPO@<ref>     # prints: REPO <path> sha=<sha>
+```
+
+Then Grep, Glob and Read (with offset and limit) on the path it prints. It resolves the ref to a SHA and downloads the tarball once into `${TMPDIR:-/tmp}/ac-repos/`, a cache shared across runs that you leave in place. Cite `https://github.com/OWNER/REPO/blob/<sha>/<path>#L<a>-L<b>` with the printed sha. A repository over 200 MB exits 3 (`--max-mb` raises the limit). The tarball has no history; for `git log` or `blame` use a clone.
+
 ### Resolve a ref to a SHA
 
 ```bash
 SHA=$(gh api repos/OWNER/REPO/commits/main --jq .sha)        # branch, tag or short SHA all work
 ```
 
-### Read a file at that commit
+### Read one file at that commit
 
 ```bash
 gh api -H 'Accept: application/vnd.github.raw+json' "repos/OWNER/REPO/contents/path/to/file.ts?ref=$SHA"
@@ -38,7 +46,7 @@ gh api "repos/OWNER/REPO/contents/src?ref=$SHA" --jq '.[] | .type + " " + .path'
 gh api "repos/OWNER/REPO/git/trees/$SHA?recursive=1" --jq '.tree[].path'            # every path
 ```
 
-Check `.truncated` on the recursive tree for very large repositories. For more than a handful of files, a shallow clone into a fresh scratch directory is cheaper than many calls: `gh repo clone OWNER/REPO /tmp/scratch -- --depth=1`.
+Check `.truncated` on the recursive tree for very large repositories. For more than a handful of files, use `ac repo` above rather than many calls; a shallow clone into a fresh scratch directory (`gh repo clone OWNER/REPO /tmp/scratch -- --depth=1`) is for when you need history.
 
 ### History of a path and comparing refs
 
@@ -67,11 +75,11 @@ gh issue view 123 -R OWNER/REPO --json title,state,body,comments,labels
 gh issue list -R OWNER/REPO --state all --search "is:closed label:bug" --limit 50 --json number,title,url
 gh pr view 456 -R OWNER/REPO --json title,body,files,commits,reviews,comments,statusCheckRollup
 gh pr diff 456 -R OWNER/REPO                                     # --name-only, --patch, -e '*.lock'
-gh pr checks 456 -R OWNER/REPO
+gh pr checks 456 -R OWNER/REPO                                   # one-off read; to wait, Monitor: timeout 1800 node ${CLAUDE_PLUGIN_ROOT}/cli/ac.js pr-watch 456 --repo OWNER/REPO
 gh api repos/OWNER/REPO/pulls/456/comments --paginate --jq '.[] | .path + ":" + (.line|tostring) + " " + .body'   # inline review comments
 ```
 
-`gh pr view --json comments` returns the conversation; line-level review comments live in `reviews` only as summaries, so use the `pulls/N/comments` endpoint for them. Whether a line comment's thread is resolved or outdated is GraphQL only (`reviewThreads`); listing the threads, replying to one and resolving one are under Review threads in `${CLAUDE_SKILL_DIR}/references/write-ops.md`. Issue and PR numbers share one number space per repository.
+`gh pr view --json comments` returns the conversation; line-level review comments live in `reviews` only as summaries, so use the `pulls/N/comments` endpoint for them. Whether a line comment's thread is resolved or outdated is GraphQL only (`reviewThreads`): read the threads in one compact list with `node ${CLAUDE_PLUGIN_ROOT}/cli/ac.js pr-threads <n> [--repo OWNER/REPO] [--all]`; replying and resolving are under Review threads in `${CLAUDE_SKILL_DIR}/references/write-ops.md`. Issue and PR numbers share one number space per repository.
 
 ### Releases and changelogs
 
