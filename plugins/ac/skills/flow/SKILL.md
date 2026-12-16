@@ -1,7 +1,7 @@
 ---
 name: flow
-description: "Run a medium or large request on the main thread: parallel research, interview, build in slices, oracle review."
-when_to_use: "Use before building anything that touches several files, an unfamiliar area or an open behaviour choice; not for a one-file change or an explicit /ac:plan."
+description: "Run a medium or large request on the main thread."
+when_to_use: "Use before building anything touching several files, an unfamiliar area or an open behaviour choice; not for a one-file change or an explicit /ac:plan."
 ---
 
 # ac:flow

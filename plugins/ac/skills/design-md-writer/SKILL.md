@@ -1,7 +1,7 @@
 ---
 name: design-md-writer
-description: "Write or audit a visual-identity DESIGN.md: design tokens plus rationale in the Google Labs format, for UI agents."
-when_to_use: "Use when a UI needs a brand or style spec or a token file for ac:frontend-design; the architecture doc is ac:architecture-md-writer."
+description: "Write or audit a visual-identity DESIGN.md for UI agents."
+when_to_use: "Use when a UI needs a brand or style spec or token file for ac:frontend-design; architecture doc is ac:architecture-md-writer."
 ---
 
 # DESIGN.md Writer

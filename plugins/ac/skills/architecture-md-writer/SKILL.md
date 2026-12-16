@@ -1,7 +1,7 @@
 ---
 name: architecture-md-writer
-description: "Write or audit an ARCHITECTURE.md for agents: boundaries, invariants with verify commands, flows and a change guide."
-when_to_use: "Use when creating or updating the architecture doc, or when agent changes keep landing in the wrong place; a UI style spec is ac:design-md-writer."
+description: "Write or audit an ARCHITECTURE.md for agents."
+when_to_use: "Use when creating or updating the architecture doc or agent changes keep landing in the wrong place; UI style is ac:design-md-writer."
 ---
 
 # ARCHITECTURE.md Writer

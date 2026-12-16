@@ -1,5 +1,5 @@
 ---
-description: "Plan a change: research in parallel, ask only the decisions the user must make, write a tiered plan. Writes no code."
+description: "Write a tiered plan for a change after research and key user decisions. Writes no code."
 when_to_use: "Use only when the user asks for a written plan, runs /ac:plan, or passes a .ac/tasks/*.yaml file."
 argument-hint: "[--auto] [--lane] [--slug <s>] [--revise] <topic description | .ac/tasks/*.yaml>"
 effort: high

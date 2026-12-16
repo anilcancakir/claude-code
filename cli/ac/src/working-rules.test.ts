@@ -86,7 +86,7 @@ test("every moved section is a top-level heading", () => {
 });
 
 test("the block fits one hook output with headroom", () => {
-    expect(block.length).toBeLessThan(9500);
+    expect(block.length).toBeLessThan(7500);
 });
 
 test("the block carries no en-dash or em-dash", () => {

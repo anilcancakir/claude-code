@@ -1,7 +1,7 @@
 ---
 name: frontend-design
-description: "Build distinctive, accessible web and mobile UI from a committed design direction and token plan."
-when_to_use: "Use when building or restyling pages, screens, components or Flutter widgets, or from a DESIGN.md or Stitch design; not for backend work."
+description: "Build accessible web and mobile UI from a design direction."
+when_to_use: "Use when building or restyling pages, screens, components or Flutter widgets, or from a DESIGN.md or Stitch design; not backend work."
 ---
 
 # ac:frontend-design

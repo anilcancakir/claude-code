@@ -1,6 +1,6 @@
 ---
 name: claude-md-rules-creator
-description: "Write or audit CLAUDE.md, CLAUDE.local.md and .claude/rules files: scope, paths, imports, size, and why a rule is ignored."
+description: "Write or audit CLAUDE.md, CLAUDE.local.md and .claude/rules files."
 when_to_use: "Use when creating or editing any of those files, or when Claude is not following one."
 disable-model-invocation: false
 ---
@@ -9,7 +9,7 @@ disable-model-invocation: false
 
 CLAUDE.md, CLAUDE.local.md and `.claude/rules/*.md` are one content type at runtime. The memory loader concatenates them behind a prefix that says they override the model's defaults, and they arrive in the first user message as a `<system-reminder>` block, never in `system`. The file shape only decides when a file loads and how a human maintains it.
 
-This skill writes the shortest file set that changes behavior on Opus 5.5 and Sonnet 5.5, and debugs "Claude is not following my CLAUDE.md". The prose inside a file is a prompt: route its phrasing through `ac:prompt-writer`. A multi-step procedure or a user-typed `/name` action is a skill (`ac:skill-creator`), a custom worker is an agent (`ac:agent-creator`), a why-and-scope document is `ac:project-md-writer`, an architecture document is `ac:architecture-md-writer`, UI tokens and visual direction are `ac:frontend-design` (a `paths:` rule over the view files can point at its DESIGN.md), and a feature's requirements are a PRD from `/ac:product`, never CLAUDE.md lines. A whole-project setup or audit, existing files and auto-memory included, is `/ac:init-project`.
+This skill writes the shortest file set that changes behavior on Opus 5.5 and Sonnet 5.5, and debugs "Claude is not following my CLAUDE.md". The prose inside a file is a prompt: route its phrasing through `ac:prompt-writer`. A multi-step procedure or a user-typed `/name` action is a skill (`ac:skill-creator`), a custom worker is an agent (body through `ac:prompt-writer`), a why-and-scope document is `ac:project-md-writer`, an architecture document is `ac:architecture-md-writer`, UI tokens and visual direction are `ac:frontend-design` (a `paths:` rule over the view files can point at its DESIGN.md), and a feature's requirements are a PRD from `/ac:product`, never CLAUDE.md lines. A whole-project setup or audit, existing files and auto-memory included, is `/ac:init-project`.
 
 ## Core principles
 

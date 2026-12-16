@@ -1,7 +1,7 @@
 ---
 name: project-md-writer
-description: "Write or audit a PROJECT.md (what, scope, constraints, decisions) for agents; commands and conventions go in CLAUDE.md."
-when_to_use: "Use when creating or updating a project overview doc, or when agents keep re-proposing ruled-out work."
+description: "Write or audit a PROJECT.md for agents; commands and conventions go in CLAUDE.md."
+when_to_use: "Use when creating or updating a project overview doc, or agents keep re-proposing ruled-out work."
 ---
 
 # PROJECT.md Writer

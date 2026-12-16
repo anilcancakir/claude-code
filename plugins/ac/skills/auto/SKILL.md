@@ -1,7 +1,7 @@
 ---
 name: auto
-description: "Away mode: carry the run in progress, or a new request, to completion unattended, ending at one verification gate."
-when_to_use: "Use when the user types /ac:auto or says in any language they are leaving and the work should go on until done, even while another flow is active; not for open-ended audits."
+description: "Away mode: finish the run or a new request unattended, ending at one gate."
+when_to_use: "Use when the user types /ac:auto or says in any language they are leaving and work should go on until done, even mid-flow; not for open-ended audits."
 argument-hint: "[request, and any outward action allowed while away: push, merge, pr, release, deploy]"
 effort: high
 ---

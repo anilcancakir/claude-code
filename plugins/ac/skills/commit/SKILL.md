@@ -1,6 +1,6 @@
 ---
 name: commit
-description: "Split the changes into atomic commits, preflight and push them; also rebase, squash and trace history. Pass --no-push when the user only asked to commit."
+description: "Split changes into atomic commits, preflight and push. Pass --no-push when only a commit was asked."
 when_to_use: "Use when committing, rebasing, squashing, cherry-picking or tracing history; GitHub issues and PRs are ac:github-cli."
 argument-hint: "[--skip-preflight] [--no-push]"
 allowed-tools: Bash, Read

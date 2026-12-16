@@ -1,6 +1,6 @@
 ---
 name: qa
-description: "Test recent work the way a QA engineer would: derive cases from the requirement and the diff, run them against the live app, fix critical and high findings, retest once."
+description: "Test recent work as a QA engineer: run cases live, fix critical and high findings."
 when_to_use: "Use when the user asks for QA, a test pass or a browser walk-through, or /ac:execute reaches Phase 3e; never start it unasked."
 argument-hint: "[--plan <slug>] [<focus>]"
 effort: high

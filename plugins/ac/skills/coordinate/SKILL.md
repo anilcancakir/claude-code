@@ -1,7 +1,7 @@
 ---
 name: coordinate
-description: "Turn a large request into a reviewed roadmap of bundles and drive them through parallel ac:lane worktrees."
-when_to_use: "Use when a request is too large for one plan and splits into bundles that can run in parallel worktrees; ends in one approved push."
+description: "Run a large request as a roadmap of bundles in parallel ac:lane worktrees."
+when_to_use: "Use when a request is too large for one plan and splits into bundles that can run in parallel; ends in one approved push."
 argument-hint: "<request> [--lanes N] [--max-workers N]"
 effort: high
 ---
