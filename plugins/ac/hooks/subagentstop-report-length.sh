@@ -4,8 +4,13 @@
 # Why. A subagent's final report enters the orchestrator's context and is re-read on every later
 # turn. Measured 2026-11-17..23: explore reports median ~7 KB against a body cap of 500 words,
 # librarian ~8.5 KB against 700; Haiku 5.5 does not hold a cap stated in one sentence. The caps,
-# 900 words (explore) and 1200 (librarian), sit near the measured medians, so about half of the
-# runs get one rewrite turn; a live 2.1.330 run went from 2,951 words to 630 with all 57 anchors kept.
+# 900 words (explore) and 1200 (librarian), sit near the measured medians; a live 2.1.330 run went
+# from 2,951 words to 630 with all 57 anchors kept.
+#
+# Trigger. The bounce fires only above 1.5x the cap (explore 1350, librarian 1800) and still asks for
+# a rewrite under the cap. Measured since 2026-12-01: the bare cap bounced 45.6% of explore and 56.3%
+# of librarian runs, and a rewrite shed a median 585 words past 1.5x but only 135 within 1.25x, so
+# the extra turn was not worth it for a mild overshoot.
 #
 # Opt-out. A brief whose output is one row per item and must not be merged (the `/ac:init-project`
 # audit) carries the line `REPORT-LENGTH: unbounded`; the hook finds it in the first user message
@@ -26,8 +31,8 @@ printf '%s' "$input" | jq -e . >/dev/null 2>&1 || exit 0
 # 1. Scope. A main-thread stop carries no agent_type, which is what leaves the orchestrator alone.
 agent_type="$(printf '%s' "$input" | jq -r '.agent_type // empty' 2>/dev/null)"
 case "$agent_type" in
-    ac:explore | explore) cap=900 ;;
-    ac:librarian | librarian) cap=1200 ;;
+    ac:explore | explore) cap=900 trigger=1350 ;;
+    ac:librarian | librarian) cap=1200 trigger=1800 ;;
     *) exit 0 ;;
 esac
 
@@ -47,12 +52,12 @@ find "$dir" -type f -mtime +1 -delete 2>/dev/null
 marker="$dir/$agent_id"
 [ -e "$marker" ] && exit 0
 
-# 3. Count the words of the last message. No message, or one within the cap, is nothing to judge.
+# 3. Count the words of the last message. No message, or one within the trigger, is nothing to judge.
 message="$(printf '%s' "$input" | jq -r '.last_assistant_message | strings' 2>/dev/null)" || exit 0
 [ -n "$message" ] || exit 0
 words="$(printf '%s' "$message" | wc -w | tr -d ' ')"
 case "$words" in '' | *[!0-9]*) exit 0 ;; esac
-[ "$words" -gt "$cap" ] || exit 0
+[ "$words" -gt "$trigger" ] || exit 0
 
 # The opt-out lives in the brief, which is the transcript's first user record. -R with fromjson?
 # skips a torn line; an unreadable transcript means no opt-out was seen, so the cap applies.

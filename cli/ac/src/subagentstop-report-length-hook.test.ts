@@ -61,7 +61,7 @@ function payload(overrides: Record<string, unknown> = {}): string {
         agent_type: "ac:explore",
         agent_id: "agent1",
         stop_hook_active: false,
-        last_assistant_message: words(1000),
+        last_assistant_message: words(1400),
         background_tasks: [],
         ...overrides,
     });
@@ -76,13 +76,13 @@ function blockReason(stdout: string): string {
 
 const SILENT: HookResult = { exitCode: 0, stdout: "" };
 
-test("an explore report over 900 words blocks, naming the count and the cap", () => {
+test("an explore report over its 1350-word trigger blocks, naming the count and the cap", () => {
     const result = runHook(payload());
     const reason = blockReason(result.stdout);
 
     expect(result.exitCode).toBe(0);
-    expect(reason).toContain("1000 words");
-    expect(reason).toContain("cap is 900");
+    expect(reason).toContain("1400 words");
+    expect(reason).toContain("the cap is 900");
     expect(reason).toContain("file_path:line_number");
     expect(reason).toContain("last message alone");
 });
@@ -105,32 +105,40 @@ test("a brief without the opt-out, or with it only in a later message, still blo
     expect(reason).toContain("repeat it under the cap");
 });
 
-test("an explore report at exactly 900 words is silent", () => {
-    expect(runHook(payload({ last_assistant_message: words(900) }))).toEqual(SILENT);
+test("an explore report of 1000 words, past the cap but within the trigger, is silent", () => {
+    expect(runHook(payload({ last_assistant_message: words(1000) }))).toEqual(SILENT);
 });
 
-test("an explore report at 901 words blocks", () => {
-    expect(blockReason(runHook(payload({ last_assistant_message: words(901) })).stdout)).toContain("901 words");
+test("an explore report at exactly 1350 words is silent", () => {
+    expect(runHook(payload({ last_assistant_message: words(1350) }))).toEqual(SILENT);
+});
+
+test("an explore report at 1351 words blocks", () => {
+    expect(blockReason(runHook(payload({ last_assistant_message: words(1351) })).stdout)).toContain("1351 words");
 });
 
 test("a librarian report of 1000 words is silent", () => {
-    expect(runHook(payload({ agent_type: "ac:librarian" }))).toEqual(SILENT);
+    expect(runHook(payload({ agent_type: "ac:librarian", last_assistant_message: words(1000) }))).toEqual(SILENT);
 });
 
-test("a librarian report of 1300 words blocks against its own cap", () => {
-    const result = runHook(payload({ agent_type: "ac:librarian", last_assistant_message: words(1300) }));
+test("a librarian report of 1700 words, past the cap but within the trigger, is silent", () => {
+    expect(runHook(payload({ agent_type: "ac:librarian", last_assistant_message: words(1700) }))).toEqual(SILENT);
+});
+
+test("a librarian report of 1900 words blocks against its own cap", () => {
+    const result = runHook(payload({ agent_type: "ac:librarian", last_assistant_message: words(1900) }));
     const reason = blockReason(result.stdout);
 
-    expect(reason).toContain("1300 words");
-    expect(reason).toContain("cap is 1200");
+    expect(reason).toContain("1900 words");
+    expect(reason).toContain("the cap is 1200");
 });
 
 test("the bare names explore and librarian are in scope", () => {
     const explore = runHook(payload({ agent_type: "explore" }));
-    const librarian = runHook(payload({ agent_type: "librarian", agent_id: "agent2", last_assistant_message: words(1300) }));
+    const librarian = runHook(payload({ agent_type: "librarian", agent_id: "agent2", last_assistant_message: words(1900) }));
 
-    expect(blockReason(explore.stdout)).toContain("cap is 900");
-    expect(blockReason(librarian.stdout)).toContain("cap is 1200");
+    expect(blockReason(explore.stdout)).toContain("the cap is 900");
+    expect(blockReason(librarian.stdout)).toContain("the cap is 1200");
 });
 
 test("another agent type is silent however long its report", () => {
