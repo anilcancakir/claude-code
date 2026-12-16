@@ -1,5 +1,5 @@
 ---
-description: "Run an approved ac plan to completion, wave by wave, with cost-tiered workers, per-wave verification and a final review."
+description: "Run an approved ac plan to completion, wave by wave."
 when_to_use: "Use after /ac:plan writes a plan you want built; takes a plan slug or path."
 argument-hint: "<plan-slug | .ac/plans/<slug>/plan.md> [--auto] [--lane] [--max-parallel N] [--no-oracle] [--no-qa] [--no-checkpoint-commits]"
 effort: high
@@ -15,13 +15,13 @@ Plan: $ARGUMENTS
 
 These hold for the whole run, including after a compaction, which keeps only the first 5,000 tokens of a re-attached skill. Everything below this block is procedure; these are the bounds.
 
-**Turn termination.** Your turn ends on exactly one of: an `AskUserQuestion` call, the Phase 4b execution summary, a named BLOCKER from `<auto_mode>`, or a one-line wait status while background workers you spawned still run (each task-notification starts your next turn; never wait with a `sleep` or polling loop). Nothing else ends it. Never end a turn by describing what you would do next, and never propose that the user open a fresh session to continue the run.
+**Turn termination.** Your turn ends on exactly one of: an `AskUserQuestion` call, the Phase 4b execution summary, a named BLOCKER from `<auto_mode>`, a one-line wait status while background workers you spawned still run (each task-notification starts your next turn; never wait with a `sleep` or polling loop), or a one-line status after a `Checkpoint scheduled:` answer at 2g2. Nothing else ends it. Never end a turn by describing what you would do next, and never propose that the user open a fresh session to continue the run.
 
 Under `LANE_MODE` (set by `--lane`: this run is an `ac:lane` subagent, which has no `AskUserQuestion` and whose parent sees only its last message) the legal turn end is the lane status block defined in `${CLAUDE_PLUGIN_ROOT}/skills/coordinate/references/lane-protocol.md`, and every turn ends with one. `status: WORKING` replaces the one-line wait status while workers run, `status: BLOCKED` replaces `AskUserQuestion` at every BLOCKER (see `<auto_mode>`), `status: DONE` ends Phase 4b, and `status: FAILED` ends a halt that has no option to offer (plan not found, a truncated plan, a count mismatch). A lane never calls `AskUserQuestion`, never pushes and never runs `ac:qa`.
 
 Every branch that terminates the run deletes this run's marker, `.ac/state/execute/<slug>.json`, first, and leaves every other slug's marker alone: while a marker this session owns exists and no background worker is running, the `Stop` hook (`${CLAUDE_PLUGIN_ROOT}/hooks/stop-guard.sh`) blocks the turn from ending and returns the outstanding step count to you. The marker's absence is what permits a terminal stop.
 
-**Context.** Auto-compaction summarizes older turns and the run continues. A filling context window is not a stopping condition, not a reason to hand the remainder back, and not a reason to suggest a new session. No compaction command is available to you, so never plan around invoking `/compact`. When the procedure you need has been truncated away, re-invoke the `ac:execute` skill to restore this body, then read `PLAN_PATH` for the authoritative step state.
+**Context.** Auto-compaction summarizes older turns and the run continues. A filling context window is not a stopping condition, not a reason to hand the remainder back, and not a reason to suggest a new session. You cannot run `/compact`, so never plan around it; the one place a compaction is requested is the wave-boundary checkpoint at 2g2, which asks the `ac-checkpoint` mod to compact and resume the run. When the procedure you need has been truncated away, re-invoke the `ac:execute` skill to restore this body, then read `PLAN_PATH` for the authoritative step state.
 
 **A stop needs a name.** "I cannot verify this properly in the remaining context" is not a reason. When a step genuinely cannot be completed to the plan's standard, the reason is one of: a fact you do not have and cannot obtain, a decision only the user can make, or a gate you cannot pass. Each maps to a BLOCKER branch (2i, 2j, 3c) that surfaces an `AskUserQuestion` and deletes the marker. Name the class, take the branch, report what did land. Never substitute a capacity limit for the real reason.
 
@@ -163,6 +163,8 @@ MODIFIED_FILES = []                     # tracked across waves; passed to Phase 
 STEP_FAILURES = []                      # one {step, wave} per step at terminal failure; 2j asks whether they span 2+ waves
 WORKER_RETRY_PER_STEP = {}              # retries spent per step (effort rung, tier rung), max 2
 ```
+
+On a resume after a 2g2 checkpoint, `STEP_FAILURES`, `MODIFIED_FILES` and `ACCUMULATED_WISDOM` start from the values the compaction summary carries instead of empty. Everything else comes back from the plan file's checkboxes, which is why 2g2 runs only after a wave that ticked every step.
 
 Then write this run's marker, `.ac/state/execute/<slug>.json` (the plan slug, characters `[A-Za-z0-9._-]` only; a
 hook ignores any other name), which the file-scope, SessionStart and `Stop` hooks read. Each running plan owns its own
@@ -541,6 +543,19 @@ reviewer tier or the oracle default.
 A commit failure here is a BLOCKER: print the git error and take the branch in
 `${CLAUDE_SKILL_DIR}/references/execution-state.md`. Never auto-retry, because a failed commit usually means the
 tree is in a state you did not expect.
+
+### 2g2. Context checkpoint
+
+Every later turn re-reads the main context, so a clean compaction at a wave boundary is cheaper than carrying it to the end. Skip this step on the last wave (Phase 3 follows directly), when `LANE_MODE` is true (a lane has no one to resume it), and when the wave left any step unticked (a terminal failure, a skip, a step accepted at 2j or blocked under `<auto_mode>`): a resume picks its work from unticked checkboxes, so it would run those steps again and override the decision behind them. Otherwise run it once the wave is verified, committed (or commits are off), every step is ticked and no worker or agent is running.
+
+`ToolSearch` `select:mcp__ac-checkpoint__checkpoint`; when it finds nothing the mod is not installed, so carry on to 2h. Otherwise call it with `resume: "/ac:execute <slug> <the flags this run was started with>"` (add `--auto` whenever `AUTO_MODE` is true, including a run `ac:auto` adopted mid-way; never `--lane`) and `instructions` in four parts:
+
+1. Progress: waves done, the next wave.
+2. State the resume cannot rebuild from the plan file: the current values of `STEP_FAILURES`, `MODIFIED_FILES` and `ACCUMULATED_WISDOM`, verbatim.
+3. Constraints and user decisions made during the run.
+4. Critical references: `PLAN_PATH`, the report and evidence paths.
+
+On a result starting `Checkpoint scheduled:` end the turn with one line; the session compacts and re-invokes this skill. Any other result (`No checkpoint needed:`, `Checkpoint not now:`) means carry on in this turn.
 
 ### 2h. Progress table
 
