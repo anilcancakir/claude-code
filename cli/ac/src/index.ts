@@ -31,6 +31,7 @@ import { syncArchive } from "./history-sync.ts";
 import type { HistorySyncReport } from "./history-sync.ts";
 import { openHistoryStore } from "./history-store.ts";
 import type { HistoryStore } from "./history-store.ts";
+import { registerReviewCommands } from "./review-cli.ts";
 
 const program = new Command();
 
@@ -619,5 +620,7 @@ function resolvePrWatchHead(head: string | undefined): string {
         throw new PrWatchUsageError("cannot resolve HEAD (not a git checkout, or no commit yet); pass --head <sha>");
     }
 }
+
+registerReviewCommands(program);
 
 await program.parseAsync(process.argv);

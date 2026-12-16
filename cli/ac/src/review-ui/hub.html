@@ -1,0 +1,1475 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Review hub</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="ui/app.css">
+</head>
+<body>
+<header class="rv-header">
+    <div>
+        <div class="rv-eyebrow" id="round"></div>
+        <h1 id="title"></h1>
+    </div>
+    <div class="rv-segment" id="views" role="group"></div>
+    <div class="rv-header-end" id="header-end"></div>
+</header>
+<p class="rv-banner rv-mono" id="banner" hidden></p>
+<main class="rv-wrap">
+    <div class="rv-filters" id="filters"></div>
+    <p class="rv-error" id="error" role="alert" hidden></p>
+    <div id="sections"></div>
+    <div id="decisions"></div>
+    <section class="rv-flow" id="flow" hidden>
+        <p class="rv-muted rv-section" id="flow-empty" hidden></p>
+        <div class="rv-flow-tools" id="flow-tools"></div>
+        <div class="rv-flow-viewport" id="flow-viewport" role="region">
+            <div class="rv-flow-sizer" id="flow-sizer">
+                <div class="rv-flow-canvas" id="flow-canvas">
+                    <svg class="rv-flow-edges" id="flow-edges" aria-hidden="true">
+                        <defs>
+                            <marker id="rv-arrow" class="rv-arrow" viewBox="0 0 10 10" refX="9" refY="5"
+                                markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                                <path d="M0 0L10 5L0 10z"></path>
+                            </marker>
+                            <marker id="rv-arrow-hot" class="rv-arrow rv-arrow--hot" viewBox="0 0 10 10" refX="9"
+                                refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                                <path d="M0 0L10 5L0 10z"></path>
+                            </marker>
+                        </defs>
+                        <g id="flow-paths"></g>
+                    </svg>
+                    <div id="flow-labels"></div>
+                    <div id="flow-nodes"></div>
+                </div>
+            </div>
+        </div>
+    </section>
+</main>
+<script src="data.js"></script>
+<script src="ui/common.js"></script>
+<script>
+(() => {
+    const UI = ReviewUI;
+    const { t, h } = UI;
+    const STATUSES = [
+        "review",
+        "redo",
+        "approved",
+        "planned",
+        "archived",
+    ];
+    const EXCERPT_LENGTH = 160;
+    const TEXT_THUMB_LINES = 14;
+    const SVG_NS = "http://www.w3.org/2000/svg";
+    const PORTRAIT_KINDS = [
+        "image",
+        "html",
+        "video",
+    ];
+    const PORTRAIT_BELOW = 600;
+    const FLOW = {
+        nodeWidth: 200,
+        nodeHeight: 240,
+        gapX: 128,
+        gapY: 56,
+        pad: 48,
+        loopRoom: 104,
+        stubLength: 40,
+        stubSpacing: 28,
+        stubRoom: 176,
+        headingRoom: 40,
+        minColumns: 4,
+        minZoom: 0.25,
+        maxZoom: 2,
+        zoomStep: 1.25,
+        wheelRate: 0.004,
+        // Thumbnails mount once their node comes this close to the visible part of the canvas.
+        mountMargin: "400px",
+    };
+    const state = {
+        hub: null,
+        view: "list",
+        filter: "all",
+        cards: new Map(),
+        sectionsSig: "",
+        decisionsSig: "",
+        drawer: null,
+        flow: {
+            nodes: new Map(),
+            hot: new Map(),
+            width: 0,
+            height: 0,
+            zoom: 1,
+            fitted: false,
+            toolsLang: "",
+            zoomLabel: null,
+        },
+    };
+    const flowViewport = document.getElementById("flow-viewport");
+    // Each thumbnail iframe renders at the artifact's own width and is scaled to fit its box.
+    const thumbObserver = new ResizeObserver((records) => {
+        for (const record of records) {
+            const box = record.target;
+            if (!box.clientWidth) {
+                continue;
+            }
+            const iframe = box.querySelector("iframe");
+            const width = Number(iframe.dataset.width);
+            const scale = box.clientWidth / width;
+            iframe.style.width = `${width}px`;
+            iframe.style.height = `${box.clientHeight / scale}px`;
+            iframe.style.transform = `scale(${scale})`;
+        }
+    });
+    const pendingThumbs = new WeakMap();
+    const thumbLoader = new IntersectionObserver((entries) => {
+        for (const entry of entries) {
+            if (entry.isIntersecting) {
+                thumbLoader.unobserve(entry.target);
+                entry.target.append(thumbnail(pendingThumbs.get(entry.target)));
+            }
+        }
+    }, {
+        root: flowViewport,
+        rootMargin: FLOW.mountMargin,
+    });
+
+    function itemById(id) {
+        return state.hub.items.find((item) => item.id === id) || null;
+    }
+
+    function matchesFilter(item) {
+        return state.filter === "all" || item.status === state.filter;
+    }
+
+    function clamp(value, min, max) {
+        return Math.min(max, Math.max(min, value));
+    }
+
+    // ---- Routing: #flow picks the view, item= or decision= the drawer --------------------------------------
+
+    function route() {
+        const params = new URLSearchParams(location.hash.slice(1));
+
+        return {
+            view: params.has("flow") ? "flow" : "list",
+            item: params.get("item"),
+            decision: params.get("decision"),
+        };
+    }
+
+    function routeHash(view, key, id) {
+        const parts = view === "flow" ? [
+            "flow",
+        ] : [];
+        if (id) {
+            parts.push(`${key}=${encodeURIComponent(id)}`);
+        }
+
+        return parts.length ? `#${parts.join("&")}` : "";
+    }
+
+    function replaceRoute(view, key, id) {
+        history.replaceState(null, "", location.pathname + location.search + routeHash(view, key, id));
+    }
+
+    function openEntity(key, id) {
+        location.hash = routeHash(route().view, key, id);
+    }
+
+    function openItem(id) {
+        openEntity("item", id);
+    }
+
+    function setView(view) {
+        const current = route();
+        const key = current.item ? "item" : "decision";
+        replaceRoute(view, key, current.item || current.decision);
+        render();
+    }
+
+    /** Click, Enter and Space handlers for a div with a button role. */
+    function activator(open) {
+        return {
+            onclick: open,
+            onkeydown: (event) => {
+                if (event.key === "Enter" || event.key === " ") {
+                    event.preventDefault();
+                    open();
+                }
+            },
+        };
+    }
+
+    // ---- Header and filters ----------------------------------------------------------------------------
+
+    function renderHeader() {
+        const hub = state.hub;
+        const waiting = hub.items.filter((item) => item.status === "review").length
+            + hub.decisions.filter((decision) => decision.status === "open").length;
+        const openDecisions = hub.decisions.filter((decision) => decision.status === "open").length;
+        document.title = t("page.hub", {
+            title: hub.title,
+        });
+        document.getElementById("round").textContent = t("round", {
+            n: hub.round,
+        });
+        document.getElementById("title").textContent = hub.title;
+        const counts = STATUSES
+            .map((status) => [
+                status,
+                hub.items.filter((item) => item.status === status).length,
+            ])
+            .filter(([, count]) => count)
+            .map(([status, count]) => h("span", {
+                class: "rv-count",
+            }, UI.statusChip(status), ` ${count}`));
+        if (openDecisions) {
+            counts.push(h("span", {
+                class: "rv-count",
+            }, h("span", {
+                class: "rv-chip rv-chip--open",
+                text: t("decisions"),
+            }), ` ${openDecisions}`));
+        }
+        if (waiting && !UI.staticData) {
+            counts.push(h("a", {
+                class: "rv-button rv-button--primary",
+                href: "review",
+            }, t("startReview", {
+                n: waiting,
+            })));
+        }
+        document.getElementById("header-end").replaceChildren(...counts);
+    }
+
+    function renderViews() {
+        const host = document.getElementById("views");
+        host.setAttribute("aria-label", t("view"));
+        host.replaceChildren(...[
+            [
+                "list",
+                t("viewList"),
+            ],
+            [
+                "flow",
+                t("viewFlow"),
+            ],
+        ].map(([view, label]) => h("button", {
+            "type": "button",
+            "class": state.view === view ? "is-on" : null,
+            "aria-pressed": state.view === view ? "true" : "false",
+            "onclick": () => setView(view),
+        }, label)));
+    }
+
+    function renderFilters() {
+        const chip = (value, label, count) => h("button", {
+            "type": "button",
+            "class": state.filter === value ? "rv-filter is-on" : "rv-filter",
+            "aria-pressed": state.filter === value ? "true" : "false",
+            "onclick": () => {
+                state.filter = value;
+                render();
+            },
+        }, label, h("span", {
+            class: "rv-mono",
+            text: String(count),
+        }));
+        const present = STATUSES.filter((status) => state.hub.items.some((item) => item.status === status));
+        document.getElementById("filters").replaceChildren(
+            chip("all", t("all"), state.hub.items.length),
+            ...present.map((status) => chip(
+                status,
+                t(`status.${status}`),
+                state.hub.items.filter((item) => item.status === status).length,
+            )),
+        );
+    }
+
+    // ---- Thumbnails, shared by list cards, flow nodes and decision cards ----------------------------------
+
+    function iconThumb(glyph, glyphClass, caption) {
+        return h("div", {
+            class: "rv-thumb",
+        }, h("div", {
+            class: "rv-thumb-icon",
+        }, h("span", {
+            "class": glyphClass ? `rv-thumb-glyph ${glyphClass}` : "rv-thumb-glyph",
+            "aria-hidden": "true",
+            "text": glyph,
+        }), caption));
+    }
+
+    /** Reads an entity's text into a thumbnail; a failure is written into `node` instead. */
+    function loadText(entity, node, onText) {
+        UI.readText(entity).then(onText, (error) => {
+            node.replaceChildren(h("p", {
+                class: "rv-error",
+                text: t("fileFailed", {
+                    path: entity.src,
+                    error: error.message,
+                }),
+            }));
+        });
+    }
+
+    /** The first heading and paragraph of a markdown file or of a spec's `body`. */
+    function docThumb(entity, eyebrow) {
+        const doc = h("div", {
+            class: "rv-thumb-doc",
+            text: t("loading"),
+        });
+        loadText(entity, doc, (source) => {
+            const rendered = h("div");
+            rendered.innerHTML = UI.renderMarkdown(source, entity.src || "");
+            const heading = rendered.querySelector("h1, h2, h3, h4, h5, h6");
+            const paragraph = rendered.querySelector("p");
+            const excerpt = paragraph ? paragraph.textContent.trim() : "";
+            doc.replaceChildren(...[
+                eyebrow ? h("span", {
+                    class: "rv-eyebrow",
+                    text: eyebrow,
+                }) : null,
+                h("b", {
+                    text: heading ? heading.textContent : entity.name,
+                }),
+                h("p", {
+                    text: excerpt.length > EXCERPT_LENGTH ? `${excerpt.slice(0, EXCERPT_LENGTH - 1)}…` : excerpt,
+                }),
+            ].filter(Boolean));
+        });
+
+        return h("div", {
+            class: "rv-thumb",
+        }, doc);
+    }
+
+    /** A thumbnail for an item or a decision with an artifact. */
+    function thumbnail(entity) {
+        if (!entity.src) {
+            return docThumb(entity, t("spec"));
+        }
+        if (entity.kind === "image" || (entity.kind === "html" && entity.still)) {
+            return h("div", {
+                class: "rv-thumb",
+            }, h("img", {
+                src: UI.fileUrl(entity.kind === "image" ? entity.src : entity.still),
+                alt: "",
+                loading: "lazy",
+            }));
+        }
+        if (entity.kind === "html") {
+            const thumb = h("div", {
+                class: "rv-thumb",
+            }, h("iframe", {
+                "src": UI.fileUrl(entity.src),
+                "title": entity.name || entity.title,
+                "data-width": entity.width || 390,
+                "loading": "lazy",
+                "tabindex": "-1",
+                "aria-hidden": "true",
+                "scrolling": "no",
+            }));
+            thumbObserver.observe(thumb);
+
+            return thumb;
+        }
+        if (entity.kind === "audio") {
+            const caption = h("span", {
+                class: "rv-thumb-caption",
+                text: t("audioFile"),
+            });
+            // A detached element still loads metadata, which is all the card needs for the duration.
+            const audio = h("audio", {
+                src: UI.fileUrl(entity.src),
+                preload: "metadata",
+            });
+            audio.addEventListener("loadedmetadata", () => {
+                caption.textContent = UI.formatTime(audio.duration);
+            });
+
+            return iconThumb("♪", "", caption);
+        }
+        if (entity.kind === "pdf") {
+            return iconThumb(t("pdfFile"), "rv-thumb-glyph--pdf", h("span", {
+                class: "rv-thumb-caption",
+                text: entity.src.split("/").pop(),
+            }));
+        }
+        if (entity.kind === "text") {
+            const lines = h("pre", {
+                class: "rv-thumb-text",
+                text: t("loading"),
+            });
+            loadText(entity, lines, (source) => {
+                lines.textContent = source.split(/\r?\n/).slice(0, TEXT_THUMB_LINES).join("\n");
+            });
+
+            return h("div", {
+                class: "rv-thumb",
+            }, lines);
+        }
+        if (entity.kind === "video") {
+            return h("div", {
+                class: "rv-thumb",
+            }, h("video", {
+                src: UI.fileUrl(entity.src),
+                preload: "metadata",
+                muted: true,
+                playsinline: true,
+            }));
+        }
+
+        return docThumb(entity, null);
+    }
+
+    function lastActivity(item) {
+        const last = item.notes[item.notes.length - 1];
+
+        return last ? t("lastNote", {
+            date: UI.formatDate(last.at),
+        }) : UI.formatDate(item.updated);
+    }
+
+    /** Everything a card or a flow node shows; they are rebuilt only when it moves, so a poll keeps thumbnails. */
+    function itemSig(item) {
+        return JSON.stringify([
+            item.kind,
+            item.src,
+            item.still,
+            item.width,
+            item.updated,
+            item.status,
+            item.name,
+            UI.groupName(state.hub, item.group),
+            lastActivity(item),
+            state.hub.lang,
+        ]);
+    }
+
+    // ---- Cards -----------------------------------------------------------------------------------------
+
+    function card(item) {
+        const sig = itemSig(item);
+        const cached = state.cards.get(item.id);
+        if (cached && cached.sig === sig) {
+            return cached.node;
+        }
+        // A div with a button role, because a real <button> may not contain the thumbnail's iframe or video.
+        const node = h("div", {
+            "class": "rv-card",
+            "role": "button",
+            "tabindex": "0",
+            "aria-label": item.name,
+            ...activator(() => openItem(item.id)),
+        }, thumbnail(item), h("span", {
+            class: "rv-card-body",
+        }, h("b", {
+            text: item.name,
+        }), UI.statusChip(item.status), h("span", {
+            class: "rv-mono rv-muted",
+            style: {
+                fontSize: "12px",
+            },
+            text: lastActivity(item),
+        })));
+        if (cached) {
+            cached.node.replaceWith(node);
+        }
+        state.cards.set(item.id, {
+            sig,
+            node,
+        });
+
+        return node;
+    }
+
+    function renderSections() {
+        const hub = state.hub;
+        const items = UI.orderedItems(hub).filter(matchesFilter);
+        const known = new Set(hub.groups.map((group) => group.id));
+        const sections = [
+            ...hub.groups.map((group) => ({
+                group,
+                items: items.filter((item) => item.group === group.id),
+            })),
+            {
+                group: null,
+                items: items.filter((item) => !known.has(item.group)),
+            },
+        ].filter((section) => section.items.length);
+        const sig = JSON.stringify([
+            state.filter,
+            hub.lang,
+            sections.map((section) => [
+                section.group,
+                section.items.map((item) => item.id),
+            ]),
+        ]);
+        if (sig === state.sectionsSig) {
+            items.forEach(card);
+            return;
+        }
+        state.sectionsSig = sig;
+        const host = document.getElementById("sections");
+        if (!sections.length) {
+            host.replaceChildren(h("p", {
+                class: "rv-muted rv-section",
+                text: hub.items.length ? t("noItems") : t("emptyHub"),
+            }));
+            return;
+        }
+        host.replaceChildren(...sections.map((section) => h("section", {
+            class: "rv-section",
+        }, [
+            h("h2", {
+                text: section.group ? section.group.name : t("ungrouped"),
+            }),
+            section.group && section.group.description ? h("p", {
+                text: section.group.description,
+            }) : null,
+            h("div", {
+                class: "rv-grid",
+            }, section.items.map(card)),
+        ])));
+    }
+
+    // ---- Decisions -------------------------------------------------------------------------------------
+
+    function exampleBox(decision) {
+        return decision.example ? h("div", {
+            class: "rv-example",
+        }, h("div", {
+            class: "rv-eyebrow",
+            text: t("example"),
+        }), decision.example) : null;
+    }
+
+    /** An option's own artifact as a thumbnail; a click opens the file full size. */
+    function optionArtifact(decision, option) {
+        const entity = UI.optionEntity(decision, option);
+
+        return h("div", {
+            class: "rv-option-artifact",
+        }, thumbnail(entity), UI.fullSizeLink(entity));
+    }
+
+    /** Options with artifacts of their own lay out as variant cards side by side. */
+    function decisionOptions(decision) {
+        const cards = decision.options.some((option) => option.src);
+
+        return h("div", {
+            class: cards ? "rv-options rv-options--cards" : "rv-options",
+        }, decision.options.map((option) => h("div", {
+            class: decision.chosen === option.label ? "rv-option is-on" : "rv-option",
+        }, [
+            h("b", {
+                text: option.label,
+            }),
+            decision.chosen === option.label ? h("span", {
+                class: "rv-chip rv-chip--approved",
+                text: t("chosen"),
+            }) : null,
+            option.recommended ? h("span", {
+                class: "rv-chip rv-chip--planned",
+                text: t("recommended"),
+            }) : null,
+            option.note ? h("small", {
+                text: option.note,
+            }) : null,
+            option.src ? optionArtifact(decision, option) : null,
+        ])));
+    }
+
+    function decisionCard(decision) {
+        const artifact = decision.src ? h("div", {
+            "class": "rv-decision-thumb",
+            "role": "button",
+            "tabindex": "0",
+            "aria-label": t("openLarge", {
+                name: decision.title,
+            }),
+            ...activator(() => openEntity("decision", decision.id)),
+        }, thumbnail(decision)) : null;
+
+        return h("article", {
+            class: artifact ? "rv-decision-card has-artifact" : "rv-decision-card",
+        }, artifact, h("div", {
+            class: "rv-decision-main",
+        }, [
+            h("div", {
+                class: "rv-headrow",
+            }, h("h3", {
+                text: decision.title,
+            }), UI.statusChip(decision.status)),
+            decision.context ? h("p", {
+                text: decision.context,
+            }) : null,
+            exampleBox(decision),
+            decisionOptions(decision),
+            decision.notes.length ? h("div", {
+                class: "rv-label",
+                text: t("history"),
+            }) : null,
+            decision.notes.length ? UI.notesList(decision.notes) : null,
+        ]));
+    }
+
+    /** Rebuilt only when a decision changed, so a poll does not reload an artifact thumbnail. */
+    function renderDecisions() {
+        const host = document.getElementById("decisions");
+        const rank = (decision) => (decision.status === "open" ? 0 : 1);
+        const decisions = [...state.hub.decisions].sort((a, b) => rank(a) - rank(b));
+        const shown = state.filter === "all" ? decisions : [];
+        const sig = JSON.stringify([
+            state.hub.lang,
+            shown,
+        ]);
+        if (sig === state.decisionsSig) {
+            return;
+        }
+        state.decisionsSig = sig;
+        if (!shown.length) {
+            host.replaceChildren();
+            return;
+        }
+        host.replaceChildren(h("section", {
+            class: "rv-section",
+        }, h("h2", {
+            text: t("decisions"),
+        }), h("div", {
+            class: "rv-decisions",
+        }, shown.map(decisionCard))));
+    }
+
+    // ---- Flow layout -----------------------------------------------------------------------------------
+
+    /**
+     * Places `items` (hub order) left to right by their longest path from the roots. A back edge, found by a
+     * depth-first walk in hub order, does not rank and loops over the top; each rank is ordered by group and
+     * hub order, then once by the mean row of its predecessors. Items without any link get a row of their own.
+     */
+    function flowLayout(items) {
+        const { nodeWidth, nodeHeight, gapX, gapY, pad } = FLOW;
+        const hubIndex = new Map(items.map((item, index) => [
+            item.id,
+            index,
+        ]));
+        const known = new Set(state.hub.items.map((item) => item.id));
+        const groupRank = new Map(state.hub.groups.map((group, index) => [
+            group.id,
+            index,
+        ]));
+        const outgoing = new Map(items.map((item) => [
+            item.id,
+            [],
+        ]));
+        const incoming = new Map(items.map((item) => [
+            item.id,
+            [],
+        ]));
+        const edges = [];
+        const stubs = [];
+
+        // 1. Edges between shown items; a link to an id the hub lacks is a stub, one to a filtered-out item nothing.
+        for (const item of items) {
+            for (const link of item.links) {
+                if (hubIndex.has(link.to)) {
+                    const edge = {
+                        from: item.id,
+                        to: link.to,
+                        label: link.label,
+                        back: false,
+                    };
+                    edges.push(edge);
+                    outgoing.get(item.id).push(edge);
+                    incoming.get(link.to).push(edge);
+                } else if (!known.has(link.to)) {
+                    stubs.push({
+                        from: item.id,
+                        to: link.to,
+                        label: link.label,
+                    });
+                }
+            }
+        }
+        const stubbed = new Set(stubs.map((stub) => stub.from));
+        const linked = items.filter((item) => (
+            outgoing.get(item.id).length || incoming.get(item.id).length || stubbed.has(item.id)
+        ));
+
+        // 2. Back edges: the ones reaching an item still on the walk's stack would close a cycle.
+        const walk = new Map();
+        const visit = (id) => {
+            walk.set(id, "open");
+            for (const edge of outgoing.get(id)) {
+                if (walk.get(edge.to) === "open") {
+                    edge.back = true;
+                } else if (!walk.has(edge.to)) {
+                    visit(edge.to);
+                }
+            }
+            walk.set(id, "done");
+        };
+        const forwardIn = (id) => incoming.get(id).filter((edge) => !edge.back);
+        linked.filter((item) => !incoming.get(item.id).length).forEach((item) => visit(item.id));
+        linked.filter((item) => !walk.has(item.id)).forEach((item) => visit(item.id));
+
+        // 3. Longest path from the roots over forward edges, walked in topological order.
+        const rank = new Map(linked.map((item) => [
+            item.id,
+            0,
+        ]));
+        const waiting = new Map(linked.map((item) => [
+            item.id,
+            forwardIn(item.id).length,
+        ]));
+        const queue = linked.filter((item) => !waiting.get(item.id)).map((item) => item.id);
+        for (let i = 0; i < queue.length; i++) {
+            for (const edge of outgoing.get(queue[i]).filter((candidate) => !candidate.back)) {
+                rank.set(edge.to, Math.max(rank.get(edge.to), rank.get(queue[i]) + 1));
+                waiting.set(edge.to, waiting.get(edge.to) - 1);
+                if (!waiting.get(edge.to)) {
+                    queue.push(edge.to);
+                }
+            }
+        }
+
+        // 4. Rows: group order then hub order, then one barycentre pass to cut crossings.
+        const columns = Array.from({
+            length: linked.length ? Math.max(...rank.values()) + 1 : 0,
+        }, () => []);
+        linked.forEach((item) => columns[rank.get(item.id)].push(item));
+        const groupOf = (item) => groupRank.get(item.group) ?? groupRank.size;
+        const row = new Map();
+        columns.forEach((column, index) => {
+            column.sort((a, b) => groupOf(a) - groupOf(b) || hubIndex.get(a.id) - hubIndex.get(b.id));
+            const keyed = column.map((item, position) => {
+                const rows = forwardIn(item.id).map((edge) => row.get(edge.from));
+
+                return {
+                    item,
+                    key: index && rows.length ? rows.reduce((sum, value) => sum + value, 0) / rows.length : position,
+                };
+            });
+            keyed.sort((a, b) => a.key - b.key);
+            column.splice(0, column.length, ...keyed.map((entry) => entry.item));
+            column.forEach((item, position) => row.set(item.id, position));
+        });
+
+        // 5. Coordinates; loops need room above the graph, stubs right of it.
+        const positions = new Map();
+        const top = pad + (edges.some((edge) => edge.back) ? FLOW.loopRoom : 0);
+        columns.forEach((column, index) => column.forEach((item, position) => positions.set(item.id, {
+            x: pad + index * (nodeWidth + gapX),
+            y: top + position * (nodeHeight + gapY),
+        })));
+        const rows = Math.max(0, ...columns.map((column) => column.length));
+        const unlinked = items.filter((item) => !positions.has(item.id));
+        const perRow = Math.max(columns.length, FLOW.minColumns);
+        let bottom = linked.length ? top + rows * (nodeHeight + gapY) : pad;
+        let heading = null;
+        if (unlinked.length) {
+            heading = {
+                x: pad,
+                y: bottom,
+            };
+            unlinked.forEach((item, index) => positions.set(item.id, {
+                x: pad + (index % perRow) * (nodeWidth + gapX),
+                y: bottom + FLOW.headingRoom + Math.floor(index / perRow) * (nodeHeight + gapY),
+            }));
+            bottom += FLOW.headingRoom + Math.ceil(unlinked.length / perRow) * (nodeHeight + gapY);
+        }
+        const used = unlinked.length ? Math.max(columns.length, Math.min(unlinked.length, perRow)) : columns.length;
+
+        return {
+            positions,
+            order: [
+                ...columns.flat(),
+                ...unlinked,
+            ].map((item) => item.id),
+            edges,
+            stubs,
+            heading,
+            width: pad * 2 + used * (nodeWidth + gapX) - gapX + (stubs.length ? FLOW.stubRoom : 0),
+            height: bottom - gapY + pad,
+        };
+    }
+
+    /** Right edge of the source to the left edge of the target; the label sits at the curve's midpoint. */
+    function forwardCurve(from, to) {
+        const x1 = from.x + FLOW.nodeWidth;
+        const y1 = from.y + FLOW.nodeHeight / 2;
+        const x2 = to.x;
+        const y2 = to.y + FLOW.nodeHeight / 2;
+        const bend = Math.max(48, (x2 - x1) / 2);
+
+        return {
+            d: `M ${x1} ${y1} C ${x1 + bend} ${y1}, ${x2 - bend} ${y2}, ${x2} ${y2}`,
+            mid: {
+                x: (x1 + x2) / 2,
+                y: (y1 + y2) / 2,
+            },
+        };
+    }
+
+    /** A back edge arcs from the top of the source over to the top of the target, higher the longer it is. */
+    function loopCurve(from, to) {
+        const x1 = from.x + FLOW.nodeWidth * 0.6;
+        const x2 = to.x + FLOW.nodeWidth * 0.4;
+        const span = Math.abs(from.x - to.x) / (FLOW.nodeWidth + FLOW.gapX);
+        // The curve peaks at three quarters of its control height, which has to stay inside the loop room.
+        const lift = Math.min((FLOW.loopRoom - 16) / 0.75, 48 + 24 * span);
+        const peak = Math.min(from.y, to.y) - lift;
+
+        return {
+            d: `M ${x1} ${from.y} C ${x1} ${peak}, ${x2} ${peak}, ${x2} ${to.y}`,
+            mid: {
+                x: (x1 + x2) / 2,
+                y: (from.y + 6 * peak + to.y) / 8,
+            },
+        };
+    }
+
+    function svgPath(d, className) {
+        const path = document.createElementNS(SVG_NS, "path");
+        path.setAttribute("d", d);
+        path.setAttribute("class", className);
+
+        return path;
+    }
+
+    function flowChip(className, text, at) {
+        return h("span", {
+            class: className,
+            title: text,
+            text,
+            style: {
+                left: `${at.x}px`,
+                top: `${at.y}px`,
+            },
+        });
+    }
+
+    // ---- Flow drawing ----------------------------------------------------------------------------------
+
+    function portrait(item) {
+        return Boolean(item.src) && PORTRAIT_KINDS.includes(item.kind) && (item.width || 390) < PORTRAIT_BELOW;
+    }
+
+    function highlight(id, on) {
+        for (const element of state.flow.hot.get(id) || []) {
+            element.classList.toggle("is-hot", on);
+        }
+    }
+
+    /** A node's thumbnail is mounted only once it nears the viewport, so a hundred nodes stay cheap. */
+    function flowNode(item) {
+        const sig = itemSig(item);
+        const cached = state.flow.nodes.get(item.id);
+        if (cached && cached.sig === sig) {
+            return cached.node;
+        }
+        const group = UI.groupName(state.hub, item.group);
+        const thumb = h("div", {
+            class: "rv-flow-thumb",
+        });
+        const node = h("div", {
+            "class": `rv-flow-node rv-flow-node--${item.status}${portrait(item) ? " is-portrait" : ""}`,
+            "role": "button",
+            "tabindex": "0",
+            "aria-label": item.name,
+            ...activator(() => openItem(item.id)),
+            "onpointerenter": () => highlight(item.id, true),
+            "onpointerleave": () => highlight(item.id, false),
+            "onfocus": () => highlight(item.id, true),
+            "onblur": () => highlight(item.id, false),
+        }, thumb, h("div", {
+            class: "rv-flow-body",
+        }, group ? h("span", {
+            class: "rv-eyebrow",
+            text: group,
+        }) : null, h("b", {
+            title: item.name,
+            text: item.name,
+        }), UI.statusChip(item.status)));
+        pendingThumbs.set(thumb, item);
+        thumbLoader.observe(thumb);
+        if (cached) {
+            thumbLoader.unobserve(cached.thumb);
+            cached.node.replaceWith(node);
+        }
+        state.flow.nodes.set(item.id, {
+            sig,
+            node,
+            thumb,
+        });
+
+        return node;
+    }
+
+    function placeFlowNodes(items, layout) {
+        const byId = new Map(items.map((item) => [
+            item.id,
+            item,
+        ]));
+        const nodes = layout.order.map((id) => {
+            const node = flowNode(byId.get(id));
+            const at = layout.positions.get(id);
+            node.style.left = `${at.x}px`;
+            node.style.top = `${at.y}px`;
+
+            return node;
+        });
+        for (const [id, entry] of state.flow.nodes) {
+            if (!layout.positions.has(id)) {
+                thumbLoader.unobserve(entry.thumb);
+                entry.node.remove();
+                state.flow.nodes.delete(id);
+            }
+        }
+        // DOM order is the Tab order; nodes move only when it changed, since moving reloads an iframe.
+        const layer = document.getElementById("flow-nodes");
+        const children = [...layer.children];
+        if (children.length !== nodes.length || nodes.some((node, index) => children[index] !== node)) {
+            layer.replaceChildren(...nodes);
+        }
+    }
+
+    function drawFlowEdges(layout) {
+        const { positions } = layout;
+        const hot = new Map();
+        const paths = [];
+        const labels = [];
+        const touch = (ids, ...elements) => ids.forEach((id) => {
+            hot.set(id, [
+                ...(hot.get(id) || []),
+                ...elements.filter(Boolean),
+            ]);
+        });
+        for (const edge of layout.edges) {
+            const curve = edge.back
+                ? loopCurve(positions.get(edge.from), positions.get(edge.to))
+                : forwardCurve(positions.get(edge.from), positions.get(edge.to));
+            const path = svgPath(curve.d, edge.back ? "rv-flow-edge is-back" : "rv-flow-edge");
+            const chip = edge.label ? flowChip("rv-flow-label", edge.label, curve.mid) : null;
+            paths.push(path);
+            labels.push(chip);
+            touch([...new Set([
+                edge.from,
+                edge.to,
+            ])], path, chip);
+        }
+        const stubsOf = new Map();
+        for (const stub of layout.stubs) {
+            const from = positions.get(stub.from);
+            const index = stubsOf.get(stub.from) ?? 0;
+            stubsOf.set(stub.from, index + 1);
+            const x = from.x + FLOW.nodeWidth;
+            const y = from.y + FLOW.nodeHeight / 2 + FLOW.stubSpacing * (index + 1);
+            const path = svgPath(`M ${x} ${y} h ${FLOW.stubLength}`, "rv-flow-edge is-missing");
+            const chip = flowChip("rv-flow-label rv-flow-label--missing", `? ${stub.to}`, {
+                x: x + FLOW.stubLength,
+                y,
+            });
+            chip.title = `${stub.label} → ${stub.to} ${t("notInHub")}`;
+            paths.push(path);
+            labels.push(chip);
+            touch([
+                stub.from,
+            ], path, chip);
+        }
+        if (layout.heading) {
+            labels.push(h("div", {
+                class: "rv-label rv-flow-heading",
+                text: t("notLinked"),
+                style: {
+                    left: `${layout.heading.x}px`,
+                    top: `${layout.heading.y}px`,
+                },
+            }));
+        }
+        const svg = document.getElementById("flow-edges");
+        svg.setAttribute("width", String(layout.width));
+        svg.setAttribute("height", String(layout.height));
+        document.getElementById("flow-paths").replaceChildren(...paths);
+        document.getElementById("flow-labels").replaceChildren(...labels.filter(Boolean));
+        state.flow.hot = hot;
+    }
+
+    // ---- Flow navigation -------------------------------------------------------------------------------
+
+    function applyZoom() {
+        const { zoom, width, height } = state.flow;
+        const sizer = document.getElementById("flow-sizer");
+        const canvas = document.getElementById("flow-canvas");
+        sizer.style.width = `${width * zoom}px`;
+        sizer.style.height = `${height * zoom}px`;
+        canvas.style.width = `${width}px`;
+        canvas.style.height = `${height}px`;
+        canvas.style.transform = `scale(${zoom})`;
+        state.flow.zoomLabel.textContent = `${Math.round(zoom * 100)}%`;
+    }
+
+    /** Zooms keeping the canvas point under (clientX, clientY), or under the viewport centre, in place. */
+    function zoomTo(next, clientX, clientY) {
+        const rect = flowViewport.getBoundingClientRect();
+        const offsetX = clientX === undefined ? flowViewport.clientWidth / 2 : clientX - rect.left;
+        const offsetY = clientY === undefined ? flowViewport.clientHeight / 2 : clientY - rect.top;
+        const pointX = (flowViewport.scrollLeft + offsetX) / state.flow.zoom;
+        const pointY = (flowViewport.scrollTop + offsetY) / state.flow.zoom;
+        state.flow.zoom = clamp(next, FLOW.minZoom, FLOW.maxZoom);
+        applyZoom();
+        flowViewport.scrollLeft = pointX * state.flow.zoom - offsetX;
+        flowViewport.scrollTop = pointY * state.flow.zoom - offsetY;
+    }
+
+    function fitZoom() {
+        const zoom = Math.min(
+            (flowViewport.clientWidth - 16) / state.flow.width,
+            (flowViewport.clientHeight - 16) / state.flow.height,
+        );
+
+        return clamp(zoom, FLOW.minZoom, FLOW.maxZoom);
+    }
+
+    function fitFlow() {
+        state.flow.zoom = fitZoom();
+        applyZoom();
+        flowViewport.scrollLeft = 0;
+        flowViewport.scrollTop = 0;
+    }
+
+    function renderFlowTools() {
+        if (state.flow.toolsLang === state.hub.lang) {
+            return;
+        }
+        state.flow.toolsLang = state.hub.lang;
+        const zoomButton = (label, glyph, factor) => h("button", {
+            "type": "button",
+            "class": "rv-button",
+            "aria-label": label,
+            "title": label,
+            "onclick": () => zoomTo(state.flow.zoom * factor),
+        }, glyph);
+        state.flow.zoomLabel = h("span", {
+            class: "rv-mono rv-muted rv-flow-zoom",
+        });
+        document.getElementById("flow-tools").replaceChildren(
+            zoomButton(t("zoomOut"), "−", 1 / FLOW.zoomStep),
+            state.flow.zoomLabel,
+            zoomButton(t("zoomIn"), "+", FLOW.zoomStep),
+            h("button", {
+                type: "button",
+                class: "rv-button",
+                onclick: fitFlow,
+            }, t("fit")),
+        );
+    }
+
+    function renderFlow() {
+        const items = state.hub.items.filter(matchesFilter);
+        const empty = document.getElementById("flow-empty");
+        empty.hidden = Boolean(items.length);
+        empty.textContent = state.hub.items.length ? t("noItems") : t("emptyHub");
+        flowViewport.hidden = !items.length;
+        document.getElementById("flow-tools").hidden = !items.length;
+        flowViewport.setAttribute("aria-label", t("flowMap"));
+        renderFlowTools();
+        const layout = flowLayout(items);
+        placeFlowNodes(items, layout);
+        drawFlowEdges(layout);
+        state.flow.width = layout.width;
+        state.flow.height = layout.height;
+        if (!state.flow.fitted && items.length) {
+            // The first view fits the graph, but never so small that the nodes cannot be read.
+            state.flow.fitted = true;
+            state.flow.zoom = clamp(fitZoom(), 0.5, 1);
+        }
+        applyZoom();
+    }
+
+    // Ctrl or Cmd with the wheel (and a trackpad pinch, which arrives as one) zooms; a plain wheel scrolls.
+    flowViewport.addEventListener("wheel", (event) => {
+        if (!event.ctrlKey && !event.metaKey) {
+            return;
+        }
+        event.preventDefault();
+        zoomTo(state.flow.zoom * Math.exp(-event.deltaY * FLOW.wheelRate), event.clientX, event.clientY);
+    }, {
+        passive: false,
+    });
+
+    // A mouse drag on the empty canvas pans; touch keeps the viewport's native scrolling.
+    let pan = null;
+    flowViewport.addEventListener("pointerdown", (event) => {
+        if (event.pointerType !== "mouse" || event.button !== 0 || event.target.closest(".rv-flow-node")) {
+            return;
+        }
+        pan = {
+            x: event.clientX,
+            y: event.clientY,
+            left: flowViewport.scrollLeft,
+            top: flowViewport.scrollTop,
+        };
+        flowViewport.setPointerCapture(event.pointerId);
+        flowViewport.classList.add("is-panning");
+    });
+    flowViewport.addEventListener("pointermove", (event) => {
+        if (pan) {
+            flowViewport.scrollLeft = pan.left - (event.clientX - pan.x);
+            flowViewport.scrollTop = pan.top - (event.clientY - pan.y);
+        }
+    });
+    for (const type of [
+        "pointerup",
+        "pointercancel",
+    ]) {
+        flowViewport.addEventListener(type, () => {
+            pan = null;
+            flowViewport.classList.remove("is-panning");
+        });
+    }
+
+    // ---- Drawer ----------------------------------------------------------------------------------------
+
+    function closeDrawer() {
+        if (!state.drawer) {
+            return;
+        }
+        replaceRoute(state.view, null, null);
+        renderDrawer();
+    }
+
+    function box(label, text) {
+        return text ? h("div", {
+            class: "rv-box",
+        }, h("div", {
+            class: "rv-eyebrow",
+            text: label,
+        }), text) : null;
+    }
+
+    function linkButton(target, label) {
+        return h("button", {
+            type: "button",
+            onclick: () => openItem(target.id),
+        }, h("span", {
+            text: target.name,
+        }), h("small", {
+            text: label,
+        }));
+    }
+
+    function linkList(buttons) {
+        return buttons.length ? h("div", {
+            class: "rv-links",
+        }, buttons) : h("p", {
+            class: "rv-muted",
+            text: t("none"),
+        });
+    }
+
+    function pickVersion(index) {
+        state.drawer.version = index;
+        renderDrawer();
+    }
+
+    function itemSide(item) {
+        const meta = Object.entries(item.meta);
+        // A link may point at an id the hub does not hold (yet); it is listed, not dropped, but cannot be opened.
+        const outgoing = item.links.map((link) => {
+            const target = itemById(link.to);
+
+            return target ? linkButton(target, link.label) : h("div", {
+                class: "rv-link-missing",
+            }, h("span", {
+                class: "rv-mono",
+                text: `${link.label} → ${link.to}`,
+            }), h("small", {
+                text: t("notInHub"),
+            }));
+        });
+        const incoming = state.hub.items.flatMap((source) => source.links
+            .filter((link) => link.to === item.id)
+            .map((link) => [
+                source,
+                link.label,
+            ]));
+
+        return [
+            box(t("brief"), item.brief),
+            box(t("itemSummary"), item.summary),
+            UI.specBox(item),
+            UI.versionsList(item, state.drawer.version, pickVersion),
+            meta.length ? h("div", {
+                class: "rv-label",
+                text: t("details"),
+            }) : null,
+            meta.length ? h("dl", {
+                class: "rv-meta",
+            }, meta.map(([key, value]) => [
+                h("dt", {
+                    text: key,
+                }),
+                h("dd", {
+                    text: value,
+                }),
+            ])) : null,
+            h("div", {
+                class: "rv-label",
+                text: t("fromHere"),
+            }),
+            linkList(outgoing),
+            h("div", {
+                class: "rv-label",
+                text: t("toHere"),
+            }),
+            linkList(incoming.map(([source, label]) => linkButton(source, label))),
+            h("div", {
+                class: "rv-label",
+                text: t("history"),
+            }),
+            UI.notesList(item.notes),
+        ];
+    }
+
+    function decisionSide(decision) {
+        return [
+            box(t("context"), decision.context),
+            exampleBox(decision),
+            h("div", {
+                class: "rv-label",
+                text: t("options"),
+            }),
+            decisionOptions(decision),
+            h("div", {
+                class: "rv-label",
+                text: t("history"),
+            }),
+            UI.notesList(decision.notes),
+        ];
+    }
+
+    function buildDrawer(key) {
+        const close = h("button", {
+            type: "button",
+            class: "rv-button",
+            onclick: closeDrawer,
+        }, t("close"));
+        const parts = {
+            key,
+            sig: "",
+            viewer: null,
+            version: null,
+            eyebrow: h("div", {
+                class: "rv-eyebrow",
+            }),
+            title: h("h2", {
+                id: "drawer-title",
+            }),
+            status: h("span"),
+            pinsLabel: h("div", {
+                class: "rv-label",
+                style: {
+                    marginTop: "0",
+                },
+            }),
+            versionBar: h("div"),
+            viewerHost: h("div"),
+            side: h("div", {
+                class: "rv-drawer-side",
+            }),
+        };
+        parts.view = h("div", {
+            class: "rv-drawer-view",
+        }, parts.pinsLabel, parts.versionBar, parts.viewerHost);
+        parts.scrim = h("div", {
+            class: "rv-scrim",
+            onclick: closeDrawer,
+        });
+        parts.root = h("aside", {
+            "class": "rv-drawer",
+            "role": "dialog",
+            "aria-modal": "true",
+            "aria-labelledby": "drawer-title",
+        }, h("div", {
+            class: "rv-drawer-head",
+        }, h("div", null, parts.eyebrow, parts.title), parts.status, close), h("div", {
+            class: "rv-drawer-body",
+        }, parts.view, parts.side));
+        document.body.append(parts.scrim, parts.root);
+        close.focus();
+
+        return parts;
+    }
+
+    function removeDrawer() {
+        if (state.drawer.viewer) {
+            state.drawer.viewer.destroy();
+        }
+        state.drawer.scrim.remove();
+        state.drawer.root.remove();
+        state.drawer = null;
+    }
+
+    /** Remounts the viewer only when what it shows changed; an entity without an artifact shows none. */
+    function mountDrawerViewer(parts, entity, pins) {
+        const viewable = Boolean(entity.src || entity.body);
+        const sig = viewable ? [
+            entity.kind,
+            entity.src,
+            entity.still,
+            entity.width,
+            entity.updated,
+        ].join("|") : "";
+        if (parts.sig !== sig) {
+            if (parts.viewer) {
+                parts.viewer.destroy();
+            }
+            parts.sig = sig;
+            parts.viewer = viewable ? UI.createViewer(parts.viewerHost, entity, {
+                editable: false,
+            }) : null;
+            if (!viewable) {
+                parts.viewerHost.replaceChildren();
+            }
+        }
+        parts.view.hidden = !viewable;
+        if (parts.viewer) {
+            parts.viewer.setPins(pins, []);
+        }
+    }
+
+    function drawerTarget() {
+        const current = route();
+        if (current.item) {
+            const item = itemById(current.item);
+
+            return item ? {
+                key: `item:${item.id}`,
+                item,
+            } : null;
+        }
+        const decision = current.decision
+            ? state.hub.decisions.find((candidate) => candidate.id === current.decision)
+            : null;
+
+        return decision ? {
+            key: `decision:${decision.id}`,
+            decision,
+        } : null;
+    }
+
+    function renderDrawer() {
+        const target = state.hub ? drawerTarget() : null;
+        if (state.drawer && (!target || state.drawer.key !== target.key)) {
+            removeDrawer();
+        }
+        if (!target) {
+            return;
+        }
+        const parts = state.drawer ||= buildDrawer(target.key);
+        if (target.decision) {
+            const decision = target.decision;
+            parts.eyebrow.textContent = UI.groupName(state.hub, decision.group) || t("decision");
+            parts.title.textContent = decision.title;
+            parts.status.replaceChildren(UI.statusChip(decision.status));
+            parts.pinsLabel.hidden = true;
+            mountDrawerViewer(parts, {
+                ...decision,
+                name: decision.title,
+            }, []);
+            parts.side.replaceChildren(...decisionSide(decision).filter(Boolean));
+            return;
+        }
+        const item = target.item;
+        if (parts.version !== null && !(item.versions || [])[parts.version]) {
+            parts.version = null;
+        }
+        const current = parts.version === null;
+        parts.eyebrow.textContent = UI.groupName(state.hub, item.group);
+        parts.title.textContent = item.name;
+        parts.status.replaceChildren(UI.statusChip(item.status));
+        const pins = current ? UI.latestRevisePins(item) : [];
+        parts.pinsLabel.textContent = pins.length ? t("revisePins") : "";
+        parts.pinsLabel.hidden = !pins.length;
+        parts.versionBar.replaceChildren(...[
+            UI.versionBar(item, parts.version, () => pickVersion(null)),
+        ].filter(Boolean));
+        mountDrawerViewer(parts, current ? item : UI.versionEntity(item, parts.version), pins);
+        parts.side.replaceChildren(...itemSide(item).filter(Boolean));
+    }
+
+    document.addEventListener("keydown", (event) => {
+        if (event.key === "Escape") {
+            closeDrawer();
+        }
+    });
+    window.addEventListener("hashchange", () => {
+        if (!state.hub) {
+            return;
+        }
+        if (route().view === state.view) {
+            renderDrawer();
+        } else {
+            render();
+        }
+    });
+
+    // ---- Data ------------------------------------------------------------------------------------------
+
+    function render() {
+        state.view = route().view;
+        const flow = state.view === "flow";
+        renderHeader();
+        renderViews();
+        renderFilters();
+        document.getElementById("sections").hidden = flow;
+        document.getElementById("decisions").hidden = flow;
+        document.getElementById("flow").hidden = !flow;
+        if (flow) {
+            renderFlow();
+        } else {
+            renderSections();
+            renderDecisions();
+        }
+        renderDrawer();
+    }
+
+    function load(hub) {
+        state.hub = hub;
+        UI.setLang(hub.lang);
+        render();
+    }
+
+    // An export renders once from data.js: no polling, no drafts, nothing that answers.
+    const exported = UI.staticData;
+    if (exported) {
+        load(exported.hub);
+        const banner = document.getElementById("banner");
+        banner.textContent = t("readOnlyBanner", {
+            root: exported.root,
+            date: UI.formatDate(exported.exportedAt),
+        });
+        banner.hidden = false;
+        return;
+    }
+    UI.watchHub((data) => {
+        document.getElementById("error").hidden = true;
+        load(data.hub);
+    }, (error) => {
+        const node = document.getElementById("error");
+        node.textContent = t("loadFailed", {
+            error: error.message,
+        });
+        node.hidden = false;
+    });
+})();
+</script>
+</body>
+</html>

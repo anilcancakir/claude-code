@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `ac:review-hub` and the `ac review` CLI: a local review page (`ac review serve`) for images, live HTML, video, audio, markdown and text scripts, PDFs and decisions, with pins on the exact spot, a Flow tab drawn from item links, and `ac review watch` streaming each answer to the agent as it is given. State and history live in `.ac/review/` (`hub.json`, `events.jsonl`), committed with the project; `ac review init` lets the folder through a `.ac/` ignore rule. Every hub change also rewrites `.ac/review/README.md`, the hub as Markdown that GitHub renders (status counts, item stills in a grid, decisions with the chosen option, one Mermaid flowchart per group), linking each image where it already is, so a pushed branch carries the review without Pages or copied files. `ac review export` writes a static read-only copy for anyone without repository access.
+
 ### Fixed
 
 - `ac-checkpoint` 0.1.1 measures its 70% rule against the compaction window instead of the model's window. With `autoCompactWindow` at 500k on a 1M model, the engine compacts by itself near 467k, so a checkpoint at 500k tokens or 70% of 1M could never be scheduled; it now schedules at 350k there and stays at 500k on a 1M compaction window. The window comes from `$.session.usage({ breakdown: 'summary' })`, which sends no request, and the answer names it ("24% of the 100000-token compaction window" in a live check with the setting at 100k).

@@ -1,0 +1,974 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Review</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="ui/app.css">
+</head>
+<body class="rv-review-page">
+<header class="rv-header">
+    <div>
+        <div class="rv-eyebrow" id="round"></div>
+        <h1 id="title"></h1>
+    </div>
+    <div class="rv-progress" id="progress"></div>
+    <div class="rv-header-end">
+        <span class="rv-count" id="count"></span>
+        <span class="rv-save" id="save" role="status"></span>
+        <a class="rv-button rv-button--quiet" href="./" id="hub-link"></a>
+    </div>
+</header>
+<main id="main"></main>
+<script src="data.js"></script>
+<script src="ui/common.js"></script>
+<script>
+(() => {
+    const UI = ReviewUI;
+    const { t, h } = UI;
+    const DRAFT_DELAY = 600;
+    const END = "end";
+    const main = document.getElementById("main");
+    const state = {
+        hub: null,
+        drafts: new Map(),
+        dirty: new Set(),
+        timers: new Map(),
+        answers: new Map(),
+        queue: null,
+        cursor: null,
+        missing: new Set(),
+        showGhosts: false,
+        message: "",
+        sending: false,
+        sent: null,
+        version: null,
+    };
+    let viewer = null;
+    let viewerSig = "";
+    let optionViewers = [];
+    let optionSig = "";
+    let regions = null;
+
+    // An export does not ship this page; opened anyway, it answers nothing and points back to the hub.
+    const exported = UI.staticData;
+    if (exported) {
+        UI.setLang(exported.hub.lang);
+        document.title = t("page.review", {
+            title: exported.hub.title,
+        });
+        document.getElementById("title").textContent = exported.hub.title;
+        document.getElementById("hub-link").textContent = t("openHub");
+        main.className = "rv-scroll";
+        main.replaceChildren(h("div", {
+            class: "rv-center",
+        }, h("h2", {
+            text: t("readOnlyTitle"),
+        }), h("p", {
+            class: "rv-muted",
+            text: t("readOnlyReview"),
+        }), h("a", {
+            class: "rv-button",
+            href: "./",
+        }, t("backToHub"))));
+        return;
+    }
+
+    // ---- Queue -----------------------------------------------------------------------------------------
+
+    function keyOf(target, id) {
+        return `${target}:${id}`;
+    }
+
+    function parseKey(key) {
+        const split = key.indexOf(":");
+
+        return {
+            target: key.slice(0, split),
+            id: key.slice(split + 1),
+        };
+    }
+
+    function entityOf(key) {
+        const { target, id } = parseKey(key);
+        const list = target === "item" ? state.hub.items : state.hub.decisions;
+
+        return list.find((entity) => entity.id === id) || null;
+    }
+
+    function pendingKeys(hub) {
+        return [
+            ...UI.orderedItems(hub).filter((item) => item.status === "review").map((item) => keyOf("item", item.id)),
+            ...hub.decisions.filter((decision) => decision.status === "open").map((d) => keyOf("decision", d.id)),
+        ];
+    }
+
+    /** The queue is frozen at load so answered entries stay; new arrivals are appended, vanished ones hidden. */
+    function entries() {
+        return state.queue.filter((key) => entityOf(key));
+    }
+
+    function serverAnswer(key) {
+        const entity = entityOf(key);
+        const note = entity && [...entity.notes].reverse()
+            .find((candidate) => candidate.by === "user" && candidate.round === state.hub.round);
+
+        return note ? {
+            verdict: note.type,
+            note: note.text,
+            pins: note.pins,
+            option: note.option ?? null,
+        } : null;
+    }
+
+    function answerOf(key) {
+        return state.answers.get(key) || serverAnswer(key);
+    }
+
+    function draftOf(key) {
+        if (!state.drafts.has(key)) {
+            state.drafts.set(key, {
+                note: "",
+                pins: [],
+                option: null,
+            });
+        }
+
+        return state.drafts.get(key);
+    }
+
+    // ---- Saving ----------------------------------------------------------------------------------------
+
+    function setSave(text, failed) {
+        const node = document.getElementById("save");
+        node.textContent = text;
+        node.classList.toggle("is-error", Boolean(failed));
+    }
+
+    function markSaved() {
+        setSave(t("saved", {
+            time: UI.formatClock(new Date()),
+        }));
+    }
+
+    function flushDraft(key, keepalive) {
+        clearTimeout(state.timers.get(key));
+        state.timers.delete(key);
+        const draft = draftOf(key);
+
+        return UI.postJson("/api/draft", {
+            ...parseKey(key),
+            note: draft.note,
+            pins: draft.pins,
+            option: draft.option,
+        }, {
+            keepalive,
+        }).then(markSaved, (error) => setSave(t("saveFailed", {
+            error: error.message,
+        }), true));
+    }
+
+    function edited(key) {
+        state.dirty.add(key);
+        clearTimeout(state.timers.get(key));
+        state.timers.set(key, setTimeout(() => flushDraft(key, false), DRAFT_DELAY));
+        setSave(t("saving"));
+    }
+
+    function flushAll() {
+        return Promise.all([...state.timers.keys()].map((key) => flushDraft(key, false)));
+    }
+
+    window.addEventListener("pagehide", () => {
+        [...state.timers.keys()].forEach((key) => flushDraft(key, true));
+    });
+
+    // ---- Navigation ------------------------------------------------------------------------------------
+
+    function currentIndex(list) {
+        if (state.cursor === END) {
+            return list.length;
+        }
+        const index = list.indexOf(state.cursor);
+
+        return index === -1 ? 0 : index;
+    }
+
+    function go(index) {
+        const list = entries();
+        const bounded = Math.max(0, Math.min(list.length, index));
+        state.cursor = bounded === list.length ? END : list[bounded];
+        state.message = "";
+        render();
+        const stage = main.querySelector(".rv-stage");
+        if (stage) {
+            stage.scrollTop = 0;
+        }
+    }
+
+    function textFieldFocused() {
+        const active = document.activeElement;
+
+        if (!active) {
+            return false;
+        }
+
+        return [
+            "INPUT",
+            "TEXTAREA",
+            "SELECT",
+        ].includes(active.tagName) || active.isContentEditable;
+    }
+
+    document.addEventListener("keydown", (event) => {
+        if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || textFieldFocused() || !state.hub) {
+            return;
+        }
+        const index = currentIndex(entries());
+        if (event.key === "ArrowRight") {
+            go(index + 1);
+        } else if (event.key === "ArrowLeft") {
+            go(index - 1);
+        }
+    });
+
+    // ---- Answers ---------------------------------------------------------------------------------------
+
+    async function answer(verdict) {
+        const key = state.cursor;
+        const draft = draftOf(key);
+        if (verdict === "revise" && !draft.note.trim() && !draft.pins.some((pin) => pin.text.trim())) {
+            state.message = t("reviseNeedsNote");
+            renderEntry(key, true);
+            return;
+        }
+        clearTimeout(state.timers.get(key));
+        state.timers.delete(key);
+        const sent = {
+            verdict,
+            note: draft.note,
+            pins: draft.pins,
+            option: draft.option,
+        };
+        try {
+            await UI.postJson("/api/answer", {
+                ...parseKey(key),
+                ...sent,
+            });
+        } catch (error) {
+            state.message = error.message;
+            flushDraft(key, false);
+            renderEntry(key, true);
+            return;
+        }
+        state.answers.set(key, sent);
+        state.drafts.delete(key);
+        state.dirty.delete(key);
+        markSaved();
+        go(currentIndex(entries()) + 1);
+        refresh();
+    }
+
+    function addPin(key, anchor) {
+        const draft = draftOf(key);
+        draft.pins.push({
+            anchor,
+            text: "",
+        });
+        edited(key);
+        renderEntry(key, true);
+        const inputs = main.querySelectorAll("[data-pin-input]");
+        inputs[inputs.length - 1].focus();
+    }
+
+    // ---- Rendering -------------------------------------------------------------------------------------
+
+    function renderHeader() {
+        const hub = state.hub;
+        const list = entries();
+        const index = currentIndex(list);
+        const done = list.filter((key) => answerOf(key)).length;
+        document.title = t("page.review", {
+            title: hub.title,
+        });
+        document.getElementById("round").textContent = t("round", {
+            n: hub.round,
+        });
+        document.getElementById("title").textContent = hub.title;
+        document.getElementById("hub-link").textContent = t("openHub");
+        document.getElementById("count").textContent = t("answeredCount", {
+            done,
+            total: list.length,
+        });
+        const segments = list.map((key, i) => {
+            const entity = entityOf(key);
+            const given = answerOf(key);
+
+            return h("button", {
+                "type": "button",
+                "class": [
+                    given ? `is-${given.verdict}` : "",
+                    i === index ? "is-current" : "",
+                ].join(" "),
+                "title": entity.name || entity.title,
+                "aria-label": entity.name || entity.title,
+                "onclick": () => go(i),
+            });
+        });
+        segments.push(h("button", {
+            "type": "button",
+            "class": index === list.length ? "is-end is-current" : "is-end",
+            "title": t("summaryNav"),
+            "aria-label": t("summaryNav"),
+            "onclick": () => go(list.length),
+        }));
+        document.getElementById("progress").replaceChildren(...segments);
+    }
+
+    function hubLink(label) {
+        return h("a", {
+            class: "rv-button",
+            href: "./",
+        }, label);
+    }
+
+    function setScreen(className, ...children) {
+        if (viewer) {
+            viewer.destroy();
+            viewer = null;
+            viewerSig = "";
+        }
+        destroyOptionViewers();
+        regions = null;
+        delete main.dataset.key;
+        main.className = className;
+        main.replaceChildren(...children);
+    }
+
+    function renderEmpty() {
+        setScreen("rv-scroll", h("div", {
+            class: "rv-center",
+        }, h("h2", {
+            text: t("nothingWaiting"),
+        }), hubLink(t("backToHub"))));
+    }
+
+    function renderSent() {
+        const summary = state.sent.summary;
+        setScreen("rv-scroll", h("div", {
+            class: "rv-center",
+        }, [
+            h("h2", {
+                text: t("roundSent", {
+                    n: state.sent.round,
+                }),
+            }),
+            h("p", {
+                class: "rv-mono rv-muted",
+                text: t("sentSummary", summary),
+            }),
+            hubLink(t("backToHub")),
+        ]));
+    }
+
+    async function sendRound() {
+        state.sending = true;
+        state.message = "";
+        render();
+        await flushAll();
+        try {
+            state.sent = await UI.postJson("/api/round", {});
+        } catch (error) {
+            state.message = t("sendFailed", {
+                error: error.message,
+            });
+        }
+        state.sending = false;
+        render();
+    }
+
+    function summaryRow(key, index) {
+        const entity = entityOf(key);
+        const given = answerOf(key);
+        const detail = given ? [
+            given.option,
+            given.note,
+            ...given.pins.map((pin, i) => `${i + 1}: ${pin.text}`),
+        ].filter(Boolean).join(" · ") : "";
+
+        return h("button", {
+            type: "button",
+            class: "rv-row",
+            onclick: () => go(index),
+        }, [
+            h("span", null, [
+                h("b", {
+                    text: entity.name || entity.title,
+                }),
+                detail ? h("small", {
+                    text: detail,
+                }) : null,
+            ]),
+            given ? UI.verdictChip(given.verdict) : h("span", {
+                class: "rv-verdict rv-verdict--unanswered",
+                text: t("unanswered"),
+            }),
+        ]);
+    }
+
+    function renderSummary() {
+        const list = entries();
+        const missing = list.filter((key) => !answerOf(key)).length;
+        setScreen("rv-scroll", h("div", {
+            class: "rv-center",
+        }, [
+            h("div", {
+                class: "rv-eyebrow",
+                text: t("summaryNav"),
+            }),
+            h("h2", {
+                text: t("summaryTitle"),
+            }),
+            h("p", {
+                class: "rv-muted",
+                text: t("summaryHint"),
+            }),
+            list.map(summaryRow),
+            missing ? h("p", {
+                class: "rv-muted",
+                text: t("unansweredCount", {
+                    n: missing,
+                }),
+            }) : null,
+            h("button", {
+                type: "button",
+                class: "rv-button rv-button--primary rv-send",
+                disabled: state.sending,
+                onclick: sendRound,
+            }, state.sending ? t("sending") : t("sendRound")),
+            state.message ? h("p", {
+                class: "rv-error",
+                role: "alert",
+                text: state.message,
+            }) : null,
+        ]));
+    }
+
+    function buildLayout(key) {
+        setScreen("rv-review");
+        main.dataset.key = key;
+        state.version = null;
+        regions = {
+            stage: h("section", {
+                class: "rv-stage",
+            }),
+            versionBar: h("div"),
+            viewerHost: h("div"),
+            decision: h("div", {
+                class: "rv-decision",
+            }),
+            decisionHead: h("div"),
+            decisionBody: h("div"),
+            optionCards: h("div", {
+                class: "rv-options rv-options--cards",
+            }),
+            info: h("div"),
+            edit: h("div"),
+            history: h("div"),
+            foot: h("div", {
+                class: "rv-panel-foot",
+            }),
+        };
+        main.append(regions.stage, h("aside", {
+            class: "rv-panel",
+        }, h("div", {
+            class: "rv-panel-body",
+        }, regions.info, regions.edit, regions.history), regions.foot));
+        if (parseKey(key).target === "item") {
+            regions.stage.append(regions.versionBar, regions.viewerHost);
+        } else {
+            regions.viewerHost.className = "rv-decision-artifact";
+            regions.decision.append(
+                regions.decisionHead,
+                regions.viewerHost,
+                regions.decisionBody,
+                regions.optionCards,
+            );
+            regions.stage.append(regions.decision);
+        }
+    }
+
+    /** An earlier version is shown read-only, so it carries no pins. */
+    function viewerPins(key, item) {
+        if (state.version !== null) {
+            viewer.setPins([], []);
+            return;
+        }
+        viewer.setPins(draftOf(key).pins, state.showGhosts ? UI.latestRevisePins(item) : []);
+    }
+
+    function pickVersion(key, index) {
+        state.version = index;
+        renderEntry(key, false);
+    }
+
+    function mountViewer(key, item) {
+        const version = state.version;
+        const shown = version === null ? item : UI.versionEntity(item, version);
+        regions.versionBar.replaceChildren(...[
+            UI.versionBar(item, version, () => pickVersion(key, null)),
+        ].filter(Boolean));
+        const sig = [
+            key,
+            version,
+            shown.kind,
+            shown.src,
+            shown.still,
+            shown.width,
+            item.updated,
+        ].join("|");
+        if (viewer && viewerSig === sig) {
+            viewerPins(key, item);
+            return;
+        }
+        if (viewer) {
+            viewer.destroy();
+        }
+        state.missing = new Set();
+        viewerSig = sig;
+        viewer = UI.createViewer(regions.viewerHost, shown, version === null ? {
+            editable: true,
+            onAddPin: (anchor) => addPin(key, anchor),
+            onMissing: (indexes) => {
+                state.missing = new Set(indexes);
+                main.querySelectorAll("[data-missing]").forEach((node) => {
+                    node.hidden = !state.missing.has(Number(node.dataset.missing));
+                });
+            },
+        } : {
+            editable: false,
+        });
+        viewerPins(key, item);
+    }
+
+    /** A decision's artifact is shown read-only: a decision is answered by choosing, not by pinning. */
+    function mountDecisionViewer(key, decision) {
+        const sig = decision.src ? [
+            key,
+            decision.kind,
+            decision.src,
+            decision.still,
+            decision.width,
+            decision.updated,
+        ].join("|") : "";
+        if (viewerSig === sig) {
+            return;
+        }
+        if (viewer) {
+            viewer.destroy();
+        }
+        viewer = null;
+        viewerSig = sig;
+        regions.viewerHost.replaceChildren();
+        regions.decision.classList.toggle("has-artifact", Boolean(decision.src));
+        if (decision.src) {
+            viewer = UI.createViewer(regions.viewerHost, {
+                ...decision,
+                name: decision.title,
+            }, {
+                editable: false,
+            });
+            viewer.setPins([], []);
+        }
+    }
+
+    function destroyOptionViewers() {
+        optionViewers.forEach((optionViewer) => optionViewer.destroy());
+        optionViewers = [];
+        optionSig = "";
+    }
+
+    /** One variant card: its artifact read-only like the decision's, and a button that chooses it right away. */
+    function optionCard(key, decision, option) {
+        const host = h("div", {
+            class: "rv-option-artifact",
+        });
+        if (option.src) {
+            const entity = UI.optionEntity(decision, option);
+            const optionViewer = UI.createViewer(host, entity, {
+                editable: false,
+            });
+            optionViewer.setPins([], []);
+            optionViewers.push(optionViewer);
+            host.append(UI.fullSizeLink(entity));
+        }
+
+        return h("div", {
+            "class": "rv-option rv-option-card",
+            "data-option": option.label,
+        }, [
+            h("div", null, [
+                h("b", {
+                    text: option.label,
+                }),
+                option.recommended ? h("span", {
+                    class: "rv-chip rv-chip--approved",
+                    text: t("recommended"),
+                }) : null,
+            ]),
+            option.note ? h("small", {
+                text: option.note,
+            }) : null,
+            option.src ? host : null,
+            h("button", {
+                type: "button",
+                class: "rv-button rv-button--primary",
+                onclick: () => {
+                    draftOf(key).option = option.label;
+                    answer("chose");
+                },
+            }, t("choose")),
+        ]);
+    }
+
+    /** Cards are rebuilt only when the options change, so a poll or a pick never reloads a variant's frame. */
+    function mountOptionCards(key, decision) {
+        const shown = decision.options.some((option) => option.src);
+        const sig = shown ? JSON.stringify([
+            key,
+            decision.width,
+            decision.updated,
+            decision.options,
+            state.hub.lang,
+        ]) : "";
+        regions.decision.classList.toggle("has-option-cards", shown);
+        regions.optionCards.hidden = !shown;
+        if (optionSig !== sig) {
+            destroyOptionViewers();
+            optionSig = sig;
+            regions.optionCards.replaceChildren(...(shown
+                ? decision.options.map((option) => optionCard(key, decision, option))
+                : []));
+        }
+        const picked = draftOf(key).option;
+        regions.optionCards.querySelectorAll("[data-option]").forEach((card) => {
+            card.classList.toggle("is-on", card.dataset.option === picked);
+        });
+    }
+
+    function renderDecisionStage(key, decision) {
+        const group = UI.groupName(state.hub, decision.group);
+        regions.decisionHead.replaceChildren(h("div", {
+            class: "rv-eyebrow",
+            text: group ? `${t("decision")} · ${group}` : t("decision"),
+        }), h("h2", {
+            text: decision.title,
+        }));
+        mountDecisionViewer(key, decision);
+        regions.decisionBody.replaceChildren(...[
+            decision.example ? h("div", {
+                class: "rv-example",
+            }, h("div", {
+                class: "rv-eyebrow",
+                text: t("example"),
+            }), decision.example) : null,
+            decision.context ? h("p", {
+                text: decision.context,
+            }) : null,
+        ].filter(Boolean));
+        mountOptionCards(key, decision);
+    }
+
+    function renderInfo(key, entity, isItem) {
+        const given = answerOf(key);
+        const group = UI.groupName(state.hub, entity.group);
+        const box = (label, text) => text ? h("div", {
+            class: "rv-box",
+        }, h("div", {
+            class: "rv-eyebrow",
+            text: label,
+        }), text) : null;
+        regions.info.replaceChildren(...[
+            h("div", {
+                class: "rv-eyebrow",
+                text: isItem ? group : t("decision"),
+            }),
+            h("h2", {
+                text: isItem ? entity.name : entity.title,
+            }),
+            given ? h("p", null, h("span", {
+                class: `rv-verdict rv-verdict--${given.verdict}`,
+                text: t("answered", {
+                    verdict: t(`type.${given.verdict}`),
+                }),
+            })) : null,
+            isItem ? box(t("brief"), entity.brief) : null,
+            isItem ? box(t("itemSummary"), entity.summary) : null,
+            isItem ? UI.specBox(entity) : null,
+            isItem ? UI.versionsList(entity, state.version, (index) => pickVersion(key, index)) : null,
+        ].filter(Boolean));
+    }
+
+    function pinRow(key, pin, index) {
+        const label = UI.pinLabel(pin);
+
+        return h("li", null, [
+            h("button", {
+                "type": "button",
+                "class": "rv-num",
+                "aria-label": String(index + 1),
+                "onclick": () => viewer && viewer.focusPin(index),
+            }, String(index + 1)),
+            h("input", {
+                "type": "text",
+                "value": pin.text,
+                "placeholder": t("pinPlaceholder"),
+                "data-pin-input": "",
+                "oninput": (event) => {
+                    pin.text = event.target.value;
+                    edited(key);
+                },
+            }),
+            h("button", {
+                "type": "button",
+                "class": "rv-icon",
+                "aria-label": t("deletePin", {
+                    n: index + 1,
+                }),
+                "title": t("deletePin", {
+                    n: index + 1,
+                }),
+                "onclick": () => {
+                    draftOf(key).pins.splice(index, 1);
+                    edited(key);
+                    renderEntry(key, true);
+                },
+            }, "×"),
+            label || pin.anchor.kind === "quote" ? h("div", {
+                class: "rv-pin-meta",
+            }, [
+                label ? h("span", {
+                    class: "rv-mono",
+                    text: label,
+                }) : null,
+                pin.anchor.kind === "quote" ? h("span", {
+                    "class": "rv-error",
+                    "data-missing": String(index),
+                    "hidden": !state.missing.has(index),
+                    "text": ` ${t("pinNotFound")}`,
+                }) : null,
+            ]) : null,
+        ]);
+    }
+
+    function renderOptions(key, decision) {
+        const draft = draftOf(key);
+
+        return h("div", {
+            class: "rv-options",
+        }, decision.options.map((option) => h("button", {
+            "type": "button",
+            "class": draft.option === option.label ? "rv-option is-on" : "rv-option",
+            "aria-pressed": draft.option === option.label ? "true" : "false",
+            "onclick": () => {
+                draft.option = option.label;
+                edited(key);
+                renderEntry(key, true);
+            },
+        }, [
+            h("b", {
+                text: option.label,
+            }),
+            option.recommended ? h("span", {
+                class: "rv-chip rv-chip--approved",
+                text: t("recommended"),
+            }) : null,
+            option.note ? h("small", {
+                text: option.note,
+            }) : null,
+        ])));
+    }
+
+    function renderEdit(key, entity, isItem) {
+        const draft = draftOf(key);
+        const previous = isItem ? UI.latestRevisePins(entity) : [];
+        regions.edit.replaceChildren(...[
+            isItem ? h("div", {
+                class: "rv-label",
+                text: t("yourPins"),
+            }) : h("div", {
+                class: "rv-label",
+                text: t("options"),
+            }),
+            previous.length ? h("label", {
+                class: "rv-check",
+            }, h("input", {
+                type: "checkbox",
+                checked: state.showGhosts,
+                onchange: (event) => {
+                    state.showGhosts = event.target.checked;
+                    viewerPins(key, entity);
+                },
+            }), t("showPreviousPins")) : null,
+            isItem ? (draft.pins.length ? h("ol", {
+                class: "rv-pinlist",
+            }, draft.pins.map((pin, index) => pinRow(key, pin, index))) : h("p", {
+                class: "rv-muted",
+                text: t("noPins"),
+            })) : renderOptions(key, entity),
+            h("label", {
+                "class": "rv-label",
+                "for": "note",
+                "style": {
+                    display: "block",
+                },
+                "text": t("note"),
+            }),
+            h("textarea", {
+                id: "note",
+                class: "rv-textarea",
+                value: draft.note,
+                placeholder: isItem ? t("notePlaceholderItem") : t("notePlaceholderDecision"),
+                oninput: (event) => {
+                    draft.note = event.target.value;
+                    edited(key);
+                },
+            }),
+            state.message ? h("p", {
+                class: "rv-error",
+                role: "alert",
+                text: state.message,
+            }) : null,
+        ].filter(Boolean));
+    }
+
+    function renderFoot(key, entity, isItem) {
+        const list = entries();
+        const index = currentIndex(list);
+        const button = (label, verdict, extra) => h("button", {
+            type: "button",
+            class: extra ? `rv-button ${extra}` : "rv-button",
+            onclick: () => answer(verdict),
+        }, label);
+        const choose = isItem ? null : button(t("choose"), "chose", "rv-button--primary");
+        if (choose) {
+            choose.disabled = draftOf(key).option === null;
+        }
+        regions.foot.replaceChildren(
+            h("div", {
+                class: "rv-actions",
+            }, isItem ? [
+                button(t("later"), "skipped"),
+                button(t("revise"), "revise"),
+                button(t("approve"), "approved", "rv-button--primary"),
+            ] : [
+                button(t("later"), "skipped"),
+                choose,
+            ]),
+            h("div", {
+                class: "rv-nav",
+            }, h("button", {
+                type: "button",
+                class: "rv-button rv-button--quiet",
+                disabled: index === 0,
+                onclick: () => go(index - 1),
+            }, `‹ ${t("previous")}`), h("button", {
+                type: "button",
+                class: "rv-button rv-button--quiet",
+                onclick: () => go(index + 1),
+            }, index + 1 === list.length ? `${t("summaryNav")} ›` : `${t("next")} ›`)),
+        );
+    }
+
+    /**
+     * Renders one queue entry. The viewer survives a refresh of the same artifact and the editable region is
+     * left alone while one of its fields has focus, so a poll never reloads a frame or eats a keystroke.
+     */
+    function renderEntry(key, force) {
+        const entity = entityOf(key);
+        const isItem = parseKey(key).target === "item";
+        if (main.dataset.key !== key) {
+            buildLayout(key);
+            force = true;
+        }
+        if (isItem) {
+            mountViewer(key, entity);
+        } else {
+            renderDecisionStage(key, entity);
+        }
+        renderInfo(key, entity, isItem);
+        const typing = regions.edit.contains(document.activeElement) && textFieldFocused();
+        if (force || !typing) {
+            renderEdit(key, entity, isItem);
+        }
+        regions.history.replaceChildren(h("div", {
+            class: "rv-label",
+            text: t("history"),
+        }), UI.notesList(entity.notes));
+        renderFoot(key, entity, isItem);
+    }
+
+    function render() {
+        if (!state.hub) {
+            return;
+        }
+        renderHeader();
+        if (state.sent) {
+            renderSent();
+            return;
+        }
+        const list = entries();
+        if (!list.length) {
+            renderEmpty();
+            return;
+        }
+        if (state.cursor !== END && !list.includes(state.cursor)) {
+            state.cursor = list[0];
+        }
+        if (state.cursor === END) {
+            renderSummary();
+            return;
+        }
+        renderEntry(state.cursor, false);
+    }
+
+    // ---- Server sync -----------------------------------------------------------------------------------
+
+    function onData(data) {
+        state.hub = data.hub;
+        UI.setLang(data.hub.lang);
+        // Drafts touched in this tab are newer than the server copy until they are answered.
+        for (const key of state.drafts.keys()) {
+            if (!state.dirty.has(key) && !(key in data.draft)) {
+                state.drafts.delete(key);
+            }
+        }
+        for (const [key, draft] of Object.entries(data.draft)) {
+            if (!state.dirty.has(key)) {
+                state.drafts.set(key, structuredClone(draft));
+            }
+        }
+        for (const [key, local] of state.answers) {
+            const server = serverAnswer(key);
+            if (server && server.verdict === local.verdict) {
+                state.answers.delete(key);
+            }
+        }
+        const pending = pendingKeys(data.hub);
+        if (state.queue === null) {
+            state.queue = pending;
+            state.cursor = pending[0] ?? END;
+        } else {
+            state.queue.push(...pending.filter((key) => !state.queue.includes(key)));
+        }
+        render();
+    }
+
+    const refresh = UI.watchHub(onData, (error) => setSave(t("loadFailed", {
+        error: error.message,
+    }), true));
+})();
+</script>
+</body>
+</html>
