@@ -6,7 +6,6 @@ import type { HistorySearchDeps } from "./history-search.ts";
 import type { SqlStatement } from "./history-query.ts";
 import type { HistorySyncReport } from "./history-sync.ts";
 import type {
-    HistoryForgetResult,
     HistoryIngestResult,
     HistoryResultRow,
     HistorySessionRecord,
@@ -69,12 +68,6 @@ function createFakeStore(options: FakeStoreOptions = {}): HistoryStore {
 
             return options.readRows ?? [];
         },
-        forget: (): HistoryForgetResult => ({
-            turnsRemoved: 0,
-            sessionsRemoved: 0,
-            quarantineRemoved: 0,
-            busy: false,
-        }),
         close: (): void => undefined,
     };
 }

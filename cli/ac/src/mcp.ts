@@ -37,7 +37,6 @@ import {
     asksForReference,
     declaresInlineReference,
     inlineReference,
-    REFERENCE_TOOL_TEXT,
     ReferenceImageError,
     referenceErrorResult,
     withLocalReference,
@@ -80,29 +79,26 @@ const ALLOWED_REMOTE_TOOLS: ReadonlySet<string> = new Set([
     MEDIA_RESULT_TOOL_NAME,
 ]);
 
-/**
- * What `generate_image` does and how often to call it, shared by the Claude Code text and the opencode
- * text. Only the Claude Code text adds {@link PROMPT_GUIDE_TEXT}, since opencode does not ship that skill.
- */
+/** What `generate_image` does and how often to call it; the description adds {@link PROMPT_GUIDE_TEXT}. */
 const IMAGE_TOOL_TEXT = "Generate one image with Gemini from a text prompt, save it to a local file and return the "
     + "path with the picture. It draws on a shared hourly and daily quota, so call it only for an image "
     + "the user asked for, and once per image.";
 
-/** What `generate_video` does and costs, shared like {@link IMAGE_TOOL_TEXT}. */
+/** What `generate_video` does and costs, followed by {@link PROMPT_GUIDE_TEXT} like {@link IMAGE_TOOL_TEXT}. */
 const VIDEO_TOOL_TEXT = "Generate one short video (mp4, a few seconds) with Gemini from a text prompt, wait for it and "
     + "save it to a local file; returns the path. Rendering takes a few minutes and the call waits it out. "
     + "Video has the smallest shared quota (a handful an hour) and a failed render counts too, so call it only "
     + "for a video the user asked for, once per video. Duration, style and audio are hints folded into the prompt; "
     + "leave one out to let Gemini choose. There is no reference picture or start frame.";
 
-/** What `generate_music` does and costs, shared like {@link IMAGE_TOOL_TEXT}. */
+/** What `generate_music` does and costs, followed by {@link PROMPT_GUIDE_TEXT} like {@link IMAGE_TOOL_TEXT}. */
 const MUSIC_TOOL_TEXT = "Generate one music track (mp3) with Gemini from a text prompt, wait for it and save it to a "
     + "local file; returns the path. A track takes about a minute, longer when Gemini retries, and the call "
     + "waits it out. It draws on a shared hourly and daily quota and a failed track counts too, so call it "
     + "only for a track the user asked for, once per track. The options are hints folded into the prompt; "
     + "leave one out to let Gemini choose.";
 
-/** The Claude Code pointer to the media prompt guide; opencode does not ship the skill. */
+/** The pointer to the media prompt guide, closing each media tool's description. */
 const PROMPT_GUIDE_TEXT = "For the prompt, use the Gemini media guidance in the ac:prompt-writer skill.";
 
 /**
@@ -312,36 +308,6 @@ export const SERVER_INSTRUCTIONS =
     + "search-history instead of guessing.";
 
 /**
- * Which host the server speaks to. `opencode` has no built-in WebFetch/WebSearch to be a fallback
- * for, so that mode words the instructions and the web tool descriptions without naming any Claude
- * Code built-in. `search-history` is served in both modes: it reads the local Claude Code archive,
- * which stays the operator's history when the session runs in opencode.
- */
-export type McpClient = "claude-code" | "opencode";
-
-export const MCP_CLIENTS: readonly McpClient[] = ["claude-code", "opencode"];
-
-export const OPENCODE_SERVER_INSTRUCTIONS =
-    "For library docs call resolve-library, then search-docs; for real usage of an API call "
-    + "web-code-search; web-search and web-fetch are the web tools. For the user's own past work or "
-    + "Claude Code conversations, call search-history instead of guessing.";
-
-/**
- * The Claude Code descriptions of the two web tools call them fallbacks for built-ins opencode
- * does not have (its websearch is disabled in favour of these), which would steer the model away
- * from its only web route. The media tools' Claude Code text names a skill opencode does not ship.
- */
-const OPENCODE_TOOL_DESCRIPTIONS: Readonly<Record<string, string>> = {
-    "web-fetch": "Fetch a page and return its content as markdown. Use it when you need the page text "
-        + "itself, including pages the plain fetch tool cannot render or is blocked from.",
-    "web-search": "Search the web across several engines and return deduplicated results. This is the "
-        + "web search tool; use it for current information and to find pages to fetch.",
-    [IMAGE_TOOL_NAME]: IMAGE_TOOL_TEXT,
-    [VIDEO_TOOL_NAME]: VIDEO_TOOL_TEXT,
-    [MUSIC_TOOL_NAME]: MUSIC_TOOL_TEXT,
-};
-
-/**
  * The sentence added to the image description only when the remote declares `chat_id`, so a remote without
  * conversations never tells the model a follow-up can skip its reference.
  */
@@ -358,29 +324,17 @@ function withChatText(tool: Tool): Tool {
     return { ...tool, description: `${tool.description ?? ""} ${CHAT_TOOL_TEXT}`.trim() };
 }
 
-function forClient(tool: Tool, client: McpClient): Tool {
-    const description = client === "opencode" ? OPENCODE_TOOL_DESCRIPTIONS[tool.name] : undefined;
-    if (description === undefined) {
-        return tool;
-    }
-
-    // The reference and chat sentences are added only for a remote that takes them, and opencode keeps them.
-    const kept = [REFERENCE_TOOL_TEXT, CHAT_TOOL_TEXT].filter((text) => tool.description?.includes(text) === true);
-
-    return { ...tool, description: [description, ...kept].join(" ") };
-}
-
 /**
  * Assemble the tools/list catalogue. `remoteTools` is the upstream list when a bearer is
  * configured and `null` when token-less (web-fetch is then local-only). The local history tool
  * is appended last.
  */
-export function buildCatalogue(remoteTools: readonly Tool[] | null, client: McpClient): Tool[] {
+export function buildCatalogue(remoteTools: readonly Tool[] | null): Tool[] {
     const catalogue: Tool[] = [];
 
     // 1. Token-less: no upstream surface, so the local web-fetch is the whole remote-shaped part.
     if (remoteTools === null) {
-        catalogue.push(forClient(LOCAL_WEB_FETCH_TOOL_DEFINITION, client));
+        catalogue.push(LOCAL_WEB_FETCH_TOOL_DEFINITION);
     } else {
         // 2. Bearer: the allowlisted upstream surface, which carries remote's own web-fetch.
         //    Never add the local web-fetch definition here, or web-fetch duplicates.
@@ -390,7 +344,7 @@ export function buildCatalogue(remoteTools: readonly Tool[] | null, client: McpC
                     ? withChatText(withLocalReference(applyRemoteText(tool)))
                     : applyRemoteText(tool);
 
-                catalogue.push(forClient(applyAlwaysLoad(shaped), client));
+                catalogue.push(applyAlwaysLoad(shaped));
             }
         }
     }
@@ -413,9 +367,8 @@ interface RemoteHandle {
 }
 
 export async function runMcpProxy(
-    options: { token?: string; url?: string; client?: McpClient },
+    options: { token?: string; url?: string },
 ): Promise<void> {
-    const clientMode: McpClient = options.client ?? "claude-code";
     const token = (options.token ?? process.env["KODIZM_MCP_TOKEN"] ?? "").trim();
     const url = (options.url ?? process.env["KODIZM_MCP_URL"] ?? DEFAULT_REMOTE_URL).trim();
 
@@ -430,7 +383,7 @@ export async function runMcpProxy(
         { name: "ac", version: AC_VERSION },
         {
             capabilities: { tools: {} },
-            instructions: clientMode === "opencode" ? OPENCODE_SERVER_INSTRUCTIONS : SERVER_INSTRUCTIONS,
+            instructions: SERVER_INSTRUCTIONS,
         },
     );
 
@@ -440,25 +393,25 @@ export async function runMcpProxy(
         }
 
         if (remote === null) {
-            cachedTools = buildCatalogue(null, clientMode);
+            cachedTools = buildCatalogue(null);
             return { tools: cachedTools };
         }
 
-        // An upstream that stays down still leaves the local tools usable: a client such as opencode marks a
-        // server failed when its first tools/list throws and never lists it again. The fallback is not cached,
+        // An upstream that stays down still leaves the local tools usable: some MCP clients mark a server
+        // failed when its first tools/list throws and never list it again. The fallback is not cached,
         // so the next tools/list tries the upstream once more.
         try {
             const upstream = await listUpstreamTools(remote);
 
             remoteTakesReference = declaresInlineReference(upstream);
             remoteTakesModel = declaresModel(upstream);
-            cachedTools = buildCatalogue(upstream, clientMode);
+            cachedTools = buildCatalogue(upstream);
 
             return { tools: cachedTools };
         } catch (err) {
             const reason = err instanceof Error ? err.message : String(err);
             process.stderr.write(`ac mcp: upstream tool list failed, serving the local tools only: ${reason}\n`);
-            return { tools: buildCatalogue(null, clientMode) };
+            return { tools: buildCatalogue(null) };
         }
     });
 
@@ -683,7 +636,7 @@ const UPSTREAM_LIST_ATTEMPTS = 3;
 const UPSTREAM_RETRY_DELAY_MS = 500;
 
 /**
- * Several clients starting at once (an opencode coordinator and its lanes) have been seen to lose one upstream
+ * Several clients starting at once (a coordinator and its parallel lanes) have been seen to lose one upstream
  * connect to a transient "fetch failed", so a failed attempt is retried before the caller gives up.
  */
 async function listUpstreamTools(remote: RemoteHandle): Promise<Tool[]> {

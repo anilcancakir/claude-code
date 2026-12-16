@@ -266,6 +266,29 @@ test("read mode holds its output ceiling against a real archive of oversized tur
     assert.ok(Buffer.byteLength(next, "utf8") <= READ_OUTPUT_CEILING_BYTES);
 });
 
+test("read mode with a negative offset opens the window that many turns before the end", async () => {
+    const { corpus, deps } = await setup();
+
+    appendBulkTurns(corpus.projectBSessionPath, corpus.projectBSessionId);
+    const total = BULK_TURNS + 1;
+
+    // Without a head_limit the window is the tail asked for, not the default page.
+    const tail = await runSearch(
+        { output_mode: "read", session_id: corpus.projectBSessionId, offset: -3 },
+        deps,
+    );
+
+    assert.match(tail, new RegExp(`^session:${corpus.projectBSessionId} \\| turns ${total - 2}-${total} of ${total}`));
+    assert.ok(tail.includes(bulkMarker(total - 2)), "the last turn of the session is missing from its tail");
+
+    // A tail longer than the session starts at its first turn.
+    const whole = await runSearch(
+        { output_mode: "read", session_id: corpus.projectBSessionId, offset: -1000, head_limit: 2 },
+        deps,
+    );
+    assert.match(whole, /\| turns 1-2 of /);
+});
+
 test("read mode excludes subagent turns when asked, in a session that mixes both", async () => {
     const { corpus, deps } = await setup();
 

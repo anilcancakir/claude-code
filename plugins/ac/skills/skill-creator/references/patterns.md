@@ -356,4 +356,4 @@ Sometimes the answer is not a skill.
 - **One-off task** to just do it.
 - **Very long always-on context** to CLAUDE.md if it must always be loaded, skill with `paths:` if conditional, refactor into the codebase if it is documentation rotting in chat.
 - **Determinism the body cannot guarantee** to a hook, not a skill, route through `update-config`.
-- **Cross-cutting agent persona** to a custom agent in `.claude/agents/`, possibly with the skill preloaded via the agent's `skills:` field. Route through `ac:agent-creator`.
+- **Cross-cutting agent persona** to a custom agent in `.claude/agents/`, possibly with the skill preloaded via the agent's `skills:` field. Write its body through `ac:prompt-writer`.

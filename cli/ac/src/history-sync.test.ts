@@ -121,9 +121,6 @@ function createFakeStore(): { readonly store: HistoryStore; readonly state: Fake
         select(): [] {
             return [];
         },
-        forget() {
-            return { turnsRemoved: 0, sessionsRemoved: 0, quarantineRemoved: 0, busy: false };
-        },
         close(): void {},
     };
 
@@ -358,6 +355,7 @@ test("a read failure on one file is counted and the remaining files still ingest
     const report = await syncArchive({ root: corpus.root, store, fs: fsDeps });
 
     expect(report.filesFailed).toBe(1);
+    expect(report.firstFailure).toEqual({ path: corpus.mainSessionPath, message: "EIO: i/o error, read" });
     expect(report.filesScanned).toBe(3);
     expect(state.rows.length).toBeGreaterThan(0);
     expect(store.getManifestEntry(keyFor(corpus.root, corpus.projectBSessionPath))).toBeDefined();
@@ -576,6 +574,16 @@ test("a non-ENOENT stat failure propagates rather than being swallowed", async (
     };
 
     await expect(syncArchive({ root: corpus.root, store, fs: fsDeps })).rejects.toThrow("EACCES");
+});
+
+test("a clean pass carries no firstFailure", async () => {
+    const corpus = buildFixtureCorpus(freshRoot());
+    const { store } = createFakeStore();
+
+    const report = await syncArchive({ root: corpus.root, store });
+
+    expect(report.filesFailed).toBe(0);
+    expect(report.firstFailure).toBeUndefined();
 });
 
 // ---------------------------------------------------------------------------

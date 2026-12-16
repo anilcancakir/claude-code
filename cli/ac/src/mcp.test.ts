@@ -15,7 +15,6 @@ import {
     applyAlwaysLoad,
     applyRemoteText,
     buildCatalogue,
-    OPENCODE_SERVER_INSTRUCTIONS,
     SERVER_INSTRUCTIONS,
     toIsErrorResult,
 } from "./mcp.ts";
@@ -126,7 +125,7 @@ test("SERVER_INSTRUCTIONS is non-empty and under the 2KB truncation bound", () =
     expect(SERVER_INSTRUCTIONS.length).toBeLessThan(2048);
 });
 
-// Frozen copy of the Claude Code instructions: the default client's output must stay byte-identical.
+// Frozen copy of the Claude Code instructions: the server's output must stay byte-identical.
 const CLAUDE_CODE_INSTRUCTIONS_SNAPSHOT =
     "For a library or framework question call resolve-library, then search-docs, before any web "
     + "search; for real usage of an API call web-code-search. web-search is the fallback after the "
@@ -139,47 +138,24 @@ test("default SERVER_INSTRUCTIONS stays byte-identical for Claude Code", () => {
     expect(SERVER_INSTRUCTIONS).toBe(CLAUDE_CODE_INSTRUCTIONS_SNAPSHOT);
 });
 
-test("OPENCODE_SERVER_INSTRUCTIONS names the ac tools and no Claude Code built-in", () => {
-    expect(OPENCODE_SERVER_INSTRUCTIONS).toBe(
-        "For library docs call resolve-library, then search-docs; for real usage of an API call "
-        + "web-code-search; web-search and web-fetch are the web tools. For the user's own past work or "
-        + "Claude Code conversations, call search-history instead of guessing.",
-    );
-    for (const forbidden of ["WebFetch", "WebSearch", "built-in"]) {
-        expect(OPENCODE_SERVER_INSTRUCTIONS).not.toContain(forbidden);
-    }
-});
-
 const REMOTE_SURFACE = ["web-search", "web-fetch", "search-docs", "resolve-library", "web-code-search", "extra"]
     .map((name) => makeTool(name));
 
-test("buildCatalogue (default client, bearer branch) keeps the history tool last with alwaysLoad", () => {
-    const names = buildCatalogue(REMOTE_SURFACE, "claude-code").map((t) => t.name);
+test("buildCatalogue (bearer branch) keeps the history tool last with alwaysLoad", () => {
+    const names = buildCatalogue(REMOTE_SURFACE).map((t) => t.name);
     expect(names).toEqual(["web-search", "web-fetch", "search-docs", "resolve-library", "web-code-search", "search-history"]);
-    const history = buildCatalogue(REMOTE_SURFACE, "claude-code").at(-1);
+    const history = buildCatalogue(REMOTE_SURFACE).at(-1);
     expect(history?._meta?.["anthropic/alwaysLoad"]).toBe(true);
 });
 
-test("buildCatalogue (default client, token-less branch) serves web-fetch and search-history", () => {
-    const names = buildCatalogue(null, "claude-code").map((t) => t.name);
-    expect(names).toEqual(["web-fetch", "search-history"]);
-});
-
-test("buildCatalogue (opencode client) lists search-history last, in either branch", () => {
-    const withBearer = buildCatalogue(REMOTE_SURFACE, "opencode").map((t) => t.name);
-    expect(withBearer).toEqual([
-        "web-search",
-        "web-fetch",
-        "search-docs",
-        "resolve-library",
-        "web-code-search",
-        "search-history",
-    ]);
-    expect(buildCatalogue(null, "opencode").map((t) => t.name)).toEqual(["web-fetch", "search-history"]);
+test("buildCatalogue (token-less branch) serves the local web-fetch and search-history", () => {
+    const tools = buildCatalogue(null);
+    expect(tools.map((t) => t.name)).toEqual(["web-fetch", "search-history"]);
+    expect(tools[0]?.description).toBe(LOCAL_WEB_FETCH_TOOL_DEFINITION.description);
 });
 
 test("buildCatalogue passes kodizm's image tool through with the proxy's own text and no alwaysLoad", () => {
-    const tools = buildCatalogue([...REMOTE_SURFACE, makeTool("generate_image")], "claude-code");
+    const tools = buildCatalogue([...REMOTE_SURFACE, makeTool("generate_image")]);
     const image = tools.find((tool) => tool.name === "generate_image");
 
     expect(image).toBeDefined();
@@ -201,7 +177,7 @@ test("buildCatalogue offers a local reference path where the remote takes inline
             },
         },
     };
-    const tools = buildCatalogue([...REMOTE_SURFACE, remoteImage], "claude-code");
+    const tools = buildCatalogue([...REMOTE_SURFACE, remoteImage]);
     const image = tools.find((tool) => tool.name === "generate_image");
     const properties = image?.inputSchema.properties as Record<string, { description?: string }>;
 
@@ -227,63 +203,39 @@ test("buildCatalogue describes the image bridge options and explains chat_id onl
         },
     };
 
-    for (const client of ["claude-code", "opencode"] as const) {
-        const image = buildCatalogue([...REMOTE_SURFACE, remoteImage], client)
-            .find((tool) => tool.name === "generate_image");
-        const properties = image?.inputSchema.properties as Record<string, { description?: string; enum?: string[] }>;
+    const image = buildCatalogue([...REMOTE_SURFACE, remoteImage])
+        .find((tool) => tool.name === "generate_image");
+    const properties = image?.inputSchema.properties as Record<string, { description?: string; enum?: string[] }>;
 
-        expect(image?.description).toContain("same chat_id");
-        expect(properties["model"]?.enum).toEqual(["hydrogen", "neon"]);
-        expect(properties["model"]?.description).toContain("Defaults to neon");
-        expect(properties["thinking"]?.description).toContain("low, medium or high");
-        expect(properties["chat_id"]?.description).toContain("1 to 64");
-        expect(properties["aspect_ratio"]?.description).toContain("16:9");
-        expect(properties["style"]?.description).toContain("cinematic");
-        expect(properties["size"]?.description).toContain("aspect_ratio wins");
-    }
+    expect(image?.description).toContain("same chat_id");
+    expect(properties["model"]?.enum).toEqual(["hydrogen", "neon"]);
+    expect(properties["model"]?.description).toContain("Defaults to neon");
+    expect(properties["thinking"]?.description).toContain("low, medium or high");
+    expect(properties["chat_id"]?.description).toContain("1 to 64");
+    expect(properties["aspect_ratio"]?.description).toContain("16:9");
+    expect(properties["style"]?.description).toContain("cinematic");
+    expect(properties["size"]?.description).toContain("aspect_ratio wins");
 
-    const plain = buildCatalogue([...REMOTE_SURFACE, makeTool("generate_image")], "claude-code")
+    const plain = buildCatalogue([...REMOTE_SURFACE, makeTool("generate_image")])
         .find((tool) => tool.name === "generate_image");
     expect(plain?.description).not.toContain("chat_id");
 });
 
-test("buildCatalogue (opencode client) keeps the image description but drops the Claude Code skill pointer", () => {
-    const tools = buildCatalogue([...REMOTE_SURFACE, makeTool("generate_image")], "opencode");
-    const image = tools.find((tool) => tool.name === "generate_image");
-
-    expect(image?.description).toContain("Gemini");
-    expect(image?.description).toContain("once per image");
-    expect(image?.description).not.toContain("prompt-writer");
-});
-
 test("buildCatalogue passes kodizm's video, music and collection tools through with the proxy's own text", () => {
     const remote = ["generate_video", "generate_music", "media_result"].map((name) => makeTool(name));
+    const tools = buildCatalogue([...REMOTE_SURFACE, ...remote]);
+    const byName = new Map(tools.map((tool) => [tool.name, tool]));
 
-    for (const client of ["claude-code", "opencode"] as const) {
-        const tools = buildCatalogue([...REMOTE_SURFACE, ...remote], client);
-        const byName = new Map(tools.map((tool) => [tool.name, tool]));
-
-        expect(byName.get("generate_video")?.description).toContain("save it to a local file");
-        expect(byName.get("generate_music")?.description).toContain("save it to a local file");
-        expect(byName.get("media_result")?.description).toContain("never generates");
-        // The proxy waits on the handle itself, so the model is never told to poll.
-        for (const name of ["generate_video", "generate_music"]) {
-            expect(byName.get(name)?.description).not.toMatch(/poll/i);
-            expect(byName.get(name)?._meta).toBeUndefined();
-            // opencode does not ship the skill the Claude Code text points at.
-            expect(byName.get(name)?.description?.includes("ac:prompt-writer")).toBe(client === "claude-code");
-        }
-        expect(tools.at(-1)?.name).toBe("search-history");
+    expect(byName.get("generate_video")?.description).toContain("save it to a local file");
+    expect(byName.get("generate_music")?.description).toContain("save it to a local file");
+    expect(byName.get("media_result")?.description).toContain("never generates");
+    // The proxy waits on the handle itself, so the model is never told to poll.
+    for (const name of ["generate_video", "generate_music"]) {
+        expect(byName.get(name)?.description).not.toMatch(/poll/i);
+        expect(byName.get(name)?._meta).toBeUndefined();
+        expect(byName.get(name)?.description).toContain("ac:prompt-writer");
     }
-});
-
-test("buildCatalogue (opencode client) describes the web tools without naming Claude Code built-ins", () => {
-    const tools = [...buildCatalogue(REMOTE_SURFACE, "opencode"), ...buildCatalogue(null, "opencode")];
-    for (const tool of tools.filter((t) => t.name === "web-fetch" || t.name === "web-search")) {
-        expect(tool.description).not.toMatch(/WebFetch|WebSearch|built-in|[Ff]allback/);
-    }
-    const defaultFetch = buildCatalogue(null, "claude-code").find((t) => t.name === "web-fetch");
-    expect(defaultFetch?.description).toBe(LOCAL_WEB_FETCH_TOOL_DEFINITION.description);
+    expect(tools.at(-1)?.name).toBe("search-history");
 });
 
 const CLI_DIR = path.resolve(import.meta.dir, "..");
@@ -381,7 +333,7 @@ test("mcp proxy serves web-fetch and search-history without a bearer token", asy
     }
 }, 30_000);
 
-test("mcp proxy --client opencode serves search-history with opencode-worded instructions", async () => {
+test("mcp proxy dispatches search-history and serves the Claude Code instructions", async () => {
     // search-history ingests the history root before it answers; an empty CLAUDE_CONFIG_DIR keeps the
     // call off the developer's real ~/.claude/projects, whose size would otherwise set the test's runtime.
     const configDir = mkdtempSync(path.join(tmpdir(), "ac-mcp-history-"));
@@ -397,7 +349,7 @@ test("mcp proxy --client opencode serves search-history with opencode-worded ins
     const transport = new StdioClientTransport(
         {
             command: "bun",
-            args: ["run", "src/index.ts", "mcp", "--client", "opencode"],
+            args: ["run", "src/index.ts", "mcp"],
             cwd: CLI_DIR,
             env,
         },
@@ -413,7 +365,7 @@ test("mcp proxy --client opencode serves search-history with opencode-worded ins
 
         const { tools } = await client.listTools();
         expect(tools.map((t) => t.name)).toEqual(["web-fetch", "search-history"]);
-        expect(client.getInstructions()).toBe(OPENCODE_SERVER_INSTRUCTIONS);
+        expect(client.getInstructions()).toBe(SERVER_INSTRUCTIONS);
 
         // Dispatch reaches the history handler; under bun the node:sqlite archive may answer with an
         // isError result, which is still a dispatched call rather than "Unknown tool".
@@ -423,19 +375,6 @@ test("mcp proxy --client opencode serves search-history with opencode-worded ins
         await client.close();
         rmSync(configDir, { recursive: true, force: true });
     }
-}, 30_000);
-
-test("mcp proxy rejects an unknown --client value", async () => {
-    const proc = Bun.spawn(["bun", "run", "src/index.ts", "mcp", "--client", "emacs"], {
-        cwd: CLI_DIR,
-        stdout: "pipe",
-        stderr: "pipe",
-    });
-    const [stderr, exitCode] = await Promise.all([new Response(proc.stderr).text(), proc.exited]);
-
-    expect(exitCode).not.toBe(0);
-    expect(stderr).toContain("claude-code");
-    expect(stderr).toContain("opencode");
 }, 30_000);
 
 test("mcp proxy normalizes a remote connection failure to isError, not a thrown McpError", async () => {
@@ -1255,7 +1194,7 @@ test("mcp proxy refuses a reference when the remote's image tool does not declar
 }, 30_000);
 
 test("mcp proxy lists its local tools when the remote is unreachable instead of failing tools/list", async () => {
-    // opencode marks an MCP server failed when its first tools/list throws and never asks again, so a
+    // Some MCP clients mark a server failed when its first tools/list throws and never ask again, so a
     // network blip at startup used to leave the whole server (search-history included) unusable.
     const env = Object.fromEntries(
         Object.entries(process.env)
@@ -1268,7 +1207,7 @@ test("mcp proxy lists its local tools when the remote is unreachable instead of 
     const transport = new StdioClientTransport(
         {
             command: "bun",
-            args: ["run", "src/index.ts", "mcp", "--client", "opencode"],
+            args: ["run", "src/index.ts", "mcp"],
             cwd: CLI_DIR,
             env,
         },

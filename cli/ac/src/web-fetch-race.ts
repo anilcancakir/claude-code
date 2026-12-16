@@ -202,8 +202,7 @@ export function raceWebFetch<T = ReturnType<typeof setTimeout>>(
  *
  * In the logged web-fetch calls the hard failures landed on a few hosts more than in any one outage window, and
  * repeating the same call rarely recovered them: the model needs to be sent to another fetch tool, not to try
- * again. The wording avoids naming a tool, because the model may have used the obvious one already and
- * opencode has no tool of that name.
+ * again. The wording avoids naming a tool, because the model may have used the obvious one already.
  */
 const UNFETCHABLE_PAGE_HINT =
     "Do not repeat this call: a second try rarely helps, because the site is probably slow or blocks automated "

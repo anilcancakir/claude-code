@@ -25,12 +25,12 @@ import type { SqlStatement } from "./history-query.ts";
  * that returns nothing with no error anywhere. Every successful insert into `turns` is therefore
  * followed by an explicit `INSERT INTO turns_fts(rowid, body)` inside the same transaction. A full
  * `rebuild` would also fix the index but costs about 1.5 s on the real corpus, fifty times a warm
- * sync's whole budget, so it belongs only to {@link HistoryStore.forget} where rows really vanish.
+ * sync's whole budget, so the sync never rebuilds.
  *
  * **The archive outlives its own source data.** Claude Code's `cleanupPeriodDays` removes a
  * transcript after about 30 days, so once a turn is ingested the archive is the only copy. That is
- * why redaction runs here rather than at read time, why row removal exists in exactly one function,
- * and why a `user_version` newer than this build's refuses writes instead of guessing at a schema.
+ * why redaction runs here rather than at read time, and why a `user_version` newer than this build's
+ * refuses writes instead of guessing at a schema.
  */
 
 /**
@@ -245,29 +245,6 @@ export interface HistoryIngestResult {
     readonly busy: boolean;
 }
 
-/**
- * Which rows {@link HistoryStore.forget} removes. At least one field is required; an unfiltered
- * forget would empty an archive whose source transcripts have aged out.
- *
- * `projectPath` matches EXACTLY here, unlike the substring match the search filter uses: a
- * destructive filter that reaches further than the caller typed is the wrong kind of surprise.
- * `before` compares against a turn's own timestamp, so a turn with no timestamp is never removed by
- * age alone.
- */
-export interface HistoryForgetFilter {
-    readonly sessionId?: string;
-    readonly projectPath?: string;
-    readonly before?: number;
-}
-
-/** What one forget removed. `busy` carries the same degraded-not-failed meaning as on ingest. */
-export interface HistoryForgetResult {
-    readonly turnsRemoved: number;
-    readonly sessionsRemoved: number;
-    readonly quarantineRemoved: number;
-    readonly busy: boolean;
-}
-
 /** The archive, open and ready. Every method is synchronous; only opening is async. */
 export interface HistoryStore {
     readonly databasePath: string;
@@ -280,7 +257,6 @@ export interface HistoryStore {
     upsertSession(record: HistorySessionRecord): void;
     lookupSessions(sessionIds: readonly string[]): Map<string, HistorySessionRecord>;
     select(statement: SqlStatement): readonly HistoryResultRow[];
-    forget(filter: HistoryForgetFilter): HistoryForgetResult;
     /** Idempotent: the CLI closes its own store while the handle may close the same one again. */
     close(): void;
 }
@@ -753,77 +729,6 @@ function createStore(
         };
     }
 
-    /**
-     * The only code path that removes rows.
-     *
-     * Row removal lives in exactly one function because the archive is the only copy of a turn once
-     * `cleanupPeriodDays` has taken its transcript, so the sync path must have no way to reach it.
-     * The index is restored with a single `rebuild` rather than per-row index maintenance: rows
-     * genuinely disappear here, this runs on an explicit user command rather than on every sync, and
-     * the roughly 1.5 s cost is paid once instead of per row.
-     */
-    function forget(filter: HistoryForgetFilter): HistoryForgetResult {
-        assertWritable();
-
-        const turns = buildForgetClauses(filter, {
-            path: "project_path",
-            time: "ts",
-        });
-        if (turns.clauses.length === 0) {
-            throw new Error("forget needs at least one of sessionId, projectPath or before");
-        }
-
-        const sessions = buildForgetClauses(filter, {
-            path: "project_path",
-            time: "mtime",
-        });
-        const quarantine = buildForgetClauses(
-            { sessionId: filter.sessionId, projectPath: filter.projectPath },
-            { path: "project_path", time: undefined },
-        );
-
-        try {
-            begin();
-        } catch (error) {
-            if (!isBusyError(error)) {
-                throw error;
-            }
-
-            return { turnsRemoved: 0, sessionsRemoved: 0, quarantineRemoved: 0, busy: true };
-        }
-
-        try {
-            const turnsRemoved = Number(
-                db.prepare(`DELETE FROM turns WHERE ${turns.clauses.join(" AND ")}`).run(...turns.params).changes,
-            );
-            const sessionsRemoved = Number(
-                db.prepare(`DELETE FROM sessions WHERE ${sessions.clauses.join(" AND ")}`)
-                    .run(...sessions.params).changes,
-            );
-            const quarantineRemoved = quarantine.clauses.length === 0
-                ? 0
-                : Number(
-                    db.prepare(`DELETE FROM quarantine WHERE ${quarantine.clauses.join(" AND ")}`)
-                        .run(...quarantine.params).changes,
-                );
-
-            // The external-content index still points at the rowids just removed, and no per-row
-            // fix-up is possible after the content row is gone, so the index is rebuilt from what
-            // remains.
-            db.exec("INSERT INTO turns_fts(turns_fts) VALUES('rebuild')");
-            commit();
-
-            return { turnsRemoved, sessionsRemoved, quarantineRemoved, busy: false };
-        } catch (error) {
-            rollback();
-            if (!isBusyError(error)) {
-                throw error;
-            }
-
-            return { turnsRemoved: 0, sessionsRemoved: 0, quarantineRemoved: 0, busy: true };
-        }
-    }
-
     return {
         databasePath,
         schemaVersion,
@@ -855,7 +760,6 @@ function createStore(
         select: (statement: SqlStatement): readonly HistoryResultRow[] => (
             db.prepare(statement.sql).all(...statement.params)
         ),
-        forget,
         close: (): void => {
             if (closed) {
                 return;
@@ -898,35 +802,6 @@ function emptyIngestResult(
         skipped: flags.skipped === true,
         busy: flags.busy === true,
     };
-}
-
-/**
- * Renders a forget filter into clauses plus bound parameters for one table.
- *
- * `columns.time` names the table's own age column, or is undefined for a table that has no
- * comparable one, in which case an age filter contributes nothing rather than guessing.
- */
-function buildForgetClauses(
-    filter: HistoryForgetFilter,
-    columns: { path: string; time: string | undefined },
-): { clauses: string[]; params: SqliteInputValue[] } {
-    const clauses: string[] = [];
-    const params: SqliteInputValue[] = [];
-
-    if (filter.sessionId !== undefined) {
-        clauses.push("session_id = ?");
-        params.push(filter.sessionId);
-    }
-    if (filter.projectPath !== undefined) {
-        clauses.push(`${columns.path} = ?`);
-        params.push(filter.projectPath);
-    }
-    if (filter.before !== undefined && columns.time !== undefined) {
-        clauses.push(`${columns.time} < ?`);
-        params.push(filter.before);
-    }
-
-    return { clauses, params };
 }
 
 /** Splits an id list into bind-parameter-sized chunks, since sqlite caps variables per statement. */

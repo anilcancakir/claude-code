@@ -6,16 +6,13 @@ The runtime behind the `ac` Claude Code plugin. It serves the plugin's MCP tools
 
 | Command | What it does |
 |---------|--------------|
-| `ac mcp` | Runs the stdio MCP server that Claude Code loads through `plugins/ac/.mcp.json`. `--client opencode` words the web tools without naming Claude Code built-ins. |
+| `ac mcp` | Runs the stdio MCP server that Claude Code loads through `plugins/ac/.mcp.json`. |
 | `ac plan-scaffold <slug>` | Creates `.ac/plans/<slug>/` with `research/` and `evidence/` and a `plan.md` skeleton; leaves an existing `plan.md` untouched. |
 | `ac plan-check <slug>` | Validates a plan's machine-readable shape (step checkboxes, Type, Tier, Commands, Evidence). Exits 1 on a malformed plan, 2 on a missing one. |
 | `ac plan-stats` | Scans a directory tree for plans and prints tier and codebase-state distributions, retry rungs and remediation lines. |
-| `ac run-stats <session>` | Prints the cost anatomy of one run from its session transcript: turns, tokens, context, compactions, tool mix, per-agent rollup. |
 | `ac cost` | Prices what ac runs cost across every session transcript, by main thread and subagent type. `--days`, `--since`, `--project` and `--all-sessions` narrow it. |
 | `ac lease add\|release\|sweep` | Records test resources a session started (a pid, an Android emulator, an iOS simulator, a playwright-cli session) and stops them at session end or the next session start. |
-| `ac history index` | Builds or refreshes the local history archive from `~/.claude/projects` (or `CLAUDE_CONFIG_DIR`). |
 | `ac history search <pattern>` | Full-text search over the archive, with Turkish folding, from the shell. It is the command-line twin of the `search-history` MCP tool. |
-| `ac history forget` | Deletes archive rows by `--session`, `--project` or `--before`; there is no wholesale wipe. |
 
 ## MCP tools
 

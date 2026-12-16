@@ -67,9 +67,9 @@ export const HISTORY_TOOL_DEFINITION: Tool = {
             },
             offset: {
                 type: "number",
-                minimum: 0,
                 default: 0,
-                description: "Hits, or turns in read mode, to skip.",
+                description: "Hits, or turns in read mode, to skip. In read mode a negative value counts back from "
+                    + "the session's end: -30 without a head_limit reads its last 30 turns.",
             },
             "-i": {
                 type: "boolean",

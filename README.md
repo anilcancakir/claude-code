@@ -81,7 +81,7 @@ Plan-then-execute is a crowded category. Three things here are not common:
 
 | | Count | |
 |---|---:|---|
-| Skills | 21 | `ac:flow`, `ac:plan`, `ac:execute`, `ac:auto`, `ac:coordinate`, `ac:qa`, `ac:product`, `ac:frontend-design`, `ac:designer`, `ac:review-hub`, `ac:commit`, `ac:install`, `ac:init-project`, plus eight authoring and reference skills |
+| Skills | 20 | `ac:flow`, `ac:plan`, `ac:execute`, `ac:auto`, `ac:coordinate`, `ac:qa`, `ac:product`, `ac:frontend-design`, `ac:designer`, `ac:review-hub`, `ac:commit`, `ac:install`, `ac:init-project`, plus seven authoring and reference skills |
 | Agents | 14 | four advisory, four tiered workers, one screen drafter, two reviewers, one verifier, one QA tester, one coordinator lane |
 | Hooks | 21 | seven `PreToolUse`, four `PostToolUse`, four `Stop`, three `SessionStart`, one each of `SubagentStop`, `SessionEnd` and `UserPromptSubmit` |
 | Output styles | 1 | `ac:concise`, opt-in and never forced |
@@ -90,10 +90,6 @@ Plan-then-execute is a crowded category. Three things here are not common:
 **On the hooks**, since they run code on your machine. Each one fails open: any condition it cannot evaluate lets the action through unchanged. Eight are gated to a run you started or to an `ac` subagent. The other thirteen are registered for every session: they steer native plan mode toward the working rules, deny writes to `CLAUDE.md`, rules, `PROJECT.md`, `ARCHITECTURE.md` and `DESIGN.md` until the matching writer skill is loaded, hold those files to a size budget, confirm a Dart or PHP diagnostic against the command-line analyzer, deliver the working rules, and, when a reply ends on an announced next step, ask a second model through your own Claude login whether to continue the turn. One more, off until you opt in, drives the iTerm2 tab status dot without the per-hook `osascript` that leaks WindowServer ports. `plugins/ac/docs/hooks.md` lists every hook with when it fires and how to switch it off, and the scripts are in [`plugins/ac/hooks/`](plugins/ac/hooks/).
 
 **On the MCP server**, it runs locally as `node plugins/ac/cli/ac.js mcp`. `search-history` reads your own Claude Code transcripts from disk and never sends them anywhere. The other five tools (docs lookup, code search, web search and fetch) proxy to the kodizm service at `mcp.kodizm.com` and need a `KODIZM_MCP_TOKEN`; without one the server offers only a local `web-fetch` and `search-history`.
-
-## Also on opencode
-
-The same workflow runs on [opencode](https://opencode.ai): eight commands, thirteen agents and thirteen skills, a diagnostics block after every edit, model chains that move a failed child down a list of fallbacks, and the same away-run guards. It is a hand-kept port, each file stamped with a hash of its Claude Code source so a change on one side cannot pass CI without the other. Install is in [`opencode/ac/README.md`](opencode/ac/README.md).
 
 ## Reference
 
@@ -131,7 +127,7 @@ The same workflow runs on [opencode](https://opencode.ai): eight commands, thirt
 | `ac:qa-tester` | sonnet | Runs the QA cases from a brief and writes a report with evidence. Never edits application code; writes only inside its run directory. |
 | `ac:lane` | sonnet | One roadmap bundle of a `/ac:coordinate` run, in its own git worktree: plans it with `ac:plan --lane`, executes it with `ac:execute --lane`, reports to the coordinator. Spawned only by `/ac:coordinate`. |
 
-Eight further skills write and audit the files Claude reads: `ac:skill-creator`, `ac:agent-creator`, `ac:claude-md-rules-creator`, `ac:project-md-writer`, `ac:architecture-md-writer`, `ac:design-md-writer`, `ac:prompt-writer`, plus `ac:github-cli`, which the librarian loads for GitHub research. The plan chain calls them when the work is itself a skill, an agent, a `CLAUDE.md` file, or a PROJECT.md, ARCHITECTURE.md (how it is built) or DESIGN.md (how it looks).
+Seven further skills write and audit the files Claude reads: `ac:skill-creator`, `ac:claude-md-rules-creator`, `ac:project-md-writer`, `ac:architecture-md-writer`, `ac:design-md-writer`, `ac:prompt-writer`, plus `ac:github-cli`, which the librarian loads for GitHub research. The plan chain calls them when the work is itself a skill, an agent, a `CLAUDE.md` file, or a PROJECT.md, ARCHITECTURE.md (how it is built) or DESIGN.md (how it looks).
 
 ## Also in this marketplace
 

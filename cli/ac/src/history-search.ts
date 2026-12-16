@@ -31,8 +31,6 @@ import { syncArchive } from "./history-sync.ts";
 import type { HistorySyncDeps, HistorySyncOptions, HistorySyncReport } from "./history-sync.ts";
 import type {
     HistoryCellValue,
-    HistoryForgetFilter,
-    HistoryForgetResult,
     HistoryIngestRequest,
     HistoryIngestResult,
     HistoryResultRow,
@@ -239,9 +237,12 @@ async function syncBeforeSearch(deps: HistorySearchDeps): Promise<string[]> {
     // premise is that the archive becomes the only copy once `cleanupPeriodDays` takes the
     // transcript. Counting without surfacing is worse than throwing.
     if (report.filesFailed > 0) {
+        const first = report.firstFailure === undefined
+            ? ""
+            : `, first: ${report.firstFailure.path}: ${report.firstFailure.message}`;
         notices.push(
-            `Note: ${report.filesFailed} transcript(s) could not be read this pass, so results may be `
-            + "incomplete. Run `ac history index` to see the error.",
+            `Note: ${report.filesFailed} transcript(s) could not be read this pass${first}; `
+            + "results may be incomplete.",
         );
     }
 
@@ -278,7 +279,6 @@ function observeBusyWrites(store: HistoryStore): { store: HistoryStore; wasBusy:
                 store.lookupSessions(sessionIds)
             ),
             select: (statement: SqlStatement): readonly HistoryResultRow[] => store.select(statement),
-            forget: (filter: HistoryForgetFilter): HistoryForgetResult => store.forget(filter),
             close: (): void => store.close(),
         },
         wasBusy: (): boolean => busy,
@@ -413,21 +413,24 @@ function executeRead(request: SearchRequest, deps: HistorySearchDeps): string {
         throw invalidParams("session_id is required when output_mode is read");
     }
 
+    // A negative offset counts back from the session's last turn, so its tail opens without guessing its length.
+    const counted = request.offset < 0 ? selectSessionTurnCount(sessionId, request.filters, deps) : undefined;
+    const offset = counted === undefined ? request.offset : Math.max(0, counted + request.offset);
     const rows = deps.store.select(buildReadQuery({
         sessionId,
         filters: request.filters,
         limit: request.headLimit,
-        offset: request.offset,
+        offset,
     }));
     if (rows.length === 0) {
         return emptyResultText(request);
     }
 
-    const totalRows = selectSessionTurnCount(sessionId, request.filters, deps);
+    const totalRows = counted ?? selectSessionTurnCount(sessionId, request.filters, deps);
 
     return renderRead(rows.map(toReadHitRow), {
         sessionId,
-        offset: request.offset,
+        offset,
         limit: request.headLimit,
         totalRows,
     });
@@ -584,9 +587,11 @@ function validateArgs(args: HistorySearchArgs): SearchRequest {
     //    looks like a path is refused outright rather than repaired into something plausible.
     const sessionId = validateSessionId(args.session_id, mode, applied);
 
-    // 3. Paging.
-    const headLimit = validateHeadLimit(args.head_limit);
-    const offset = validateOffset(args.offset);
+    // 3. Paging. A read from the end without its own head_limit reads that whole tail, up to the page maximum.
+    const offset = validateOffset(args.offset, mode);
+    const headLimit = args.head_limit === undefined && offset < 0
+        ? Math.min(-offset, HISTORY_HEAD_LIMIT_MAX)
+        : validateHeadLimit(args.head_limit);
     if (mode === "read") {
         applied.push(`offset=${offset}`);
     }
@@ -712,12 +717,13 @@ function validateHeadLimit(value: number | undefined): number {
     return value;
 }
 
-function validateOffset(value: number | undefined): number {
+/** An offset of 0 or more; `read` also takes a negative one, counted back from the session's last turn. */
+function validateOffset(value: number | undefined, mode: HistoryOutputMode): number {
     if (value === undefined) {
         return 0;
     }
-    if (!Number.isInteger(value) || value < 0) {
-        throw invalidParams("offset must be an integer of 0 or more");
+    if (!Number.isInteger(value) || (value < 0 && mode !== "read")) {
+        throw invalidParams("offset must be an integer of 0 or more (read mode also takes a negative one)");
     }
 
     return value;

@@ -68,6 +68,12 @@ export interface HistorySyncOptions {
     readonly tailWindowBytes?: number;
 }
 
+/** The first transcript a pass could not read, with the filesystem error it hit. */
+export interface HistorySyncFailure {
+    readonly path: string;
+    readonly message: string;
+}
+
 /** What one `syncArchive` pass accomplished. */
 export interface HistorySyncReport {
     readonly filesScanned: number;
@@ -80,6 +86,8 @@ export interface HistorySyncReport {
      * existed, in another module's test, still type-checks. `syncArchive` always sets it.
      */
     readonly filesFailed: number;
+    /** Set whenever `filesFailed` is above zero: the first failed file in processing order. */
+    readonly firstFailure?: HistorySyncFailure;
     readonly rowsAdded: number;
     readonly quarantined: number;
     /**
@@ -505,6 +513,7 @@ export async function syncArchive(opts: HistorySyncOptions): Promise<HistorySync
     let changed = false;
     let vanishedMidRead = 0;
     let failed = 0;
+    let firstFailure: HistorySyncFailure | undefined;
 
     for (const file of selected) {
         let outcome: ProcessedFile;
@@ -532,6 +541,7 @@ export async function syncArchive(opts: HistorySyncOptions): Promise<HistorySync
                 vanishedMidRead += 1;
             } else {
                 failed += 1;
+                firstFailure ??= { path: file.path, message: err instanceof Error ? err.message : String(err) };
             }
             continue;
         }
@@ -549,6 +559,7 @@ export async function syncArchive(opts: HistorySyncOptions): Promise<HistorySync
         filesScanned: selected.length,
         filesVanished: vanished + vanishedMidRead,
         filesFailed: failed,
+        ...(firstFailure === undefined ? {} : { firstFailure }),
         rowsAdded,
         quarantined,
         skipped,

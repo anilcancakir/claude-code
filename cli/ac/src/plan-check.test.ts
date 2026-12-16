@@ -254,7 +254,7 @@ test("countSteps separates ticked steps from the total", () => {
     expect(countSteps(source)).toEqual({ checkedCount: 1, stepCount: 2 });
 });
 
-// Measured on a live opencode lane (2026-10-23): a Stage 5.5 fold-in added one test file to the
+// Measured on a live lane (2026-10-23): a Stage 5.5 fold-in added one test file to the
 // Files of two steps in the same wave, and the executor ran them in parallel on that file.
 function twoStepWave(secondFiles: string[]): string {
     return [

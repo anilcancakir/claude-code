@@ -419,39 +419,6 @@ test("quarantines a raw line once per source, redacted", async () => {
     assert.ok(!stored.includes(token), "a quarantined raw line must be redacted like any other body");
 });
 
-test("forget removes only the matching rows and restores index consistency", async () => {
-    const store = await openTempStore();
-
-    ingestOnce(store, [
-        makeRow("MRVK-FORGET-ME body", { sessionId: "session-doomed" }),
-        makeRow("MRVK-FORGET-ME again", { sessionId: "session-doomed" }),
-        makeRow("MRVK-KEEP-ME body", { sessionId: "session-kept" }),
-    ]);
-    store.upsertSession({
-        sessionId: "session-doomed",
-        projectPath: "/tmp/proj-a",
-        title: undefined,
-        firstPrompt: "",
-        mtime: 1,
-        isSubagent: false,
-        agentType: undefined,
-    });
-
-    const result = store.forget({ sessionId: "session-doomed" });
-
-    assert.equal(result.turnsRemoved, 2);
-    assert.equal(result.sessionsRemoved, 1);
-    assert.equal(count(store, "SELECT count(*) AS c FROM turns"), 1);
-    assert.equal(count(store, "SELECT count(*) AS c FROM turns_fts WHERE turns_fts MATCH ?", '"MRVK-FORGET-ME"*'), 0);
-    assert.equal(count(store, "SELECT count(*) AS c FROM turns_fts WHERE turns_fts MATCH ?", '"MRVK-KEEP-ME"*'), 1);
-});
-
-test("forget refuses to run with no filter at all", async () => {
-    const store = await openTempStore();
-
-    assert.throws(() => store.forget({}), /at least one/);
-});
-
 test("a competing writer surfaces as a degraded result rather than a thrown failure", async () => {
     const dir = tempArchiveDir();
     const store = await openTempStore({ dir, busyTimeoutMs: 50 });

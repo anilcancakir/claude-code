@@ -25,9 +25,6 @@ cd cli/ac && bun test
 
 # Run the node:sqlite suites (bun cannot load that binding)
 cd cli/ac && bun run test:node
-
-# Typecheck and test the opencode port
-cd opencode/ac && bun run typecheck && bun test
 ```
 
 The build is not automatic. Rebuild the bundle after every change to `cli/ac/src/` before testing
@@ -38,10 +35,6 @@ the plugin in Claude Code.
 - [ ] `bun run typecheck` exits clean (zero errors, zero warnings).
 - [ ] `bun test` exits clean (all tests pass).
 - [ ] `cd cli/ac && bun run test:node` exits clean (the `node:sqlite` suites).
-- [ ] `cd opencode/ac && bun run typecheck && bun test` exits clean.
-- [ ] After editing a body under `plugins/ac/{agents,skills,references}/` that has a port under
-      `opencode/ac/`, carry the change into the port and re-stamp it with
-      `bun opencode/ac/scripts/provenance.ts stamp <port> <source>`.
 - [ ] If `cli/ac/` was touched, the bundle is rebuilt (`bun run build`) and `plugins/ac/cli/ac.js`
       is included in the commit.
 - [ ] One concern per PR: a single bug fix, feature, or refactor. Mixed-scope PRs will be asked

@@ -1,12 +1,10 @@
 import { execFileSync } from "node:child_process";
-import { Command, Option } from "commander";
-import { MCP_CLIENTS, runMcpProxy } from "./mcp.ts";
-import type { McpClient } from "./mcp.ts";
+import { Command } from "commander";
+import { runMcpProxy } from "./mcp.ts";
 import { AC_VERSION } from "./version.ts";
 import { scaffoldPlan } from "./plan-scaffold.ts";
 import { formatCheckResult, runPlanCheck } from "./plan-check.ts";
 import { collectPlanStats, formatPlanStats } from "./plan-stats.ts";
-import { resolveTranscriptPath, runRunStats } from "./run-stats.ts";
 import { collectRunCost, formatRunCost } from "./run-cost.ts";
 import { defaultPrWatchDeps, runPrWatch } from "./pr-watch.ts";
 import type { PrWatchOptions } from "./pr-watch.ts";
@@ -27,10 +25,7 @@ import {
     runSearch,
 } from "./history-search.ts";
 import type { HistorySearchArgs } from "./history-search.ts";
-import { syncArchive } from "./history-sync.ts";
-import type { HistorySyncReport } from "./history-sync.ts";
 import { openHistoryStore } from "./history-store.ts";
-import type { HistoryStore } from "./history-store.ts";
 import { registerDesignCommands } from "./design-cli.ts";
 import { registerReviewCommands } from "./review-cli.ts";
 import { registerStitchCommands } from "./stitch-cli.ts";
@@ -54,20 +49,11 @@ program
         "--token <value>",
         "Override the kdz- bearer token (also reads KODIZM_MCP_TOKEN).",
     )
-    .addOption(
-        new Option(
-            "--client <value>",
-            "Host the server speaks to: opencode drops search-history and names no Claude Code built-ins.",
-        )
-            .choices(MCP_CLIENTS)
-            .default("claude-code"),
-    )
-    .action(async (opts: { token?: string; url?: string; client: McpClient }): Promise<void> => {
+    .action(async (opts: { token?: string; url?: string }): Promise<void> => {
         await runMcpProxy(
             {
                 token: opts.token,
                 url: opts.url,
-                client: opts.client,
             },
         );
     });
@@ -134,18 +120,6 @@ program
         if (result.errorCount > 0) {
             process.exitCode = 1;
         }
-    });
-
-program
-    .command("run-stats <session>")
-    .description(
-        "Print the cost anatomy of one run from its session transcript: turns, output tokens, "
-            + "cache-read, average and peak resident context, compactions, the tool mix and the "
-            + "per-agent-type subagent rollup. Accepts a session id or a path to the .jsonl.",
-    )
-    .action((session: string): void => {
-        const path = resolveTranscriptPath(session, resolveProjectsRoot());
-        process.stdout.write(runRunStats(path) + "\n");
     });
 
 program
@@ -359,25 +333,9 @@ lease
 const history = program
     .command("history")
     .description(
-        "Debugging and warming surface for the local Claude Code history archive that backs the "
+        "Command-line front end for the local Claude Code history archive that backs the "
             + "search-history MCP tool.",
     );
-
-history
-    .command("index")
-    .description(
-        "Build or refresh the history archive from ~/.claude/projects (or CLAUDE_CONFIG_DIR) and "
-            + "print the sync report. A cold build costs roughly 21s; a warm no-change pass is near-instant.",
-    )
-    .action(async (): Promise<void> => {
-        const store = await openHistoryStore();
-        try {
-            const report = await syncArchive({ root: resolveProjectsRoot(), store });
-            process.stdout.write(formatSyncReport(report) + "\n");
-        } finally {
-            store.close();
-        }
-    });
 
 interface HistorySearchOpts {
     readonly path?: string;
@@ -448,79 +406,6 @@ history
             store.close();
         }
     });
-
-interface HistoryForgetOpts {
-    readonly session?: string;
-    readonly project?: string;
-    readonly before?: string;
-}
-
-history
-    .command("forget")
-    .description(
-        "Delete rows from the history archive. Requires at least one of --session, --project, "
-            + "--before; there is no wholesale wipe.",
-    )
-    .option("--session <value>", "Delete rows for one session id.")
-    .option(
-        "--project <value>",
-        "Delete rows for one project path, matched EXACTLY (never as a substring).",
-    )
-    .option("--before <value>", "Delete rows older than this ISO date/time.")
-    .action(async (opts: HistoryForgetOpts): Promise<void> => {
-        if (opts.session === undefined && opts.project === undefined && opts.before === undefined) {
-            process.stderr.write(
-                "history forget requires at least one of --session, --project, --before\n",
-            );
-            process.exitCode = 1;
-            return;
-        }
-
-        let before: number | undefined;
-        if (opts.before !== undefined) {
-            const parsed = Date.parse(opts.before);
-            if (Number.isNaN(parsed)) {
-                process.stderr.write("--before must be an ISO 8601 date or date-time string\n");
-                process.exitCode = 1;
-                return;
-            }
-            before = parsed;
-        }
-
-        const store: HistoryStore = await openHistoryStore();
-        try {
-            const result = store.forget({
-                sessionId: opts.session,
-                projectPath: opts.project,
-                before,
-            });
-            process.stdout.write(
-                `Removed ${result.turnsRemoved} turn(s), ${result.sessionsRemoved} session(s), `
-                    + `${result.quarantineRemoved} quarantine row(s).\n`,
-            );
-        } finally {
-            store.close();
-        }
-    });
-
-/** Renders a sync report as human-readable lines for `history index`. */
-function formatSyncReport(report: HistorySyncReport): string {
-    return [
-        `Files scanned: ${report.filesScanned}`,
-        `Files vanished mid-walk: ${report.filesVanished}`,
-        // Both counters exist to be seen. `filesFailed` counts a transcript this pass could not
-        // read at all, and `skipped` counts conversational lines that carried nothing indexable;
-        // misclassifying the latter is what once produced a 1.53 GB quarantine table, so the
-        // diagnostic surface for it must not hide either number.
-        `Files failed to read: ${report.filesFailed}`,
-        `Rows added: ${report.rowsAdded}`,
-        `Lines skipped (nothing indexable): ${report.skipped}`,
-        `Lines quarantined: ${report.quarantined}`,
-        `Redactions applied: ${report.redactions}`,
-        `Elapsed: ${report.elapsedMillis} ms`,
-        `Changed: ${report.changed ? "yes" : "no"}`,
-    ].join("\n");
-}
 
 const EX_USAGE = 64;
 const FULL_SHA = /^[0-9a-fA-F]{40}$/;

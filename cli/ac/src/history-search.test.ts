@@ -9,7 +9,6 @@ import type { HistorySearchArgs, HistorySearchDeps } from "./history-search.ts";
 import type { SqlStatement } from "./history-query.ts";
 import type { HistorySyncDeps, HistorySyncOptions, HistorySyncReport } from "./history-sync.ts";
 import type {
-    HistoryForgetResult,
     HistoryIngestResult,
     HistoryResultRow,
     HistorySessionRecord,
@@ -157,12 +156,6 @@ function createFakeStore(options: FakeStoreOptions = {}): { store: HistoryStore;
 
             return options.readRows ?? [];
         },
-        forget: (): HistoryForgetResult => ({
-            turnsRemoved: 0,
-            sessionsRemoved: 0,
-            quarantineRemoved: 0,
-            busy: false,
-        }),
         close: (): void => undefined,
     };
 
@@ -248,6 +241,23 @@ test("a session_id holding a traversal segment is rejected before anything runs"
     // the store was never queried, and the injected filesystem would have thrown if touched.
     expect(spy.calls.length).toBe(0);
     expect(state.statements.length).toBe(0);
+});
+
+test("a sync that failed to read a transcript names the first failure in the notice", async () => {
+    const { store } = createFakeStore({ readRows: [], readTotal: 0 });
+    const failedSync = async (): Promise<HistorySyncReport> => ({
+        ...emptyReport(),
+        filesFailed: 2,
+        firstFailure: { path: "/tmp/ac-history-search-projects/-proj/sess-1.jsonl", message: "EACCES: permission denied" },
+    });
+
+    const text = await runSearch({ pattern: "checkpoint" }, depsFor(store, { sync: failedSync }));
+
+    expect(text).toContain(
+        "Note: 2 transcript(s) could not be read this pass, first: "
+        + "/tmp/ac-history-search-projects/-proj/sess-1.jsonl: EACCES: permission denied; "
+        + "results may be incomplete.",
+    );
 });
 
 test("a session_id holding a path separator is rejected rather than normalized", async () => {
@@ -600,6 +610,7 @@ test("head_limit and offset are bounded, and since/until must parse", async () =
     );
     await expectInvalidParams(runSearch({ pattern: "a", head_limit: 1.5 }, deps), "head_limit");
     await expectInvalidParams(runSearch({ pattern: "a", offset: -1 }, deps), "offset");
+    await expectInvalidParams(runSearch({ output_mode: "read", session_id: "s", offset: 1.5 }, deps), "offset");
     await expectInvalidParams(runSearch({ pattern: "a", since: "yesterday" }, deps), "since");
     await expectInvalidParams(runSearch({ pattern: "a", until: "" }, deps), "until");
 });

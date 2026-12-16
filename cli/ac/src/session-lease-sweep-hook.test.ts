@@ -298,7 +298,6 @@ test("the hook's awk pre-check matches exactly what TEST_RUNNER_PATTERNS matches
         "node --max-old-space-size=4096 /app/node_modules/jest/bin/jest.js --ci",
         "node /app/node_modules/.bin/playwright test",
         "/usr/local/bin/claude -p fix the failing playwright test",
-        "opencode run php artisan test",
         "/bin/zsh -c php artisan test",
         "php artisan serve --port=8001",
         "php artisan horizon:work redis",
