@@ -33,7 +33,7 @@ A path-scoped rule is the right wiring: `.claude/rules/ui.md` with `paths:` over
 
 ### 1. Find what exists
 
-Glob `DESIGN.md` and `docs/DESIGN.md`; find the theme: Tailwind config or `@theme` CSS, CSS custom properties, Flutter `ThemeData` and `ColorScheme`, an iOS asset catalog, a Stitch export under `.stitch/`. Read any `ac:design-director` output in the conversation.
+Glob `DESIGN.md` and `docs/DESIGN.md`; find the theme: Tailwind config or `@theme` CSS, CSS custom properties, Flutter `ThemeData` and `ColorScheme`, an iOS asset catalog, a Stitch export under `.ac/design/stitch/` or `.stitch/`. Read any `ac:design-director` output in the conversation.
 
 Success: you know the mode, the target path and which source supplies the values.
 

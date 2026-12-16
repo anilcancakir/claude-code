@@ -1,6 +1,6 @@
 # Stitch design-first branch (optional)
 
-Read this only when the user asks for a design-first flow through Google Stitch and Stitch is reachable. Everything here was checked on 2026-11-01 and Stitch changes quickly; trust a live `tools/list` or `stitch --help` over this file. Findings from a live run on 2026-11-03 are dated inline.
+Read this before any Stitch call, from `ac:designer` or from a build that starts from a Stitch design. Stitch is reached only through the `ac stitch` CLI (`node "${CLAUDE_PLUGIN_ROOT}/cli/ac.js" stitch`), which calls the hosted endpoint with `STITCH_API_KEY`; do not use Stitch MCP tools or the `@google/stitch` CLI even when they are present. Everything here was checked between 2026-11-01 and 2026-12-16 and Stitch changes quickly; trust a live `tools/list` over this file. Findings from live runs are dated inline.
 
 ## Contents
 
@@ -15,19 +15,37 @@ Read this only when the user asks for a design-first flow through Google Stitch 
 
 ## Detect
 
-Any one of: tools named `mcp__stitch__*` are present, `STITCH_API_KEY` is set, or `stitch status` (the `@google/stitch` CLI) reports signed in. If none holds, say Stitch is not set up and continue code-first. Do not install the CLI, create a key or sign in unasked.
+`ac stitch status` says whether `STITCH_API_KEY` is set and makes one read call to prove it works; a `tools/list` alone proves nothing, since an invalid key fails only on `tools/call` (2026-11-03). If the key is missing or rejected, say Stitch is not set up and continue without it. Do not create a key unasked, and never print one.
 
-A tool list or a 200 from `initialize` does not prove the key: an invalid `X-Goog-Api-Key` passes `initialize` and fails only on `tools/call` with "API key not valid", so make one read call (`list_projects`) before relying on it. An MCP client error "does not support dynamic client registration" means the key was rejected and the client fell back to OAuth; fix the key and restart the client, since it reads its environment at start (2026-11-03).
+## The project rule
+
+Each repository has its own Stitch project. `ac stitch project` resolves it in this order and records it in `.ac/design/stitch.json`: the stored id, else an existing Stitch project whose title is the repository folder name (or `--title`), else a new one. It then imports the root `DESIGN.md` as the project's design system (`upload_design_md`, then `create_design_system_from_design_md` with the returned `{id, sourceScreen}` only; extra fields are refused, 2026-12-16) and re-imports it only when the file's hash changed. Run it once per project and again after every `DESIGN.md` change; every generation then binds that design system.
+
+## Commands
+
+```bash
+ac stitch status
+ac stitch project [--title <t>]
+ac stitch generate <stem> --prompt-file .ac/design/prompts/<stem>.txt --device MOBILE
+ac stitch variants <stem> --prompt "<what to vary>" --count 3 --range EXPLORE --aspect LAYOUT
+ac stitch edit <stem> --prompt "<one change>"
+ac stitch pull <stem>            # download a recorded screen again
+ac stitch adopt <stem> <screenId> # record a screen made in the Stitch UI or lost to a timeout
+ac stitch upload <stem> --html .ac/design/screens/<stem>.html
+```
+
+Output lands in `.ac/design/stitch/<stem>.html` and `.png` (variants as `<stem>-v1` ...), one line per screen with its id. Run generations with `run_in_background: true`: each takes about a minute (63 s on 2026-12-16) and up to several.
 
 ## Surfaces
 
-- Hosted MCP at `https://stitch.googleapis.com/mcp`, API key in the `X-Goog-Api-Key` header or an OAuth bearer token (about an hour). Sixteen tools at the 2026-11-03 check: `create_project`, `get_project`, `list_projects`, `delete_project`, `list_screens`, `get_screen`, `download_file`, `generate_screen_from_text`, `edit_screens`, `generate_variants`, `create_design_system`, `update_design_system`, `list_design_systems`, `apply_design_system`, `upload_design_md`, `create_design_system_from_design_md`. None deletes a design system, so a wrong import stays in the project.
+Background on what `ac stitch` calls; you do not call these yourself.
+
+- Hosted endpoint `https://stitch.googleapis.com/mcp`, plain JSON-RPC with the API key in `X-Goog-Api-Key`, no session handshake (2026-12-16); 18 tools on that date, adding `update_project` and `update_screen` to the sixteen of the 2026-11-03 check: `create_project`, `get_project`, `list_projects`, `delete_project`, `list_screens`, `get_screen`, `download_file`, `generate_screen_from_text`, `edit_screens`, `generate_variants`, `create_design_system`, `update_design_system`, `list_design_systems`, `apply_design_system`, `upload_design_md`, `create_design_system_from_design_md`. None deletes a design system, so a wrong import stays in the project.
 - `generate_screen_from_text(projectId, prompt, deviceType?, modelId?)`: `deviceType` is `MOBILE`, `DESKTOP`, `TABLET` or `AGNOSTIC`; the MCP reference lists `modelId` as `GEMINI_3_FLASH` and `GEMINI_3_1_PRO` (`GEMINI_3_PRO` deprecated), while the SDK README lists other names, so read the live schema.
 - `generate_variants` takes a count of 1 to 5, a `creativeRange` (`REFINE`, `EXPLORE`, `REIMAGINE`) and `aspects` (`LAYOUT`, `COLOR_SCHEME`, `IMAGES`, `TEXT_FONT`, `TEXT_CONTENT`).
 - A design system is a `DesignTheme`: colour mode, headline and body font from a closed list of 29 (Inter, Geist, DM Sans and others), roundness and a seed colour. Roundness is one of four values (`ROUND_FOUR`, `ROUND_EIGHT`, `ROUND_TWELVE`, `ROUND_FULL`), so the theme cannot carry a 16px corner. A typeface outside that list cannot be applied inside Stitch through this API; expect a substitute in the Stitch render and the real typeface in the rebuild (inferred from the closed list and the free-form `designMd` field; not tested).
-- CLI `@google/stitch` (0.12.1 at the 2026-10-31 check; Node 20+): `generate screen`, `edit screen`, `generate variants`, `get screen <id> --code --output f.html`, `upload design DESIGN.md`, `login` or `STITCH_API_KEY` for headless use. `stitch agent-skills add --user` installs Stitch's own `/stitch` skill (documented, not run here).
-- TypeScript SDK `@google/stitch-sdk`. No Python SDK and no public REST reference were found.
-- Official Stitch skills (`google-labs-code/stitch-skills`; install per its README), when present: `stitch-design` (`generate-design`, `manage-design-system`, `extract-design-md`, `code-to-design`, `extract-static-html`, `upload-to-stitch`), `stitch-utilities` (`enhance-prompt`, `design-md`, `stitch-loop`, `taste-design`, `site-md`) and `stitch-build` (`react-components`, `react-native`, `react-vite-dashboard`, `shadcn-ui`, `remotion`). Call them instead of rewriting their steps; the prompt shape below follows their rules.
+- Files come through the `download_file` tool (`html`, or a base64 `image`), which Stitch's own tool description names over the signed `downloadUrl`; `ac stitch` uses it. Generated screens do not show up in `list_screens` or `get_project` (2026-12-16), so a screen whose answer was lost is found in the Stitch UI and recorded with `ac stitch adopt`.
+- The prompt shape below follows the rules of Google's own Stitch skills (`google-labs-code/stitch-skills`: `generate-design`, `enhance-prompt`); this plugin does not install or call them.
 
 ## The prompt
 
@@ -60,11 +78,11 @@ EXCLUDE: [what must not appear, for example "invented features, field names or n
 
 1. Brief: the user's request plus the direction from `ac:design-director`, or the existing `DESIGN.md`.
 2. Ask before the first mutating call (see Guardrails).
-3. `create_project`, then import `DESIGN.md` (`upload_design_md` and `create_design_system_from_design_md`; a file larger than a few KB goes through `stitch upload design`). `apply_design_system` needs the screen instance `id` from `get_project`, not the source screen id. Then read `list_design_systems` and look at one render before generating screens. Do not call `update_design_system` on the imported system: the `manage-design-system` skill says it is not needed after the import, and on 2026-11-03 a call replaced the palette from the override colours and dropped the custom named colours (`up`, `down`, `ai`). `roundness` and the override colours varied between imports of the same file, so a bad import is fixed by importing again, and the reply names which asset is final.
-4. `generate_screen_from_text` with the prompt above and `deviceType`. Generation takes minutes (a five-variant call took 274 s): poll `get_screen` every 30 s, up to 10 times, and do not retry on a connection error. Several generations can run in parallel in one project (three succeeded together on 2026-11-03); read each result's `outputComponents[].design.screens[]` for its screen ids, since `list_screens` showed only one of them for a while.
-5. Look at the screenshot, then refine one change per call, or regenerate with the amended prompt when `edit_screens` does not persist.
-6. Download the HTML and the PNG to `.stitch/designs/`. They are a reference, not the product. `download_file` returned the image as base64 in `structuredContent.image` and the page in `structuredContent.html` (2026-11-03). Renders are 2x and very tall: crop the part you judge before looking at it, since a whole page shrinks to unreadable.
-7. Derive or refine `DESIGN.md` from the result and lint it (`npx @google/design.md@0.4.0 lint DESIGN.md`).
+3. `ac stitch project`: the repository's own Stitch project with `DESIGN.md` imported. Look at one render before generating many screens. A bad import is fixed by changing `DESIGN.md` and running it again (`roundness` and the override colours varied between imports of the same file on 2026-11-03, and Stitch derives a Material palette from the import, so a token may come back shifted).
+4. `ac stitch generate` with the prompt above, saved as `.ac/design/prompts/<stem>.txt`. It never retries: when the answer is lost (a timeout or a dropped connection) it says so and stops, since the generation may still finish; find the screen in the Stitch UI and record it with `ac stitch adopt <stem> <screenId>` instead of generating again. Several generations can run in parallel in one project (three succeeded together on 2026-11-03).
+5. Look at the screenshot, then refine one change per call (`ac stitch edit`), or regenerate with the amended prompt when an edit does not persist.
+6. The files in `.ac/design/stitch/` are a reference, not the product. Renders are 2x and very tall: crop the part you judge before looking at it, since a whole page shrinks to unreadable.
+7. Derive or refine `DESIGN.md` from the result and lint it (`npx @google/design.md@0.4.0 lint DESIGN.md`), then run `ac stitch project` again.
 
 ## Hand-off to code
 
@@ -72,18 +90,16 @@ Stitch's HTML is "a base for translation": a model rebuilds it, with the screens
 
 ## Guardrails
 
-- Every mutating call (create, generate, edit, variants, upload, apply) changes the user's Stitch account and is not idempotent. Ask before the first one, and never retry a generation automatically: a retry duplicates screens.
+- Every mutating call (project, generate, edit, variants, upload) changes the user's Stitch account and is not idempotent. Ask before the first one in a project, unless the user already asked for Stitch in this flow, and never retry a generation automatically: a retry duplicates screens.
 - Do not rely on `edit_screens`. Open reports say it returns success without persisting (stitch-sdk issue 361, stitch-skills issue 68), as checked on 2026-10-31. Regenerate, or edit in the Stitch UI.
-- Download URLs can redirect to a Google sign-in for API-key clients (stitch-skills issue 94, open). Use `stitch download screen`; if the HTML still fails, say so and continue from the PNG and the prompt.
-- The live `get_screen` accepted only `name` at the 2026-10-31 check, although the documentation lists `projectId` and `screenId` as well (stitch-sdk issue 381). Read the live schema.
+- `ac stitch pull <stem>` downloads a recorded screen again. If the HTML still fails, say so and continue from the PNG and the prompt.
 - Two DESIGN.md dialects exist. The `design-md` utility skill writes prose-only numbered sections; `extract-design-md` writes YAML front matter that matches the Google Labs spec. Use the YAML one and lint the result.
-- When the MCP client cannot connect, JSON-RPC over curl to the hosted endpoint works without a session (2026-11-03): POST `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"<tool>","arguments":{}}}` with the `X-Goog-Api-Key` header, reading the key from the environment so it never reaches the output. Build the `upload_design_md` base64 with `jq --arg b "$(base64 -i DESIGN.md)"` instead of copying it by hand, and run generations in the background, since each takes minutes.
 - At most three screens or rounds per request unless the user raises the cap.
-- Never print an API key or put one in a file. The `claude mcp add` line with the key is the user's to run.
+- Never print an API key or put one in a file.
 
 ## Unverified
 
-The free-tier quota (a third-party snippet claims 350 standard and 50 thinking generations a month; no official figure), which model enum is current, an agent-driven Figma export, whether the Design Modes docs page still matches the product, and any REST reference. From the 2026-11-03 run: whether the `Components` prose or the `COMPONENTS` line in the prompt carries the radius when both are present (the prose alone gave a 12px button, so the prompt line is a repeat, not shown to be needed); what the Stitch staff claim on discuss.ai.google.dev means that listing hex codes and radii in design.md makes Stitch follow them (not read); how long `update_design_system`, which answers with a session name, takes to apply; and whether a superset DESIGN.md dialect, with colours written as light and dark objects, changes the import (the run imported a flat-hex copy only).
+The free-tier quota (a third-party snippet claims 350 standard and 50 thinking generations a month; no official figure), which model enum is current, an agent-driven Figma export, whether the Design Modes docs page still matches the product, and any REST reference. From the 2026-11-03 run: whether the `Components` prose or the `COMPONENTS` line in the prompt carries the radius when both are present (the prose alone gave a 12px button, so the prompt line is a repeat, not shown to be needed); what the Stitch staff claim on discuss.ai.google.dev means that listing hex codes and radii in design.md makes Stitch follow them (not read); and how long `update_design_system`, which answers with a session name, takes to apply. Settled on 2026-12-16: a DESIGN.md whose colours are light and dark objects imports with the light values (read back from `list_design_systems`: every light value kept, as with the earlier flat-hex copy, except one role, `border`, which was dropped).
 
 ## Sources
 

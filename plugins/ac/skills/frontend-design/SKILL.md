@@ -56,7 +56,7 @@ Result first: what changed, the direction chosen, the checks run and their resul
 
 ## Stitch
 
-Only when the user asks for a design-first flow through Google Stitch: read `${CLAUDE_SKILL_DIR}/references/stitch.md` and follow its detection, prompt shape and guardrails. Tell `ac:design-director` in its brief that the build goes through Stitch, so its `commit` output ends with the Stitch prompt block; you send it, with the real copy filled in. Never start it unasked.
+A design-first flow (screens reviewed before code) is `ac:designer`, which uses Stitch when it helps. Here, only when the user asks for a Stitch design as the source of a build: read `${CLAUDE_SKILL_DIR}/references/stitch.md` and follow its detection, prompt shape and guardrails. Tell `ac:design-director` in its brief that the build goes through Stitch, so its `commit` output ends with the Stitch prompt block; you send it, with the real copy filled in. Never start it unasked.
 
 ## References
 

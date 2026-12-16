@@ -46,6 +46,17 @@ var __export = (target, all) => {
       set: __exportSetter.bind(all, name)
     });
 };
+var __esm = (fn, res, err) => () => {
+  if (fn)
+    try {
+      res = fn(fn = 0);
+    } catch (e) {
+      err = [e];
+    }
+  if (err)
+    throw err[0];
+  return res;
+};
 var __exportCjs = (target, getters, setters) => {
   for (var name in getters)
     __defProp(target, name, {
@@ -17933,6 +17944,8148 @@ var require_dist3 = __commonJS(function(exports) {
   Object.defineProperty(exports, "PostProcessResult", { enumerable: true, get: function() {
     return translator_1.PostProcessResult;
   } });
+});
+
+// src/review-model.ts
+function kindForPath(path) {
+  const dot = path.lastIndexOf(".");
+  return dot === -1 ? undefined : KIND_BY_EXTENSION[path.slice(dot + 1).toLowerCase()];
+}
+function parseHub(value, source) {
+  try {
+    const hub = record3(value, "");
+    if (hub.version !== 1) {
+      throw new ReviewError("version must be 1");
+    }
+    const parsed = {
+      version: 1,
+      title: string4(hub.title, "title"),
+      lang: parseOneOf(hub.lang, LANGS, "lang"),
+      round: positiveInteger(hub.round, "round"),
+      groups: list(hub.groups, "groups", parseGroup),
+      items: list(hub.items, "items", parseItem),
+      decisions: list(hub.decisions, "decisions", parseDecision)
+    };
+    uniqueIds(parsed.groups, "groups");
+    uniqueIds(parsed.items, "items");
+    uniqueIds(parsed.decisions, "decisions");
+    return parsed;
+  } catch (error) {
+    if (source !== undefined && error instanceof ReviewError) {
+      throw new ReviewError(`${source}: ${error.message}`);
+    }
+    throw error;
+  }
+}
+function parseGroup(value, path) {
+  const group = record3(value, path);
+  return {
+    id: parseId(group.id, at(path, "id")),
+    name: nonEmpty(group.name, at(path, "name")),
+    description: optional3(group.description, at(path, "description"), string4)
+  };
+}
+function parseItem(value, path) {
+  const item = record3(value, path);
+  const artifact = parseArtifact(item, path);
+  const body = optional3(item.body, at(path, "body"), nonEmpty);
+  if (artifact.src === undefined && body === undefined) {
+    throw new ReviewError(`${path === "" ? "item" : path} needs a src, a body, or both`);
+  }
+  return {
+    id: parseId(item.id, at(path, "id")),
+    name: nonEmpty(item.name, at(path, "name")),
+    group: optional3(item.group, at(path, "group"), parseId),
+    status: parseOneOf(item.status, ITEM_STATUSES, at(path, "status")),
+    ...artifact,
+    body,
+    brief: optional3(item.brief, at(path, "brief"), string4),
+    summary: optional3(item.summary, at(path, "summary"), string4),
+    versions: optional3(item.versions, at(path, "versions"), (raw, where) => list(raw, where, parseVersion)),
+    links: list(item.links, at(path, "links"), parseLink),
+    meta: stringRecord(item.meta, at(path, "meta")),
+    notes: list(item.notes, at(path, "notes"), parseNote),
+    updated: string4(item.updated, at(path, "updated"))
+  };
+}
+function parseDecision(value, path) {
+  const decision = record3(value, path);
+  const status = parseOneOf(decision.status, DECISION_STATUSES, at(path, "status"));
+  const options = list(decision.options, at(path, "options"), parseOption);
+  if (options.length === 1 || options.length === 0 && status === "open") {
+    throw new ReviewError(`${at(path, "options")} must hold at least two options${status === "open" ? "" : ", or none"}`);
+  }
+  const labels = new Set(options.map((option) => option.label));
+  if (labels.size !== options.length) {
+    throw new ReviewError(`${at(path, "options")} labels must be unique`);
+  }
+  const chosen = optional3(decision.chosen, at(path, "chosen"), string4);
+  if (chosen !== undefined && !labels.has(chosen)) {
+    throw new ReviewError(`${at(path, "chosen")} must be one of the option labels`);
+  }
+  return {
+    id: parseId(decision.id, at(path, "id")),
+    title: nonEmpty(decision.title, at(path, "title")),
+    group: optional3(decision.group, at(path, "group"), parseId),
+    ...parseArtifact(decision, path),
+    context: optional3(decision.context, at(path, "context"), string4),
+    example: optional3(decision.example, at(path, "example"), string4),
+    status,
+    options,
+    chosen,
+    notes: list(decision.notes, at(path, "notes"), parseNote),
+    updated: string4(decision.updated, at(path, "updated"))
+  };
+}
+function parsePins(value, path) {
+  return list(value, path, parsePin);
+}
+function parseId(value, path) {
+  const text = string4(value, path);
+  if (!ID_PATTERN.test(text)) {
+    throw new ReviewError(`${path} must match ${ID_PATTERN.source}`);
+  }
+  return text;
+}
+function parseOneOf(value, allowed, path) {
+  if (typeof value !== "string" || !allowed.includes(value)) {
+    throw new ReviewError(`${path} must be one of ${allowed.join(", ")}`);
+  }
+  return value;
+}
+function parseArtifact(entry, path) {
+  const src = optional3(entry.src, at(path, "src"), projectPath);
+  const kind = optional3(entry.kind, at(path, "kind"), (raw, where) => parseOneOf(raw, ITEM_KINDS, where));
+  const still = optional3(entry.still, at(path, "still"), projectPath);
+  if (src !== undefined && kind === undefined) {
+    throw new ReviewError(`${at(path, "kind")} is required with a src`);
+  }
+  if (src === undefined && (still !== undefined || kind !== undefined)) {
+    throw new ReviewError(`${at(path, "src")} is required with a kind or a still`);
+  }
+  return {
+    kind,
+    src,
+    still,
+    width: optional3(entry.width, at(path, "width"), positiveInteger)
+  };
+}
+function parseVersion(value, path) {
+  const version = record3(value, path);
+  return {
+    label: nonEmpty(version.label, at(path, "label")),
+    src: projectPath(version.src, at(path, "src")),
+    note: optional3(version.note, at(path, "note"), string4)
+  };
+}
+function parseLink(value, path) {
+  const link = record3(value, path);
+  return {
+    to: parseId(link.to, at(path, "to")),
+    label: string4(link.label, at(path, "label"))
+  };
+}
+function parseOption(value, path) {
+  const option = record3(value, path);
+  return {
+    label: nonEmpty(option.label, at(path, "label")),
+    note: optional3(option.note, at(path, "note"), string4),
+    recommended: optional3(option.recommended, at(path, "recommended"), boolean4),
+    ...parseArtifact(option, path)
+  };
+}
+function parseNote(value, path) {
+  const note = record3(value, path);
+  return {
+    at: string4(note.at, at(path, "at")),
+    by: parseOneOf(note.by, AUTHORS, at(path, "by")),
+    type: parseOneOf(note.type, NOTE_TYPES, at(path, "type")),
+    text: string4(note.text, at(path, "text")),
+    pins: parsePins(note.pins, at(path, "pins")),
+    round: positiveInteger(note.round, at(path, "round")),
+    option: optional3(note.option, at(path, "option"), string4),
+    status: optional3(note.status, at(path, "status"), (raw, where) => parseOneOf(raw, ITEM_STATUSES, where))
+  };
+}
+function parsePin(value, path) {
+  const pin = record3(value, path);
+  return {
+    anchor: parseAnchor(pin.anchor, at(path, "anchor")),
+    text: string4(pin.text, at(path, "text"))
+  };
+}
+function parseAnchor(value, path) {
+  const anchor = record3(value, path);
+  const kind = parseOneOf(anchor.kind, ANCHOR_KINDS, at(path, "kind"));
+  switch (kind) {
+    case "point":
+      return {
+        kind,
+        x: fraction(anchor.x, at(path, "x")),
+        y: fraction(anchor.y, at(path, "y"))
+      };
+    case "element":
+      return {
+        kind,
+        selector: nonEmpty(anchor.selector, at(path, "selector")),
+        x: fraction(anchor.x, at(path, "x")),
+        y: fraction(anchor.y, at(path, "y")),
+        fx: fraction(anchor.fx, at(path, "fx")),
+        fy: fraction(anchor.fy, at(path, "fy"))
+      };
+    case "time":
+      return {
+        kind,
+        t: nonNegative(anchor.t, at(path, "t")),
+        x: optional3(anchor.x, at(path, "x"), fraction),
+        y: optional3(anchor.y, at(path, "y"), fraction)
+      };
+    case "quote":
+      return {
+        kind,
+        exact: nonEmpty(anchor.exact, at(path, "exact")),
+        prefix: string4(anchor.prefix, at(path, "prefix")),
+        suffix: string4(anchor.suffix, at(path, "suffix")),
+        start: nonNegative(anchor.start, at(path, "start"))
+      };
+    case "page": {
+      const page = nonNegative(anchor.page, at(path, "page"));
+      if (!Number.isInteger(page) || page < 1) {
+        throw new ReviewError(`${at(path, "page")} must be a whole page number from 1`);
+      }
+      return {
+        kind,
+        page
+      };
+    }
+  }
+}
+function uniqueIds(entries, path) {
+  const seen = new Set;
+  for (const [index, entry] of entries.entries()) {
+    if (seen.has(entry.id)) {
+      throw new ReviewError(`${path}[${index}].id duplicates "${entry.id}"`);
+    }
+    seen.add(entry.id);
+  }
+}
+function at(path, key) {
+  return path === "" ? key : `${path}.${key}`;
+}
+function record3(value, path) {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new ReviewError(`${path === "" ? "document" : path} must be an object`);
+  }
+  return value;
+}
+function list(value, path, parse) {
+  if (!Array.isArray(value)) {
+    throw new ReviewError(`${path} must be an array`);
+  }
+  return value.map((entry, index) => parse(entry, `${path}[${index}]`));
+}
+function optional3(value, path, parse) {
+  return value === undefined ? undefined : parse(value, path);
+}
+function string4(value, path) {
+  if (typeof value !== "string") {
+    throw new ReviewError(`${path} must be a string`);
+  }
+  return value;
+}
+function nonEmpty(value, path) {
+  const text = string4(value, path);
+  if (text.trim() === "") {
+    throw new ReviewError(`${path} must not be empty`);
+  }
+  return text;
+}
+function boolean4(value, path) {
+  if (typeof value !== "boolean") {
+    throw new ReviewError(`${path} must be a boolean`);
+  }
+  return value;
+}
+function nonNegative(value, path) {
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) {
+    throw new ReviewError(`${path} must be a number >= 0`);
+  }
+  return value;
+}
+function positiveInteger(value, path) {
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 1) {
+    throw new ReviewError(`${path} must be an integer >= 1`);
+  }
+  return value;
+}
+function fraction(value, path) {
+  const number = nonNegative(value, path);
+  if (number > 1) {
+    throw new ReviewError(`${path} must be a fraction in [0, 1]`);
+  }
+  return number;
+}
+function stringRecord(value, path) {
+  const entries = record3(value, path);
+  for (const [key, entry] of Object.entries(entries)) {
+    string4(entry, `${path}.${key}`);
+  }
+  return { ...entries };
+}
+function projectPath(value, path) {
+  const text = nonEmpty(value, path);
+  const segments = text.split("/");
+  if (text.startsWith("/") || text.includes("\\") || /^[A-Za-z]:/.test(text) || segments.includes("..")) {
+    throw new ReviewError(`${path} must be a project-relative path inside the project`);
+  }
+  if (/\p{Cs}/u.test(text)) {
+    throw new ReviewError(`${path} must be valid Unicode text`);
+  }
+  if (segments.some((segment) => segment === "" || segment === ".")) {
+    throw new ReviewError(`${path} must be a normalized path, with no empty or "." segment`);
+  }
+  if (isRefusedPath(segments)) {
+    throw new ReviewError(`${path} must not point into .git, .ac (outside .ac/design) or a .env file`);
+  }
+  return text;
+}
+function isRefusedPath(segments) {
+  const designFile = segments.length > 2 && segments[0]?.toLowerCase() === ".ac" && segments[1]?.toLowerCase() === "design";
+  return segments.some((segment, index) => !(designFile && index === 0) && isRefusedSegment(segment));
+}
+function isRefusedSegment(segment) {
+  const lower = segment.toLowerCase();
+  return segment === "" || segment === "." || segment === ".." || /[/\\\0]/.test(segment) || lower === ".git" || lower === ".ac" || lower.startsWith(".env");
+}
+var ITEM_KINDS, KIND_BY_EXTENSION, ITEM_STATUSES, DECISION_STATUSES, VERDICTS, NOTE_TYPES, LANGS, TARGETS, ANCHOR_KINDS, AUTHORS, ID_PATTERN, ReviewError;
+var init_review_model = __esm(() => {
+  ITEM_KINDS = [
+    "image",
+    "html",
+    "video",
+    "audio",
+    "markdown",
+    "text",
+    "pdf"
+  ];
+  KIND_BY_EXTENSION = {
+    png: "image",
+    jpg: "image",
+    jpeg: "image",
+    webp: "image",
+    gif: "image",
+    svg: "image",
+    avif: "image",
+    html: "html",
+    htm: "html",
+    mp4: "video",
+    webm: "video",
+    mov: "video",
+    m4v: "video",
+    mp3: "audio",
+    wav: "audio",
+    m4a: "audio",
+    ogg: "audio",
+    aac: "audio",
+    flac: "audio",
+    md: "markdown",
+    markdown: "markdown",
+    txt: "text",
+    fountain: "text",
+    srt: "text",
+    vtt: "text",
+    csv: "text",
+    json: "text",
+    yaml: "text",
+    yml: "text",
+    log: "text",
+    pdf: "pdf"
+  };
+  ITEM_STATUSES = [
+    "planned",
+    "review",
+    "redo",
+    "approved",
+    "archived"
+  ];
+  DECISION_STATUSES = [
+    "open",
+    "decided"
+  ];
+  VERDICTS = [
+    "approved",
+    "revise",
+    "skipped",
+    "chose"
+  ];
+  NOTE_TYPES = [
+    "approved",
+    "revise",
+    "skipped",
+    "chose",
+    "redrawn",
+    "note",
+    "status"
+  ];
+  LANGS = [
+    "en",
+    "tr"
+  ];
+  TARGETS = [
+    "item",
+    "decision"
+  ];
+  ANCHOR_KINDS = [
+    "point",
+    "element",
+    "time",
+    "quote",
+    "page"
+  ];
+  AUTHORS = [
+    "user",
+    "agent"
+  ];
+  ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,79}$/;
+  ReviewError = class ReviewError extends Error {
+    name = "ReviewError";
+  };
+});
+
+// src/review-readme.ts
+function renderReadme(hub, opts) {
+  const labels = LABELS[hub.lang];
+  const live = hub.items.filter((item) => item.status !== "archived");
+  const sections = sectionsOf(hub, live, labels);
+  const blocks = [
+    header(hub, labels),
+    flowSection(hub, live, sections, labels),
+    decisionsSection(hub.decisions, labels, opts),
+    ...sections.map((section) => itemSection(section, labels, opts))
+  ];
+  return blocks.filter((block) => block !== "").join(`
+
+`) + `
+`;
+}
+function header(hub, labels) {
+  const counts = COUNT_ORDER.map((status) => ({ status, count: hub.items.filter((item) => item.status === status).length })).filter((entry) => entry.count > 0).map((entry) => `${labels.status[entry.status]} ${entry.count}`);
+  const archived = hub.items.filter((item) => item.status === "archived").length;
+  if (archived > 0) {
+    counts.push(`${labels.status.archived} ${archived}`);
+  }
+  return [
+    `# ${inline(hub.title)}`,
+    labels.generated,
+    [`${labels.round} ${hub.round}`, ...counts].join(" · ")
+  ].join(`
+
+`);
+}
+function sectionsOf(hub, live, labels) {
+  const known = new Set(hub.groups.map((group) => group.id));
+  const sections = hub.groups.map((group) => ({
+    name: group.name,
+    description: group.description,
+    items: live.filter((item) => item.group === group.id)
+  }));
+  sections.push({
+    name: labels.other,
+    items: live.filter((item) => item.group === undefined || !known.has(item.group))
+  });
+  return sections.filter((section) => section.items.length > 0);
+}
+function flowSection(hub, live, sections, labels) {
+  const names = new Map(hub.items.map((item) => [item.id, item.name]));
+  const linked = new Set(live.flatMap((item) => item.links.map((link) => link.to)));
+  const diagrams = sections.flatMap((section) => {
+    const nodes = section.items.filter((item) => item.links.length > 0 || linked.has(item.id));
+    return nodes.length === 0 ? [] : [`### ${inline(section.name)}
+
+${diagram(nodes, names)}`];
+  });
+  return diagrams.length === 0 ? "" : [`## ${labels.flow}`, ...diagrams].join(`
+
+`);
+}
+function diagram(nodes, names) {
+  const ids = new Map(nodes.map((item, index) => [item.id, `n${index}`]));
+  const stubs = new Map;
+  const edges = [];
+  for (const item of nodes) {
+    for (const link of item.links) {
+      let target = ids.get(link.to) ?? stubs.get(link.to);
+      if (target === undefined) {
+        target = `n${nodes.length + stubs.size}`;
+        stubs.set(link.to, target);
+      }
+      const label = oneLine(link.label);
+      edges.push(`${ids.get(item.id)} -->${label === "" ? "" : `|"${mermaidText(label)}"|`} ${target}`);
+    }
+  }
+  const classes = new Map([["ext", [...stubs.values()]]]);
+  for (const item of nodes) {
+    classes.set(item.status, [...classes.get(item.status) ?? [], ids.get(item.id) ?? ""]);
+  }
+  const lines = [
+    "flowchart LR",
+    ...nodes.map((item) => `${ids.get(item.id)}["${mermaidText(item.name)}"]`),
+    ...[...stubs].map(([to, id]) => `${id}["${mermaidText(names.get(to) ?? to)}"]`),
+    ...edges,
+    ...FLOW_CLASS_ORDER.flatMap((name) => {
+      const members = classes.get(name) ?? [];
+      return members.length === 0 ? [] : [`classDef ${name} ${FLOW_STYLES[name]}`, `class ${members.join(",")} ${name}`];
+    })
+  ];
+  return ["```mermaid", ...lines.map((line, index) => index === 0 ? line : `    ${line}`), "```"].join(`
+`);
+}
+function decisionsSection(decisions, labels, opts) {
+  if (decisions.length === 0) {
+    return "";
+  }
+  return [`## ${labels.decisions}`, ...decisions.map((decision) => decisionBlock(decision, labels, opts))].join(`
+
+`);
+}
+function decisionBlock(decision, labels, opts) {
+  const status = [labels.status[decision.status]];
+  if (decision.status === "decided" && decision.chosen !== undefined) {
+    status.push(`${labels.chosen}: ${inline(decision.chosen)}`);
+  }
+  const example = decision.example?.trim() ?? "";
+  return [
+    `### ${inline(decision.title)}`,
+    status.join(" · "),
+    prose(decision.context ?? ""),
+    ...example === "" ? [] : [`<p><b>${labels.example}:</b> ${escapeHtml2(oneLine(example))}</p>`],
+    decision.options.map((option) => optionLine(option, decision, labels, opts)).join(`
+`)
+  ].filter((block) => block !== "").join(`
+
+`);
+}
+function optionLine(option, decision, labels, opts) {
+  const image = previewImage(option, opts);
+  const markers = [
+    ...option.recommended === true ? [labels.recommended] : [],
+    ...option.label === decision.chosen ? [labels.chosen] : []
+  ];
+  const note = oneLine(option.note ?? "");
+  return `- **${inline(option.label)}**` + (image === undefined ? "" : ` <img src="${relativeLink(image)}" width="${OPTION_IMAGE_WIDTH}" alt="${escapeHtml2(option.label)}">`) + markers.map((marker) => ` · ${marker}`).join("") + (note === "" ? "" : `: ${inline(note)}`);
+}
+function itemSection(section, labels, opts) {
+  const cells = section.items.map((item) => itemCell(item, labels, opts));
+  const rows = [];
+  for (let start = 0;start < cells.length; start += COLUMNS) {
+    const row = cells.slice(start, start + COLUMNS);
+    while (row.length < COLUMNS) {
+      row.push("<td></td>");
+    }
+    rows.push(`<tr>
+${row.join(`
+`)}
+</tr>`);
+  }
+  return [
+    `## ${inline(section.name)}`,
+    prose(section.description ?? ""),
+    `<table>
+${rows.join(`
+`)}
+</table>`
+  ].filter((block) => block !== "").join(`
+
+`);
+}
+function itemCell(item, labels, opts) {
+  const image = previewImage(item, opts);
+  const name = escapeHtml2(oneLine(item.name));
+  let head = `<b>${name}</b>`;
+  if (image !== undefined) {
+    head = `<a href="${relativeLink(item.src ?? image)}">` + `<img src="${relativeLink(image)}" width="${ITEM_IMAGE_WIDTH}" alt="${name}"></a><br>${head}`;
+  } else if (item.src !== undefined) {
+    head = `<a href="${relativeLink(item.src)}">${head}</a>`;
+  }
+  const text = snippet(item);
+  return `<td valign="top" width="33%">${head}<br><sub>${labels.status[item.status]}</sub>` + `${text === "" ? "" : `<br>${escapeHtml2(text)}`}</td>`;
+}
+function snippet(item) {
+  const brief = oneLine(item.brief ?? "");
+  if (brief !== "") {
+    return brief;
+  }
+  const summary = oneLine(item.summary ?? "");
+  if (summary !== "") {
+    return summary;
+  }
+  const body = [...oneLine(item.body ?? "")];
+  return body.length > SNIPPET_LENGTH ? `${body.slice(0, SNIPPET_LENGTH).join("").trimEnd()}…` : body.join("");
+}
+function previewImage(artifact, opts) {
+  if (artifact.still !== undefined) {
+    return artifact.still;
+  }
+  if (artifact.src === undefined) {
+    return;
+  }
+  if (artifact.kind === "image") {
+    return artifact.src;
+  }
+  if (/\.html$/i.test(artifact.src)) {
+    const sibling = artifact.src.replace(/\.html$/i, ".png");
+    return opts.exists(sibling) ? sibling : undefined;
+  }
+  return;
+}
+function relativeLink(projectPath) {
+  return `../../${projectPath.split("/").map(encodeURIComponent).join("/")}`;
+}
+function oneLine(text) {
+  return text.replace(/\s+/g, " ").trim();
+}
+function inline(text) {
+  return escapeHtml2(oneLine(text)).replaceAll("`", "&#96;");
+}
+function prose(text) {
+  return text.split(/\n\s*\n/).map((paragraph) => paragraph.trim()).filter((paragraph) => paragraph !== "").map((paragraph) => `<p>${escapeHtml2(paragraph).replace(/[ \t]*\n[ \t]*/g, "<br>")}</p>`).join(`
+
+`);
+}
+function escapeHtml2(text) {
+  return text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
+}
+function mermaidText(text) {
+  return oneLine(text).replaceAll('"', "#quot;").replaceAll("<", "#lt;").replaceAll(">", "#gt;");
+}
+var LABELS, FLOW_STYLES, FLOW_CLASS_ORDER, COUNT_ORDER, COLUMNS = 3, ITEM_IMAGE_WIDTH = 240, OPTION_IMAGE_WIDTH = 160, SNIPPET_LENGTH = 160;
+var init_review_readme = __esm(() => {
+  LABELS = {
+    en: {
+      generated: "This file is generated by `ac review` from `hub.json` on every change; do not edit it. " + "`ac review serve` opens the live hub.",
+      round: "Round",
+      flow: "Flow",
+      decisions: "Decisions",
+      other: "Other",
+      recommended: "Recommended",
+      chosen: "Chosen",
+      example: "Example",
+      status: {
+        planned: "Planned",
+        review: "In review",
+        redo: "To redo",
+        approved: "Approved",
+        archived: "Archived",
+        open: "Open",
+        decided: "Decided"
+      }
+    },
+    tr: {
+      generated: "Bu dosya her değişiklikte `ac review` tarafından `hub.json` içinden yeniden üretilir; elle düzenlemeyin. " + "Canlı inceleme için: `ac review serve`.",
+      round: "Tur",
+      flow: "Akış",
+      decisions: "Kararlar",
+      other: "Diğer",
+      recommended: "Önerilen",
+      chosen: "Seçilen",
+      example: "Örnek",
+      status: {
+        planned: "Planlandı",
+        review: "İncelemede",
+        redo: "Yeniden yapılacak",
+        approved: "Onaylandı",
+        archived: "Arşivlendi",
+        open: "Açık",
+        decided: "Karara bağlandı"
+      }
+    }
+  };
+  FLOW_STYLES = {
+    planned: "fill:#eeeeee,stroke:#757575,color:#212121",
+    review: "fill:#dbeafe,stroke:#1d4ed8,color:#212121",
+    redo: "fill:#ffe8cc,stroke:#e8590c,color:#212121",
+    approved: "fill:#d3f9d8,stroke:#2f9e44,color:#212121",
+    ext: "fill:#ffffff,stroke:#868e96,color:#495057,stroke-dasharray:5 5"
+  };
+  FLOW_CLASS_ORDER = [
+    "planned",
+    "review",
+    "redo",
+    "approved",
+    "ext"
+  ];
+  COUNT_ORDER = [
+    "approved",
+    "review",
+    "redo",
+    "planned"
+  ];
+});
+
+// src/review-store.ts
+import {
+  appendFileSync,
+  closeSync as closeSync4,
+  constants as constants4,
+  existsSync as existsSync5,
+  mkdirSync as mkdirSync4,
+  openSync as openSync4,
+  readFileSync as readFileSync9,
+  renameSync as renameSync3,
+  statSync as statSync4,
+  truncateSync,
+  unlinkSync as unlinkSync2,
+  writeFileSync as writeFileSync2,
+  writeSync as writeSync3
+} from "node:fs";
+import { join as join13 } from "node:path";
+
+class ReviewStore {
+  root;
+  dir;
+  hubPath;
+  eventsPath;
+  draftPath;
+  lockPath;
+  clock;
+  constructor(root, opts = {}) {
+    this.root = root;
+    this.dir = join13(root, ".ac", "review");
+    this.hubPath = join13(this.dir, "hub.json");
+    this.eventsPath = join13(this.dir, "events.jsonl");
+    this.draftPath = join13(this.dir, "draft.json");
+    this.lockPath = join13(this.dir, ".lock");
+    this.clock = opts.now ?? (() => new Date);
+  }
+  static init(root, opts) {
+    const store = new ReviewStore(root, { now: opts.now });
+    mkdirSync4(store.dir, { recursive: true });
+    writeFileSync2(join13(store.dir, ".gitignore"), INNER_GITIGNORE, "utf8");
+    const created = store.withLock(() => {
+      if (store.exists()) {
+        store.writeReadme(store.read());
+        return false;
+      }
+      store.writeHub({
+        version: 1,
+        title: opts.title,
+        lang: opts.lang,
+        round: 1,
+        groups: [],
+        items: [],
+        decisions: []
+      });
+      return true;
+    });
+    return {
+      store,
+      created,
+      gitignore: patchProjectGitignore(join13(root, ".gitignore"))
+    };
+  }
+  timestamp() {
+    return this.clock().toISOString().replace(/\.\d{3}Z$/, "Z");
+  }
+  exists() {
+    return existsSync5(this.hubPath);
+  }
+  read() {
+    let raw;
+    try {
+      raw = readFileSync9(this.hubPath, "utf8");
+    } catch (error) {
+      if (isErrno2(error, "ENOENT")) {
+        throw new ReviewError(`no review hub at ${this.dir}; run \`ac review init\``);
+      }
+      throw error;
+    }
+    let value;
+    try {
+      value = JSON.parse(raw);
+    } catch (error) {
+      if (error instanceof SyntaxError) {
+        throw new ReviewError(`${this.hubPath}: invalid JSON (${error.message})`);
+      }
+      throw error;
+    }
+    return parseHub(value, this.hubPath);
+  }
+  mutate(fn) {
+    return this.withLock(() => {
+      const hub = this.read();
+      const result = fn(hub);
+      this.writeHub(hub);
+      return result;
+    });
+  }
+  refreshReadme() {
+    this.withLock(() => this.writeReadme(this.read()));
+  }
+  append(event) {
+    return this.withLock(() => this.appendUnlocked(event));
+  }
+  transact(fn) {
+    return this.withLock(() => {
+      const hub = this.read();
+      const { result, event, clearDraft } = fn(hub);
+      this.writeHub(hub);
+      this.appendUnlocked(event);
+      if (clearDraft !== undefined) {
+        this.writeDraftUnlocked(clearDraft, null);
+      }
+      return result;
+    });
+  }
+  events(after) {
+    return this.completeLines().slice(after).map((line) => JSON.parse(line));
+  }
+  lastSeq() {
+    return this.completeLines().length;
+  }
+  readDraft() {
+    let raw;
+    try {
+      raw = readFileSync9(this.draftPath, "utf8");
+    } catch (error) {
+      if (isErrno2(error, "ENOENT")) {
+        return {};
+      }
+      throw error;
+    }
+    return JSON.parse(raw);
+  }
+  writeDraft(key, draft) {
+    const [target, id, ...rest] = key.split(":");
+    if (rest.length > 0 || target !== "item" && target !== "decision" || !ID_PATTERN.test(id ?? "")) {
+      throw new ReviewError(`draft key must be item:<id> or decision:<id>, got "${key}"`);
+    }
+    this.withLock(() => this.writeDraftUnlocked(key, draft));
+  }
+  writeDraftUnlocked(key, draft) {
+    const drafts = this.readDraft();
+    if (draft === null) {
+      if (!(key in drafts)) {
+        return;
+      }
+      delete drafts[key];
+    } else {
+      drafts[key] = draft;
+    }
+    writeAtomic2(this.draftPath, JSON.stringify(drafts, null, 2) + `
+`);
+  }
+  appendUnlocked(input) {
+    this.dropPartialLine();
+    const event = {
+      seq: this.lastSeq() + 1,
+      at: this.timestamp(),
+      ...input
+    };
+    appendFileSync(this.eventsPath, JSON.stringify(event) + `
+`, "utf8");
+    return event;
+  }
+  dropPartialLine() {
+    const size = statSync4(this.eventsPath, { throwIfNoEntry: false })?.size ?? 0;
+    if (size === 0) {
+      return;
+    }
+    const raw = readFileSync9(this.eventsPath, "utf8");
+    if (!raw.endsWith(`
+`)) {
+      truncateSync(this.eventsPath, Buffer.byteLength(raw.slice(0, raw.lastIndexOf(`
+`) + 1)));
+    }
+  }
+  writeHub(hub) {
+    const readme = this.renderReadme(hub);
+    writeAtomic2(this.hubPath, JSON.stringify(hub, null, 2) + `
+`);
+    writeAtomic2(this.readmePath, readme);
+  }
+  writeReadme(hub) {
+    writeAtomic2(this.readmePath, this.renderReadme(hub));
+  }
+  renderReadme(hub) {
+    return renderReadme(hub, { exists: (path) => existsSync5(join13(this.root, path)) });
+  }
+  get readmePath() {
+    return join13(this.dir, "README.md");
+  }
+  completeLines() {
+    let raw;
+    try {
+      raw = readFileSync9(this.eventsPath, "utf8");
+    } catch (error) {
+      if (isErrno2(error, "ENOENT")) {
+        return [];
+      }
+      throw error;
+    }
+    return raw.split(`
+`).slice(0, -1);
+  }
+  withLock(fn) {
+    this.acquireLock();
+    try {
+      return fn();
+    } finally {
+      unlinkIfPresent(this.lockPath);
+    }
+  }
+  acquireLock() {
+    const deadline = Date.now() + LOCK_TIMEOUT_MS;
+    for (;; ) {
+      try {
+        const fd = openSync4(this.lockPath, constants4.O_CREAT | constants4.O_EXCL | constants4.O_WRONLY);
+        try {
+          writeSync3(fd, String(process.pid));
+        } finally {
+          closeSync4(fd);
+        }
+        return;
+      } catch (error) {
+        if (!isErrno2(error, "EEXIST")) {
+          throw error;
+        }
+      }
+      if (this.removeStaleLock()) {
+        continue;
+      }
+      if (Date.now() >= deadline) {
+        throw new ReviewError(`timed out after ${LOCK_TIMEOUT_MS} ms waiting for ${this.lockPath}`);
+      }
+      Atomics.wait(sleepCell, 0, 0, LOCK_RETRY_MS);
+    }
+  }
+  removeStaleLock() {
+    let modified;
+    let holder;
+    try {
+      modified = statSync4(this.lockPath).mtimeMs;
+      holder = readFileSync9(this.lockPath, "utf8");
+    } catch (error) {
+      if (isErrno2(error, "ENOENT")) {
+        return true;
+      }
+      throw error;
+    }
+    const pid = Number.parseInt(holder, 10);
+    const stale = Date.now() - modified > LOCK_STALE_MS || Number.isInteger(pid) && !isAlive(pid);
+    if (!stale) {
+      return false;
+    }
+    const moved = `${this.lockPath}.${process.pid}.stale`;
+    try {
+      renameSync3(this.lockPath, moved);
+    } catch (error) {
+      if (isErrno2(error, "ENOENT")) {
+        return true;
+      }
+      throw error;
+    }
+    if (readFileSync9(moved, "utf8") !== holder) {
+      renameSync3(moved, this.lockPath);
+      return false;
+    }
+    unlinkIfPresent(moved);
+    return true;
+  }
+}
+function patchProjectGitignore(path) {
+  let raw;
+  try {
+    raw = readFileSync9(path, "utf8");
+  } catch (error) {
+    if (isErrno2(error, "ENOENT")) {
+      return "absent";
+    }
+    throw error;
+  }
+  const lines = raw.split(`
+`);
+  const patched = [];
+  let changed = false;
+  for (const [index, line] of lines.entries()) {
+    const rule = line.trimEnd();
+    const wholeDir = [".ac/", ".ac", "/.ac/", "/.ac"].includes(rule);
+    if (!wholeDir && rule !== ".ac/*" && rule !== "/.ac/*") {
+      patched.push(line);
+      continue;
+    }
+    patched.push(wholeDir ? rule.startsWith("/") ? "/.ac/*" : ".ac/*" : line);
+    const later = lines.slice(index + 1).map((next) => next.trimEnd());
+    const missing = TRACKED_DIRS.filter((dir) => !later.some((next) => isNegationOf(next, dir)));
+    patched.push(...missing.map((dir) => `!.ac/${dir}/`));
+    changed ||= wholeDir || missing.length > 0;
+  }
+  if (!changed) {
+    return "unchanged";
+  }
+  writeFileSync2(path, patched.join(`
+`), "utf8");
+  return "patched";
+}
+function isNegationOf(rule, dir) {
+  return [
+    `!.ac/${dir}/`,
+    `!.ac/${dir}`,
+    `!/.ac/${dir}/`,
+    `!/.ac/${dir}`
+  ].includes(rule);
+}
+function writeAtomic2(path, content) {
+  const temporary = `${path}.${process.pid}.tmp`;
+  const flags = constants4.O_WRONLY | constants4.O_CREAT | constants4.O_TRUNC | constants4.O_NOFOLLOW;
+  const fd = openSync4(temporary, flags, 420);
+  try {
+    writeSync3(fd, content);
+  } finally {
+    closeSync4(fd);
+  }
+  renameSync3(temporary, path);
+}
+function isAlive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    if (isErrno2(error, "ESRCH")) {
+      return false;
+    }
+    if (isErrno2(error, "EPERM")) {
+      return true;
+    }
+    throw error;
+  }
+}
+function unlinkIfPresent(path) {
+  try {
+    unlinkSync2(path);
+  } catch (error) {
+    if (!isErrno2(error, "ENOENT")) {
+      throw error;
+    }
+  }
+}
+function isErrno2(error, code) {
+  return error instanceof Error && error.code === code;
+}
+var INNER_GITIGNORE, TRACKED_DIRS, LOCK_RETRY_MS = 25, LOCK_TIMEOUT_MS = 5000, LOCK_STALE_MS = 30000, sleepCell;
+var init_review_store = __esm(() => {
+  init_review_model();
+  init_review_readme();
+  INNER_GITIGNORE = [
+    "draft.json",
+    "server.json",
+    ".lock",
+    "*.tmp"
+  ].join(`
+`) + `
+`;
+  TRACKED_DIRS = [
+    "review",
+    "design"
+  ];
+  sleepCell = new Int32Array(new SharedArrayBuffer(4));
+});
+
+// src/review-hub.ts
+function upsertGroup(store, input) {
+  const group = parseGroup(input, "");
+  return store.transact((hub) => {
+    const index = hub.groups.findIndex((existing) => existing.id === group.id);
+    if (index === -1) {
+      hub.groups.push(group);
+    } else {
+      hub.groups[index] = group;
+    }
+    return {
+      result: group,
+      event: { type: "upsert", target: "hub", id: group.id, round: hub.round }
+    };
+  });
+}
+function upsertItem(store, input) {
+  const { note, ...fields } = input;
+  return store.transact((hub) => {
+    const index = hub.items.findIndex((existing) => existing.id === input.id);
+    const existing = index === -1 ? undefined : hub.items[index];
+    const drawn = existing?.status === "planned" && fields.src !== undefined;
+    const item = parseItem({
+      ...existing,
+      ...definedFields(fields),
+      status: fields.status ?? (drawn ? "review" : existing?.status) ?? "review",
+      links: fields.links ?? existing?.links ?? [],
+      meta: fields.meta ?? existing?.meta ?? {},
+      notes: existing?.notes ?? [],
+      updated: store.timestamp()
+    }, "");
+    assertGroupExists(hub, item.group);
+    if (note !== undefined && note.trim() !== "") {
+      item.notes.push(makeNote(store, hub, "agent", "note", note));
+    }
+    if (index === -1) {
+      hub.items.push(item);
+    } else {
+      hub.items[index] = item;
+    }
+    return {
+      result: item,
+      event: { type: "upsert", target: "item", id: item.id, round: hub.round }
+    };
+  });
+}
+function upsertDecision(store, input) {
+  const { note, ...fields } = input;
+  return store.transact((hub) => {
+    const index = hub.decisions.findIndex((existing) => existing.id === input.id);
+    const existing = index === -1 ? undefined : hub.decisions[index];
+    const decision = parseDecision({
+      ...existing,
+      ...definedFields(fields),
+      options: fields.options === undefined ? existing?.options : keepOptionArtifacts(fields.options, existing?.options ?? []),
+      status: existing?.status ?? "open",
+      notes: existing?.notes ?? [],
+      updated: store.timestamp()
+    }, "");
+    assertGroupExists(hub, decision.group);
+    if (note !== undefined && note.trim() !== "") {
+      decision.notes.push(makeNote(store, hub, "agent", "note", note));
+    }
+    if (index === -1) {
+      hub.decisions.push(decision);
+    } else {
+      hub.decisions[index] = decision;
+    }
+    return {
+      result: decision,
+      event: { type: "upsert", target: "decision", id: decision.id, round: hub.round }
+    };
+  });
+}
+function answer(store, input, pagesOf = () => {
+  return;
+}) {
+  const target = parseOneOf(input.target, TARGETS, "target");
+  const verdict = parseOneOf(input.verdict, VERDICTS, "verdict");
+  const pins = input.pins === undefined ? [] : parsePins(input.pins, "pins");
+  const text = input.note ?? "";
+  return store.transact((hub) => {
+    const entity = target === "item" ? answerItem(store, hub, input.id, verdict, text, pins, pagesOf) : answerDecision(store, hub, input.id, verdict, text, pins, input.option, pagesOf);
+    entity.updated = store.timestamp();
+    return {
+      result: entity,
+      event: {
+        type: "answer",
+        target,
+        id: entity.id,
+        round: hub.round,
+        verdict,
+        option: verdict === "chose" ? input.option : undefined,
+        note: text === "" ? undefined : text,
+        pins: pins.length === 0 ? undefined : pins
+      },
+      clearDraft: `${target}:${entity.id}`
+    };
+  });
+}
+function markRedrawn(store, id, text) {
+  return store.transact((hub) => {
+    const item = findItem(hub, id);
+    item.status = "review";
+    item.notes.push(makeNote(store, hub, "agent", "redrawn", text));
+    item.updated = store.timestamp();
+    return {
+      result: item,
+      event: { type: "redrawn", target: "item", id, round: hub.round, note: text }
+    };
+  });
+}
+function addNote(store, target, id, text) {
+  const checkedTarget = parseOneOf(target, TARGETS, "target");
+  if (text.trim() === "") {
+    throw new ReviewError("note must not be empty");
+  }
+  return store.transact((hub) => {
+    const entity = checkedTarget === "item" ? findItem(hub, id) : findDecision(hub, id);
+    entity.notes.push(makeNote(store, hub, "agent", "note", text));
+    entity.updated = store.timestamp();
+    return {
+      result: entity,
+      event: { type: "note", target: checkedTarget, id, round: hub.round, note: text }
+    };
+  });
+}
+function setStatus(store, id, status, text = "") {
+  const checkedStatus = parseOneOf(status, ITEM_STATUSES, "status");
+  return store.transact((hub) => {
+    const item = findItem(hub, id);
+    item.status = checkedStatus;
+    item.notes.push(makeNote(store, hub, "agent", "status", text, { status: checkedStatus }));
+    item.updated = store.timestamp();
+    return {
+      result: item,
+      event: {
+        type: "status",
+        target: "item",
+        id,
+        round: hub.round,
+        status: checkedStatus,
+        note: text === "" ? undefined : text
+      }
+    };
+  });
+}
+function sendRound(store) {
+  return store.transact((hub) => {
+    const closing = hub.round;
+    const latest = new Map;
+    for (const event of store.events(0)) {
+      if (event.type === "answer" && event.round === closing && event.verdict !== undefined) {
+        latest.set(`${event.target}:${event.id}`, event.verdict);
+      }
+    }
+    const summary = {
+      approved: 0,
+      revise: 0,
+      chose: 0,
+      skipped: 0
+    };
+    for (const verdict of latest.values()) {
+      summary[verdict] += 1;
+    }
+    hub.round = closing + 1;
+    return {
+      result: { round: closing, summary },
+      event: { type: "round", target: "hub", id: "round", round: closing, summary }
+    };
+  });
+}
+function importHub(store, doc) {
+  const incoming = parseHub(doc, "import");
+  return store.transact((hub) => {
+    if (hub.items.length === 0 && hub.decisions.length === 0) {
+      hub.title = incoming.title;
+      hub.lang = incoming.lang;
+      hub.round = incoming.round;
+    }
+    hub.groups = mergeById(hub.groups, incoming.groups);
+    hub.items = mergeById(hub.items, incoming.items);
+    hub.decisions = mergeById(hub.decisions, incoming.decisions);
+    for (const entity of [...hub.items, ...hub.decisions]) {
+      assertGroupExists(hub, entity.group);
+    }
+    return {
+      result: {
+        groups: incoming.groups.length,
+        items: incoming.items.length,
+        decisions: incoming.decisions.length
+      },
+      event: { type: "upsert", target: "hub", id: "import", round: hub.round }
+    };
+  });
+}
+function pendingRevisions(hub) {
+  return hub.items.filter((item) => item.status === "redo").map((item) => ({
+    item,
+    note: [...item.notes].reverse().find((note) => note.type === "revise")
+  }));
+}
+function answerItem(store, hub, id, verdict, text, pins, pagesOf) {
+  const item = findItem(hub, id);
+  assertPagesExist(item, pins, `item "${id}"`, pagesOf);
+  switch (verdict) {
+    case "approved":
+      item.status = "approved";
+      item.notes.push(makeNote(store, hub, "user", "approved", text, { pins }));
+      return item;
+    case "revise":
+      if (text.trim() === "" && !pins.some((pin) => pin.text.trim() !== "")) {
+        throw new ReviewError(`a revision of item "${id}" needs a note or a pin with text`);
+      }
+      item.status = "redo";
+      item.notes.push(makeNote(store, hub, "user", "revise", text, { pins }));
+      return item;
+    case "skipped":
+      pushSkipNote(store, hub, item, text, pins);
+      return item;
+    case "chose":
+      throw new ReviewError(`item "${id}" cannot take the verdict chose; it applies to decisions`);
+  }
+}
+function answerDecision(store, hub, id, verdict, text, pins, option, pagesOf) {
+  const decision = findDecision(hub, id);
+  assertPagesExist(decision, pins, `decision "${id}"`, pagesOf);
+  switch (verdict) {
+    case "chose":
+      if (option === undefined || !decision.options.some((candidate) => candidate.label === option)) {
+        const labels = decision.options.map((candidate) => candidate.label).join(", ");
+        throw new ReviewError(`decision "${id}" needs option to be one of ${labels}`);
+      }
+      decision.status = "decided";
+      decision.chosen = option;
+      decision.notes.push(makeNote(store, hub, "user", "chose", text, { pins, option }));
+      return decision;
+    case "skipped":
+      pushSkipNote(store, hub, decision, text, pins);
+      return decision;
+    case "approved":
+    case "revise":
+      throw new ReviewError(`decision "${id}" cannot take the verdict ${verdict}; choose an option or skip`);
+  }
+}
+function assertPagesExist(artifact, pins, label, pagesOf) {
+  const pagePins = pins.filter((pin) => pin.anchor.kind === "page");
+  const pages = pagePins.length === 0 ? undefined : pagesOf(artifact);
+  if (pages === undefined) {
+    return;
+  }
+  for (const pin of pagePins) {
+    if (pin.anchor.kind === "page" && pin.anchor.page > pages) {
+      throw new ReviewError(`page ${pin.anchor.page} is past the last page of ${label} (${pages})`);
+    }
+  }
+}
+function pushSkipNote(store, hub, entity, text, pins) {
+  if (text !== "" || pins.length > 0) {
+    entity.notes.push(makeNote(store, hub, "user", "skipped", text, { pins }));
+  }
+}
+function makeNote(store, hub, by, type, text, extra = {}) {
+  const note = {
+    at: store.timestamp(),
+    by,
+    type,
+    text,
+    pins: extra.pins ?? [],
+    round: hub.round
+  };
+  if (extra.option !== undefined) {
+    note.option = extra.option;
+  }
+  if (extra.status !== undefined) {
+    note.status = extra.status;
+  }
+  return note;
+}
+function findItem(hub, id) {
+  const item = hub.items.find((candidate) => candidate.id === id);
+  if (item === undefined) {
+    throw new ReviewError(`unknown item "${parseId(id, "id")}"`);
+  }
+  return item;
+}
+function findDecision(hub, id) {
+  const decision = hub.decisions.find((candidate) => candidate.id === id);
+  if (decision === undefined) {
+    throw new ReviewError(`unknown decision "${parseId(id, "id")}"`);
+  }
+  return decision;
+}
+function assertGroupExists(hub, group) {
+  if (group !== undefined && !hub.groups.some((candidate) => candidate.id === group)) {
+    throw new ReviewError(`unknown group "${group}"`);
+  }
+}
+function mergeById(stored, incoming) {
+  const merged = [...stored];
+  for (const entity of incoming) {
+    const index = merged.findIndex((candidate) => candidate.id === entity.id);
+    if (index === -1) {
+      merged.push(entity);
+    } else {
+      merged[index] = entity;
+    }
+  }
+  return merged;
+}
+function keepOptionArtifacts(options, stored) {
+  return options.map((option) => {
+    const previous = stored.find((candidate) => candidate.label === option.label);
+    if (option.src !== undefined || previous?.src === undefined) {
+      return option;
+    }
+    const { kind, src, still, width } = previous;
+    return { kind, src, still, width, ...definedFields(option), label: option.label };
+  });
+}
+function definedFields(fields) {
+  return Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined));
+}
+var init_review_hub = __esm(() => {
+  init_review_model();
+});
+
+// src/review-pdf.ts
+import { readFileSync as readFileSync10, statSync as statSync6 } from "node:fs";
+import { inflateSync } from "node:zlib";
+function pdfPages(file) {
+  const stats = statSync6(file);
+  const stamp = `${stats.mtimeMs}:${stats.size}`;
+  const known = counted.get(file);
+  if (known?.stamp === stamp) {
+    return known.pages;
+  }
+  const pages = stats.size > MAX_SCANNED_BYTES ? undefined : pdfPageCount(readFileSync10(file));
+  counted.set(file, { stamp, pages });
+  return pages;
+}
+function pdfPageCount(bytes) {
+  const text = bytes.toString("latin1");
+  const objectStreams = [...text.matchAll(/<<((?:(?!<<|>>)[^])*)>>\s*stream\r?\n/g)].filter((match) => /\/Type\s*\/ObjStm\b/.test(match[1] ?? ""));
+  if (objectStreams.length !== (text.match(/\/Type\s*\/ObjStm\b/g) ?? []).length) {
+    return;
+  }
+  let objects = countPlainPages(text);
+  let tree = pageTreeCount(text);
+  for (const match of objectStreams) {
+    const packed = objectStreamText(bytes, text, match);
+    if (packed === undefined) {
+      return;
+    }
+    objects += countPageObjects(packed);
+    tree = Math.max(tree, pageTreeCount(packed));
+  }
+  return objects === 0 || tree > objects ? undefined : objects;
+}
+function objectStreamText(bytes, text, match) {
+  const dictionary = match[1] ?? "";
+  if (!/\/Filter\b/.test(dictionary)) {
+    return "";
+  }
+  const filter = /\/Filter\s*(\[\s*\/FlateDecode\s*\]|\/FlateDecode)(?![A-Za-z0-9])/.exec(dictionary);
+  const start = match.index + match[0].length;
+  const end = text.indexOf("endstream", start);
+  if (filter === null || /\/DecodeParms/.test(dictionary) || end === -1) {
+    return;
+  }
+  try {
+    return inflateSync(bytes.subarray(start, end)).toString("latin1");
+  } catch (error) {
+    if (error instanceof Error && "code" in error && String(error.code).startsWith("Z_")) {
+      return;
+    }
+    throw error;
+  }
+}
+function countPlainPages(text) {
+  const pages = new Set;
+  for (const match of text.matchAll(/(\d+)\s+(\d+)\s+obj\b([^]*?)endobj/g)) {
+    if (countPageObjects(match[3] ?? "") > 0) {
+      pages.add(`${match[1]} ${match[2]}`);
+    }
+  }
+  return pages.size;
+}
+function countPageObjects(text) {
+  return (text.match(/\/Type\s*\/Page(?![A-Za-z0-9])/g) ?? []).length;
+}
+function pageTreeCount(text) {
+  let largest = 0;
+  for (const match of text.matchAll(/<<((?:(?!<<|>>)[^])*)>>/g)) {
+    const dictionary = match[1] ?? "";
+    const count = /\/Count\s+(\d+)/.exec(dictionary)?.[1];
+    if (count !== undefined && /\/Type\s*\/Pages(?![A-Za-z0-9])/.test(dictionary)) {
+      largest = Math.max(largest, Number(count));
+    }
+  }
+  return largest;
+}
+var MAX_SCANNED_BYTES, counted;
+var init_review_pdf = __esm(() => {
+  MAX_SCANNED_BYTES = 64 * 1024 * 1024;
+  counted = new Map;
+});
+
+// src/review-ui/hub.html
+var hub_default = `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Review hub</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="ui/app.css">
+</head>
+<body>
+<header class="rv-header">
+    <div>
+        <div class="rv-eyebrow" id="round"></div>
+        <h1 id="title"></h1>
+    </div>
+    <div class="rv-segment" id="views" role="group"></div>
+    <div class="rv-header-end" id="header-end"></div>
+</header>
+<p class="rv-banner rv-mono" id="banner" hidden></p>
+<main class="rv-wrap">
+    <div class="rv-filters" id="filters"></div>
+    <p class="rv-error" id="error" role="alert" hidden></p>
+    <div id="sections"></div>
+    <div id="decisions"></div>
+    <section class="rv-flow" id="flow" hidden>
+        <p class="rv-muted rv-section" id="flow-empty" hidden></p>
+        <div class="rv-flow-tools" id="flow-tools"></div>
+        <div class="rv-flow-viewport" id="flow-viewport" role="region">
+            <div class="rv-flow-sizer" id="flow-sizer">
+                <div class="rv-flow-canvas" id="flow-canvas">
+                    <svg class="rv-flow-edges" id="flow-edges" aria-hidden="true">
+                        <defs>
+                            <marker id="rv-arrow" class="rv-arrow" viewBox="0 0 10 10" refX="9" refY="5"
+                                markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                                <path d="M0 0L10 5L0 10z"></path>
+                            </marker>
+                            <marker id="rv-arrow-hot" class="rv-arrow rv-arrow--hot" viewBox="0 0 10 10" refX="9"
+                                refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                                <path d="M0 0L10 5L0 10z"></path>
+                            </marker>
+                        </defs>
+                        <g id="flow-paths"></g>
+                    </svg>
+                    <div id="flow-labels"></div>
+                    <div id="flow-nodes"></div>
+                </div>
+            </div>
+        </div>
+    </section>
+</main>
+<script src="data.js"></script>
+<script src="ui/common.js"></script>
+<script>
+(() => {
+    const UI = ReviewUI;
+    const { t, h } = UI;
+    const STATUSES = [
+        "review",
+        "redo",
+        "approved",
+        "planned",
+        "archived",
+    ];
+    const EXCERPT_LENGTH = 160;
+    const TEXT_THUMB_LINES = 14;
+    const SVG_NS = "http://www.w3.org/2000/svg";
+    const PORTRAIT_KINDS = [
+        "image",
+        "html",
+        "video",
+    ];
+    const PORTRAIT_BELOW = 600;
+    const FLOW = {
+        nodeWidth: 200,
+        nodeHeight: 240,
+        gapX: 128,
+        gapY: 56,
+        pad: 48,
+        loopRoom: 104,
+        stubLength: 40,
+        stubSpacing: 28,
+        stubRoom: 176,
+        headingRoom: 40,
+        minColumns: 4,
+        minZoom: 0.25,
+        maxZoom: 2,
+        zoomStep: 1.25,
+        wheelRate: 0.004,
+        // Thumbnails mount once their node comes this close to the visible part of the canvas.
+        mountMargin: "400px",
+    };
+    const state = {
+        hub: null,
+        view: "list",
+        filter: "all",
+        cards: new Map(),
+        sectionsSig: "",
+        decisionsSig: "",
+        drawer: null,
+        flow: {
+            nodes: new Map(),
+            hot: new Map(),
+            width: 0,
+            height: 0,
+            zoom: 1,
+            fitted: false,
+            toolsLang: "",
+            zoomLabel: null,
+        },
+    };
+    const flowViewport = document.getElementById("flow-viewport");
+    // Each thumbnail iframe renders at the artifact's own width and is scaled to fit its box.
+    const thumbObserver = new ResizeObserver((records) => {
+        for (const record of records) {
+            const box = record.target;
+            if (!box.clientWidth) {
+                continue;
+            }
+            const iframe = box.querySelector("iframe");
+            const width = Number(iframe.dataset.width);
+            const scale = box.clientWidth / width;
+            iframe.style.width = \`\${width}px\`;
+            iframe.style.height = \`\${box.clientHeight / scale}px\`;
+            iframe.style.transform = \`scale(\${scale})\`;
+        }
+    });
+    const pendingThumbs = new WeakMap();
+    const thumbLoader = new IntersectionObserver((entries) => {
+        for (const entry of entries) {
+            if (entry.isIntersecting) {
+                thumbLoader.unobserve(entry.target);
+                entry.target.append(thumbnail(pendingThumbs.get(entry.target)));
+            }
+        }
+    }, {
+        root: flowViewport,
+        rootMargin: FLOW.mountMargin,
+    });
+
+    function itemById(id) {
+        return state.hub.items.find((item) => item.id === id) || null;
+    }
+
+    function matchesFilter(item) {
+        return state.filter === "all" || item.status === state.filter;
+    }
+
+    function clamp(value, min, max) {
+        return Math.min(max, Math.max(min, value));
+    }
+
+    // ---- Routing: #flow picks the view, item= or decision= the drawer --------------------------------------
+
+    function route() {
+        const params = new URLSearchParams(location.hash.slice(1));
+
+        return {
+            view: params.has("flow") ? "flow" : "list",
+            item: params.get("item"),
+            decision: params.get("decision"),
+        };
+    }
+
+    function routeHash(view, key, id) {
+        const parts = view === "flow" ? [
+            "flow",
+        ] : [];
+        if (id) {
+            parts.push(\`\${key}=\${encodeURIComponent(id)}\`);
+        }
+
+        return parts.length ? \`#\${parts.join("&")}\` : "";
+    }
+
+    function replaceRoute(view, key, id) {
+        history.replaceState(null, "", location.pathname + location.search + routeHash(view, key, id));
+    }
+
+    function openEntity(key, id) {
+        location.hash = routeHash(route().view, key, id);
+    }
+
+    function openItem(id) {
+        openEntity("item", id);
+    }
+
+    function setView(view) {
+        const current = route();
+        const key = current.item ? "item" : "decision";
+        replaceRoute(view, key, current.item || current.decision);
+        render();
+    }
+
+    /** Click, Enter and Space handlers for a div with a button role. */
+    function activator(open) {
+        return {
+            onclick: open,
+            onkeydown: (event) => {
+                if (event.key === "Enter" || event.key === " ") {
+                    event.preventDefault();
+                    open();
+                }
+            },
+        };
+    }
+
+    // ---- Header and filters ----------------------------------------------------------------------------
+
+    function renderHeader() {
+        const hub = state.hub;
+        const waiting = hub.items.filter((item) => item.status === "review").length
+            + hub.decisions.filter((decision) => decision.status === "open").length;
+        const openDecisions = hub.decisions.filter((decision) => decision.status === "open").length;
+        document.title = t("page.hub", {
+            title: hub.title,
+        });
+        document.getElementById("round").textContent = t("round", {
+            n: hub.round,
+        });
+        document.getElementById("title").textContent = hub.title;
+        const counts = STATUSES
+            .map((status) => [
+                status,
+                hub.items.filter((item) => item.status === status).length,
+            ])
+            .filter(([, count]) => count)
+            .map(([status, count]) => h("span", {
+                class: "rv-count",
+            }, UI.statusChip(status), \` \${count}\`));
+        if (openDecisions) {
+            counts.push(h("span", {
+                class: "rv-count",
+            }, h("span", {
+                class: "rv-chip rv-chip--open",
+                text: t("decisions"),
+            }), \` \${openDecisions}\`));
+        }
+        if (waiting && !UI.staticData) {
+            counts.push(h("a", {
+                class: "rv-button rv-button--primary",
+                href: "review",
+            }, t("startReview", {
+                n: waiting,
+            })));
+        }
+        document.getElementById("header-end").replaceChildren(...counts);
+    }
+
+    function renderViews() {
+        const host = document.getElementById("views");
+        host.setAttribute("aria-label", t("view"));
+        host.replaceChildren(...[
+            [
+                "list",
+                t("viewList"),
+            ],
+            [
+                "flow",
+                t("viewFlow"),
+            ],
+        ].map(([view, label]) => h("button", {
+            "type": "button",
+            "class": state.view === view ? "is-on" : null,
+            "aria-pressed": state.view === view ? "true" : "false",
+            "onclick": () => setView(view),
+        }, label)));
+    }
+
+    function renderFilters() {
+        const chip = (value, label, count) => h("button", {
+            "type": "button",
+            "class": state.filter === value ? "rv-filter is-on" : "rv-filter",
+            "aria-pressed": state.filter === value ? "true" : "false",
+            "onclick": () => {
+                state.filter = value;
+                render();
+            },
+        }, label, h("span", {
+            class: "rv-mono",
+            text: String(count),
+        }));
+        const present = STATUSES.filter((status) => state.hub.items.some((item) => item.status === status));
+        document.getElementById("filters").replaceChildren(
+            chip("all", t("all"), state.hub.items.length),
+            ...present.map((status) => chip(
+                status,
+                t(\`status.\${status}\`),
+                state.hub.items.filter((item) => item.status === status).length,
+            )),
+        );
+    }
+
+    // ---- Thumbnails, shared by list cards, flow nodes and decision cards ----------------------------------
+
+    function iconThumb(glyph, glyphClass, caption) {
+        return h("div", {
+            class: "rv-thumb",
+        }, h("div", {
+            class: "rv-thumb-icon",
+        }, h("span", {
+            "class": glyphClass ? \`rv-thumb-glyph \${glyphClass}\` : "rv-thumb-glyph",
+            "aria-hidden": "true",
+            "text": glyph,
+        }), caption));
+    }
+
+    /** Reads an entity's text into a thumbnail; a failure is written into \`node\` instead. */
+    function loadText(entity, node, onText) {
+        UI.readText(entity).then(onText, (error) => {
+            node.replaceChildren(h("p", {
+                class: "rv-error",
+                text: t("fileFailed", {
+                    path: entity.src,
+                    error: error.message,
+                }),
+            }));
+        });
+    }
+
+    /** The first heading and paragraph of a markdown file or of a spec's \`body\`. */
+    function docThumb(entity, eyebrow) {
+        const doc = h("div", {
+            class: "rv-thumb-doc",
+            text: t("loading"),
+        });
+        loadText(entity, doc, (source) => {
+            const rendered = h("div");
+            rendered.innerHTML = UI.renderMarkdown(source, entity.src || "");
+            const heading = rendered.querySelector("h1, h2, h3, h4, h5, h6");
+            const paragraph = rendered.querySelector("p");
+            const excerpt = paragraph ? paragraph.textContent.trim() : "";
+            doc.replaceChildren(...[
+                eyebrow ? h("span", {
+                    class: "rv-eyebrow",
+                    text: eyebrow,
+                }) : null,
+                h("b", {
+                    text: heading ? heading.textContent : entity.name,
+                }),
+                h("p", {
+                    text: excerpt.length > EXCERPT_LENGTH ? \`\${excerpt.slice(0, EXCERPT_LENGTH - 1)}…\` : excerpt,
+                }),
+            ].filter(Boolean));
+        });
+
+        return h("div", {
+            class: "rv-thumb",
+        }, doc);
+    }
+
+    /** A thumbnail for an item or a decision with an artifact. */
+    function thumbnail(entity) {
+        if (!entity.src) {
+            return docThumb(entity, t("spec"));
+        }
+        if (entity.kind === "image" || (entity.kind === "html" && entity.still)) {
+            return h("div", {
+                class: "rv-thumb",
+            }, h("img", {
+                src: UI.fileUrl(entity.kind === "image" ? entity.src : entity.still),
+                alt: "",
+                loading: "lazy",
+            }));
+        }
+        if (entity.kind === "html") {
+            const thumb = h("div", {
+                class: "rv-thumb",
+            }, h("iframe", {
+                "src": UI.fileUrl(entity.src),
+                "title": entity.name || entity.title,
+                "data-width": entity.width || 390,
+                "loading": "lazy",
+                "tabindex": "-1",
+                "aria-hidden": "true",
+                "scrolling": "no",
+            }));
+            thumbObserver.observe(thumb);
+
+            return thumb;
+        }
+        if (entity.kind === "audio") {
+            const caption = h("span", {
+                class: "rv-thumb-caption",
+                text: t("audioFile"),
+            });
+            // A detached element still loads metadata, which is all the card needs for the duration.
+            const audio = h("audio", {
+                src: UI.fileUrl(entity.src),
+                preload: "metadata",
+            });
+            audio.addEventListener("loadedmetadata", () => {
+                caption.textContent = UI.formatTime(audio.duration);
+            });
+
+            return iconThumb("♪", "", caption);
+        }
+        if (entity.kind === "pdf") {
+            return iconThumb(t("pdfFile"), "rv-thumb-glyph--pdf", h("span", {
+                class: "rv-thumb-caption",
+                text: entity.src.split("/").pop(),
+            }));
+        }
+        if (entity.kind === "text") {
+            const lines = h("pre", {
+                class: "rv-thumb-text",
+                text: t("loading"),
+            });
+            loadText(entity, lines, (source) => {
+                lines.textContent = source.split(/\\r?\\n/).slice(0, TEXT_THUMB_LINES).join("\\n");
+            });
+
+            return h("div", {
+                class: "rv-thumb",
+            }, lines);
+        }
+        if (entity.kind === "video") {
+            return h("div", {
+                class: "rv-thumb",
+            }, h("video", {
+                src: UI.fileUrl(entity.src),
+                preload: "metadata",
+                muted: true,
+                playsinline: true,
+            }));
+        }
+
+        return docThumb(entity, null);
+    }
+
+    function lastActivity(item) {
+        const last = item.notes[item.notes.length - 1];
+
+        return last ? t("lastNote", {
+            date: UI.formatDate(last.at),
+        }) : UI.formatDate(item.updated);
+    }
+
+    /** Everything a card or a flow node shows; they are rebuilt only when it moves, so a poll keeps thumbnails. */
+    function itemSig(item) {
+        return JSON.stringify([
+            item.kind,
+            item.src,
+            item.still,
+            item.width,
+            item.updated,
+            item.status,
+            item.name,
+            UI.groupName(state.hub, item.group),
+            lastActivity(item),
+            state.hub.lang,
+        ]);
+    }
+
+    // ---- Cards -----------------------------------------------------------------------------------------
+
+    function card(item) {
+        const sig = itemSig(item);
+        const cached = state.cards.get(item.id);
+        if (cached && cached.sig === sig) {
+            return cached.node;
+        }
+        // A div with a button role, because a real <button> may not contain the thumbnail's iframe or video.
+        const node = h("div", {
+            "class": "rv-card",
+            "role": "button",
+            "tabindex": "0",
+            "aria-label": item.name,
+            ...activator(() => openItem(item.id)),
+        }, thumbnail(item), h("span", {
+            class: "rv-card-body",
+        }, h("b", {
+            text: item.name,
+        }), UI.statusChip(item.status), h("span", {
+            class: "rv-mono rv-muted",
+            style: {
+                fontSize: "12px",
+            },
+            text: lastActivity(item),
+        })));
+        if (cached) {
+            cached.node.replaceWith(node);
+        }
+        state.cards.set(item.id, {
+            sig,
+            node,
+        });
+
+        return node;
+    }
+
+    function renderSections() {
+        const hub = state.hub;
+        const items = UI.orderedItems(hub).filter(matchesFilter);
+        const known = new Set(hub.groups.map((group) => group.id));
+        const sections = [
+            ...hub.groups.map((group) => ({
+                group,
+                items: items.filter((item) => item.group === group.id),
+            })),
+            {
+                group: null,
+                items: items.filter((item) => !known.has(item.group)),
+            },
+        ].filter((section) => section.items.length);
+        const sig = JSON.stringify([
+            state.filter,
+            hub.lang,
+            sections.map((section) => [
+                section.group,
+                section.items.map((item) => item.id),
+            ]),
+        ]);
+        if (sig === state.sectionsSig) {
+            items.forEach(card);
+            return;
+        }
+        state.sectionsSig = sig;
+        const host = document.getElementById("sections");
+        if (!sections.length) {
+            host.replaceChildren(h("p", {
+                class: "rv-muted rv-section",
+                text: hub.items.length ? t("noItems") : t("emptyHub"),
+            }));
+            return;
+        }
+        host.replaceChildren(...sections.map((section) => h("section", {
+            class: "rv-section",
+        }, [
+            h("h2", {
+                text: section.group ? section.group.name : t("ungrouped"),
+            }),
+            section.group && section.group.description ? h("p", {
+                text: section.group.description,
+            }) : null,
+            h("div", {
+                class: "rv-grid",
+            }, section.items.map(card)),
+        ])));
+    }
+
+    // ---- Decisions -------------------------------------------------------------------------------------
+
+    function exampleBox(decision) {
+        return decision.example ? h("div", {
+            class: "rv-example",
+        }, h("div", {
+            class: "rv-eyebrow",
+            text: t("example"),
+        }), decision.example) : null;
+    }
+
+    /** An option's own artifact as a thumbnail; a click opens the file full size. */
+    function optionArtifact(decision, option) {
+        const entity = UI.optionEntity(decision, option);
+
+        return h("div", {
+            class: "rv-option-artifact",
+        }, thumbnail(entity), UI.fullSizeLink(entity));
+    }
+
+    /** Options with artifacts of their own lay out as variant cards side by side. */
+    function decisionOptions(decision) {
+        const cards = decision.options.some((option) => option.src);
+
+        return h("div", {
+            class: cards ? "rv-options rv-options--cards" : "rv-options",
+        }, decision.options.map((option) => h("div", {
+            class: decision.chosen === option.label ? "rv-option is-on" : "rv-option",
+        }, [
+            h("b", {
+                text: option.label,
+            }),
+            decision.chosen === option.label ? h("span", {
+                class: "rv-chip rv-chip--approved",
+                text: t("chosen"),
+            }) : null,
+            option.recommended ? h("span", {
+                class: "rv-chip rv-chip--planned",
+                text: t("recommended"),
+            }) : null,
+            option.note ? h("small", {
+                text: option.note,
+            }) : null,
+            option.src ? optionArtifact(decision, option) : null,
+        ])));
+    }
+
+    function decisionCard(decision) {
+        const artifact = decision.src ? h("div", {
+            "class": "rv-decision-thumb",
+            "role": "button",
+            "tabindex": "0",
+            "aria-label": t("openLarge", {
+                name: decision.title,
+            }),
+            ...activator(() => openEntity("decision", decision.id)),
+        }, thumbnail(decision)) : null;
+
+        return h("article", {
+            class: artifact ? "rv-decision-card has-artifact" : "rv-decision-card",
+        }, artifact, h("div", {
+            class: "rv-decision-main",
+        }, [
+            h("div", {
+                class: "rv-headrow",
+            }, h("h3", {
+                text: decision.title,
+            }), UI.statusChip(decision.status)),
+            decision.context ? h("p", {
+                text: decision.context,
+            }) : null,
+            exampleBox(decision),
+            decisionOptions(decision),
+            decision.notes.length ? h("div", {
+                class: "rv-label",
+                text: t("history"),
+            }) : null,
+            decision.notes.length ? UI.notesList(decision.notes) : null,
+        ]));
+    }
+
+    /** Rebuilt only when a decision changed, so a poll does not reload an artifact thumbnail. */
+    function renderDecisions() {
+        const host = document.getElementById("decisions");
+        const rank = (decision) => (decision.status === "open" ? 0 : 1);
+        const decisions = [...state.hub.decisions].sort((a, b) => rank(a) - rank(b));
+        const shown = state.filter === "all" ? decisions : [];
+        const sig = JSON.stringify([
+            state.hub.lang,
+            shown,
+        ]);
+        if (sig === state.decisionsSig) {
+            return;
+        }
+        state.decisionsSig = sig;
+        if (!shown.length) {
+            host.replaceChildren();
+            return;
+        }
+        host.replaceChildren(h("section", {
+            class: "rv-section",
+        }, h("h2", {
+            text: t("decisions"),
+        }), h("div", {
+            class: "rv-decisions",
+        }, shown.map(decisionCard))));
+    }
+
+    // ---- Flow layout -----------------------------------------------------------------------------------
+
+    /**
+     * Places \`items\` (hub order) left to right by their longest path from the roots. A back edge, found by a
+     * depth-first walk in hub order, does not rank and loops over the top; each rank is ordered by group and
+     * hub order, then once by the mean row of its predecessors. Items without any link get a row of their own.
+     */
+    function flowLayout(items) {
+        const { nodeWidth, nodeHeight, gapX, gapY, pad } = FLOW;
+        const hubIndex = new Map(items.map((item, index) => [
+            item.id,
+            index,
+        ]));
+        const known = new Set(state.hub.items.map((item) => item.id));
+        const groupRank = new Map(state.hub.groups.map((group, index) => [
+            group.id,
+            index,
+        ]));
+        const outgoing = new Map(items.map((item) => [
+            item.id,
+            [],
+        ]));
+        const incoming = new Map(items.map((item) => [
+            item.id,
+            [],
+        ]));
+        const edges = [];
+        const stubs = [];
+
+        // 1. Edges between shown items; a link to an id the hub lacks is a stub, one to a filtered-out item nothing.
+        for (const item of items) {
+            for (const link of item.links) {
+                if (hubIndex.has(link.to)) {
+                    const edge = {
+                        from: item.id,
+                        to: link.to,
+                        label: link.label,
+                        back: false,
+                    };
+                    edges.push(edge);
+                    outgoing.get(item.id).push(edge);
+                    incoming.get(link.to).push(edge);
+                } else if (!known.has(link.to)) {
+                    stubs.push({
+                        from: item.id,
+                        to: link.to,
+                        label: link.label,
+                    });
+                }
+            }
+        }
+        const stubbed = new Set(stubs.map((stub) => stub.from));
+        const linked = items.filter((item) => (
+            outgoing.get(item.id).length || incoming.get(item.id).length || stubbed.has(item.id)
+        ));
+
+        // 2. Back edges: the ones reaching an item still on the walk's stack would close a cycle.
+        const walk = new Map();
+        const visit = (id) => {
+            walk.set(id, "open");
+            for (const edge of outgoing.get(id)) {
+                if (walk.get(edge.to) === "open") {
+                    edge.back = true;
+                } else if (!walk.has(edge.to)) {
+                    visit(edge.to);
+                }
+            }
+            walk.set(id, "done");
+        };
+        const forwardIn = (id) => incoming.get(id).filter((edge) => !edge.back);
+        linked.filter((item) => !incoming.get(item.id).length).forEach((item) => visit(item.id));
+        linked.filter((item) => !walk.has(item.id)).forEach((item) => visit(item.id));
+
+        // 3. Longest path from the roots over forward edges, walked in topological order.
+        const rank = new Map(linked.map((item) => [
+            item.id,
+            0,
+        ]));
+        const waiting = new Map(linked.map((item) => [
+            item.id,
+            forwardIn(item.id).length,
+        ]));
+        const queue = linked.filter((item) => !waiting.get(item.id)).map((item) => item.id);
+        for (let i = 0; i < queue.length; i++) {
+            for (const edge of outgoing.get(queue[i]).filter((candidate) => !candidate.back)) {
+                rank.set(edge.to, Math.max(rank.get(edge.to), rank.get(queue[i]) + 1));
+                waiting.set(edge.to, waiting.get(edge.to) - 1);
+                if (!waiting.get(edge.to)) {
+                    queue.push(edge.to);
+                }
+            }
+        }
+
+        // 4. Rows: group order then hub order, then one barycentre pass to cut crossings.
+        const columns = Array.from({
+            length: linked.length ? Math.max(...rank.values()) + 1 : 0,
+        }, () => []);
+        linked.forEach((item) => columns[rank.get(item.id)].push(item));
+        const groupOf = (item) => groupRank.get(item.group) ?? groupRank.size;
+        const row = new Map();
+        columns.forEach((column, index) => {
+            column.sort((a, b) => groupOf(a) - groupOf(b) || hubIndex.get(a.id) - hubIndex.get(b.id));
+            const keyed = column.map((item, position) => {
+                const rows = forwardIn(item.id).map((edge) => row.get(edge.from));
+
+                return {
+                    item,
+                    key: index && rows.length ? rows.reduce((sum, value) => sum + value, 0) / rows.length : position,
+                };
+            });
+            keyed.sort((a, b) => a.key - b.key);
+            column.splice(0, column.length, ...keyed.map((entry) => entry.item));
+            column.forEach((item, position) => row.set(item.id, position));
+        });
+
+        // 5. Coordinates; loops need room above the graph, stubs right of it.
+        const positions = new Map();
+        const top = pad + (edges.some((edge) => edge.back) ? FLOW.loopRoom : 0);
+        columns.forEach((column, index) => column.forEach((item, position) => positions.set(item.id, {
+            x: pad + index * (nodeWidth + gapX),
+            y: top + position * (nodeHeight + gapY),
+        })));
+        const rows = Math.max(0, ...columns.map((column) => column.length));
+        const unlinked = items.filter((item) => !positions.has(item.id));
+        const perRow = Math.max(columns.length, FLOW.minColumns);
+        let bottom = linked.length ? top + rows * (nodeHeight + gapY) : pad;
+        let heading = null;
+        if (unlinked.length) {
+            heading = {
+                x: pad,
+                y: bottom,
+            };
+            unlinked.forEach((item, index) => positions.set(item.id, {
+                x: pad + (index % perRow) * (nodeWidth + gapX),
+                y: bottom + FLOW.headingRoom + Math.floor(index / perRow) * (nodeHeight + gapY),
+            }));
+            bottom += FLOW.headingRoom + Math.ceil(unlinked.length / perRow) * (nodeHeight + gapY);
+        }
+        const used = unlinked.length ? Math.max(columns.length, Math.min(unlinked.length, perRow)) : columns.length;
+
+        return {
+            positions,
+            order: [
+                ...columns.flat(),
+                ...unlinked,
+            ].map((item) => item.id),
+            edges,
+            stubs,
+            heading,
+            width: pad * 2 + used * (nodeWidth + gapX) - gapX + (stubs.length ? FLOW.stubRoom : 0),
+            height: bottom - gapY + pad,
+        };
+    }
+
+    /** Right edge of the source to the left edge of the target; the label sits at the curve's midpoint. */
+    function forwardCurve(from, to) {
+        const x1 = from.x + FLOW.nodeWidth;
+        const y1 = from.y + FLOW.nodeHeight / 2;
+        const x2 = to.x;
+        const y2 = to.y + FLOW.nodeHeight / 2;
+        const bend = Math.max(48, (x2 - x1) / 2);
+
+        return {
+            d: \`M \${x1} \${y1} C \${x1 + bend} \${y1}, \${x2 - bend} \${y2}, \${x2} \${y2}\`,
+            mid: {
+                x: (x1 + x2) / 2,
+                y: (y1 + y2) / 2,
+            },
+        };
+    }
+
+    /** A back edge arcs from the top of the source over to the top of the target, higher the longer it is. */
+    function loopCurve(from, to) {
+        const x1 = from.x + FLOW.nodeWidth * 0.6;
+        const x2 = to.x + FLOW.nodeWidth * 0.4;
+        const span = Math.abs(from.x - to.x) / (FLOW.nodeWidth + FLOW.gapX);
+        // The curve peaks at three quarters of its control height, which has to stay inside the loop room.
+        const lift = Math.min((FLOW.loopRoom - 16) / 0.75, 48 + 24 * span);
+        const peak = Math.min(from.y, to.y) - lift;
+
+        return {
+            d: \`M \${x1} \${from.y} C \${x1} \${peak}, \${x2} \${peak}, \${x2} \${to.y}\`,
+            mid: {
+                x: (x1 + x2) / 2,
+                y: (from.y + 6 * peak + to.y) / 8,
+            },
+        };
+    }
+
+    function svgPath(d, className) {
+        const path = document.createElementNS(SVG_NS, "path");
+        path.setAttribute("d", d);
+        path.setAttribute("class", className);
+
+        return path;
+    }
+
+    function flowChip(className, text, at) {
+        return h("span", {
+            class: className,
+            title: text,
+            text,
+            style: {
+                left: \`\${at.x}px\`,
+                top: \`\${at.y}px\`,
+            },
+        });
+    }
+
+    // ---- Flow drawing ----------------------------------------------------------------------------------
+
+    function portrait(item) {
+        return Boolean(item.src) && PORTRAIT_KINDS.includes(item.kind) && (item.width || 390) < PORTRAIT_BELOW;
+    }
+
+    function highlight(id, on) {
+        for (const element of state.flow.hot.get(id) || []) {
+            element.classList.toggle("is-hot", on);
+        }
+    }
+
+    /** A node's thumbnail is mounted only once it nears the viewport, so a hundred nodes stay cheap. */
+    function flowNode(item) {
+        const sig = itemSig(item);
+        const cached = state.flow.nodes.get(item.id);
+        if (cached && cached.sig === sig) {
+            return cached.node;
+        }
+        const group = UI.groupName(state.hub, item.group);
+        const thumb = h("div", {
+            class: "rv-flow-thumb",
+        });
+        const node = h("div", {
+            "class": \`rv-flow-node rv-flow-node--\${item.status}\${portrait(item) ? " is-portrait" : ""}\`,
+            "role": "button",
+            "tabindex": "0",
+            "aria-label": item.name,
+            ...activator(() => openItem(item.id)),
+            "onpointerenter": () => highlight(item.id, true),
+            "onpointerleave": () => highlight(item.id, false),
+            "onfocus": () => highlight(item.id, true),
+            "onblur": () => highlight(item.id, false),
+        }, thumb, h("div", {
+            class: "rv-flow-body",
+        }, group ? h("span", {
+            class: "rv-eyebrow",
+            text: group,
+        }) : null, h("b", {
+            title: item.name,
+            text: item.name,
+        }), UI.statusChip(item.status)));
+        pendingThumbs.set(thumb, item);
+        thumbLoader.observe(thumb);
+        if (cached) {
+            thumbLoader.unobserve(cached.thumb);
+            cached.node.replaceWith(node);
+        }
+        state.flow.nodes.set(item.id, {
+            sig,
+            node,
+            thumb,
+        });
+
+        return node;
+    }
+
+    function placeFlowNodes(items, layout) {
+        const byId = new Map(items.map((item) => [
+            item.id,
+            item,
+        ]));
+        const nodes = layout.order.map((id) => {
+            const node = flowNode(byId.get(id));
+            const at = layout.positions.get(id);
+            node.style.left = \`\${at.x}px\`;
+            node.style.top = \`\${at.y}px\`;
+
+            return node;
+        });
+        for (const [id, entry] of state.flow.nodes) {
+            if (!layout.positions.has(id)) {
+                thumbLoader.unobserve(entry.thumb);
+                entry.node.remove();
+                state.flow.nodes.delete(id);
+            }
+        }
+        // DOM order is the Tab order; nodes move only when it changed, since moving reloads an iframe.
+        const layer = document.getElementById("flow-nodes");
+        const children = [...layer.children];
+        if (children.length !== nodes.length || nodes.some((node, index) => children[index] !== node)) {
+            layer.replaceChildren(...nodes);
+        }
+    }
+
+    function drawFlowEdges(layout) {
+        const { positions } = layout;
+        const hot = new Map();
+        const paths = [];
+        const labels = [];
+        const touch = (ids, ...elements) => ids.forEach((id) => {
+            hot.set(id, [
+                ...(hot.get(id) || []),
+                ...elements.filter(Boolean),
+            ]);
+        });
+        for (const edge of layout.edges) {
+            const curve = edge.back
+                ? loopCurve(positions.get(edge.from), positions.get(edge.to))
+                : forwardCurve(positions.get(edge.from), positions.get(edge.to));
+            const path = svgPath(curve.d, edge.back ? "rv-flow-edge is-back" : "rv-flow-edge");
+            const chip = edge.label ? flowChip("rv-flow-label", edge.label, curve.mid) : null;
+            paths.push(path);
+            labels.push(chip);
+            touch([...new Set([
+                edge.from,
+                edge.to,
+            ])], path, chip);
+        }
+        const stubsOf = new Map();
+        for (const stub of layout.stubs) {
+            const from = positions.get(stub.from);
+            const index = stubsOf.get(stub.from) ?? 0;
+            stubsOf.set(stub.from, index + 1);
+            const x = from.x + FLOW.nodeWidth;
+            const y = from.y + FLOW.nodeHeight / 2 + FLOW.stubSpacing * (index + 1);
+            const path = svgPath(\`M \${x} \${y} h \${FLOW.stubLength}\`, "rv-flow-edge is-missing");
+            const chip = flowChip("rv-flow-label rv-flow-label--missing", \`? \${stub.to}\`, {
+                x: x + FLOW.stubLength,
+                y,
+            });
+            chip.title = \`\${stub.label} → \${stub.to} \${t("notInHub")}\`;
+            paths.push(path);
+            labels.push(chip);
+            touch([
+                stub.from,
+            ], path, chip);
+        }
+        if (layout.heading) {
+            labels.push(h("div", {
+                class: "rv-label rv-flow-heading",
+                text: t("notLinked"),
+                style: {
+                    left: \`\${layout.heading.x}px\`,
+                    top: \`\${layout.heading.y}px\`,
+                },
+            }));
+        }
+        const svg = document.getElementById("flow-edges");
+        svg.setAttribute("width", String(layout.width));
+        svg.setAttribute("height", String(layout.height));
+        document.getElementById("flow-paths").replaceChildren(...paths);
+        document.getElementById("flow-labels").replaceChildren(...labels.filter(Boolean));
+        state.flow.hot = hot;
+    }
+
+    // ---- Flow navigation -------------------------------------------------------------------------------
+
+    function applyZoom() {
+        const { zoom, width, height } = state.flow;
+        const sizer = document.getElementById("flow-sizer");
+        const canvas = document.getElementById("flow-canvas");
+        sizer.style.width = \`\${width * zoom}px\`;
+        sizer.style.height = \`\${height * zoom}px\`;
+        canvas.style.width = \`\${width}px\`;
+        canvas.style.height = \`\${height}px\`;
+        canvas.style.transform = \`scale(\${zoom})\`;
+        state.flow.zoomLabel.textContent = \`\${Math.round(zoom * 100)}%\`;
+    }
+
+    /** Zooms keeping the canvas point under (clientX, clientY), or under the viewport centre, in place. */
+    function zoomTo(next, clientX, clientY) {
+        const rect = flowViewport.getBoundingClientRect();
+        const offsetX = clientX === undefined ? flowViewport.clientWidth / 2 : clientX - rect.left;
+        const offsetY = clientY === undefined ? flowViewport.clientHeight / 2 : clientY - rect.top;
+        const pointX = (flowViewport.scrollLeft + offsetX) / state.flow.zoom;
+        const pointY = (flowViewport.scrollTop + offsetY) / state.flow.zoom;
+        state.flow.zoom = clamp(next, FLOW.minZoom, FLOW.maxZoom);
+        applyZoom();
+        flowViewport.scrollLeft = pointX * state.flow.zoom - offsetX;
+        flowViewport.scrollTop = pointY * state.flow.zoom - offsetY;
+    }
+
+    function fitZoom() {
+        const zoom = Math.min(
+            (flowViewport.clientWidth - 16) / state.flow.width,
+            (flowViewport.clientHeight - 16) / state.flow.height,
+        );
+
+        return clamp(zoom, FLOW.minZoom, FLOW.maxZoom);
+    }
+
+    function fitFlow() {
+        state.flow.zoom = fitZoom();
+        applyZoom();
+        flowViewport.scrollLeft = 0;
+        flowViewport.scrollTop = 0;
+    }
+
+    function renderFlowTools() {
+        if (state.flow.toolsLang === state.hub.lang) {
+            return;
+        }
+        state.flow.toolsLang = state.hub.lang;
+        const zoomButton = (label, glyph, factor) => h("button", {
+            "type": "button",
+            "class": "rv-button",
+            "aria-label": label,
+            "title": label,
+            "onclick": () => zoomTo(state.flow.zoom * factor),
+        }, glyph);
+        state.flow.zoomLabel = h("span", {
+            class: "rv-mono rv-muted rv-flow-zoom",
+        });
+        document.getElementById("flow-tools").replaceChildren(
+            zoomButton(t("zoomOut"), "−", 1 / FLOW.zoomStep),
+            state.flow.zoomLabel,
+            zoomButton(t("zoomIn"), "+", FLOW.zoomStep),
+            h("button", {
+                type: "button",
+                class: "rv-button",
+                onclick: fitFlow,
+            }, t("fit")),
+        );
+    }
+
+    function renderFlow() {
+        const items = state.hub.items.filter(matchesFilter);
+        const empty = document.getElementById("flow-empty");
+        empty.hidden = Boolean(items.length);
+        empty.textContent = state.hub.items.length ? t("noItems") : t("emptyHub");
+        flowViewport.hidden = !items.length;
+        document.getElementById("flow-tools").hidden = !items.length;
+        flowViewport.setAttribute("aria-label", t("flowMap"));
+        renderFlowTools();
+        const layout = flowLayout(items);
+        placeFlowNodes(items, layout);
+        drawFlowEdges(layout);
+        state.flow.width = layout.width;
+        state.flow.height = layout.height;
+        if (!state.flow.fitted && items.length) {
+            // The first view fits the graph, but never so small that the nodes cannot be read.
+            state.flow.fitted = true;
+            state.flow.zoom = clamp(fitZoom(), 0.5, 1);
+        }
+        applyZoom();
+    }
+
+    // Ctrl or Cmd with the wheel (and a trackpad pinch, which arrives as one) zooms; a plain wheel scrolls.
+    flowViewport.addEventListener("wheel", (event) => {
+        if (!event.ctrlKey && !event.metaKey) {
+            return;
+        }
+        event.preventDefault();
+        zoomTo(state.flow.zoom * Math.exp(-event.deltaY * FLOW.wheelRate), event.clientX, event.clientY);
+    }, {
+        passive: false,
+    });
+
+    // A mouse drag on the empty canvas pans; touch keeps the viewport's native scrolling.
+    let pan = null;
+    flowViewport.addEventListener("pointerdown", (event) => {
+        if (event.pointerType !== "mouse" || event.button !== 0 || event.target.closest(".rv-flow-node")) {
+            return;
+        }
+        pan = {
+            x: event.clientX,
+            y: event.clientY,
+            left: flowViewport.scrollLeft,
+            top: flowViewport.scrollTop,
+        };
+        flowViewport.setPointerCapture(event.pointerId);
+        flowViewport.classList.add("is-panning");
+    });
+    flowViewport.addEventListener("pointermove", (event) => {
+        if (pan) {
+            flowViewport.scrollLeft = pan.left - (event.clientX - pan.x);
+            flowViewport.scrollTop = pan.top - (event.clientY - pan.y);
+        }
+    });
+    for (const type of [
+        "pointerup",
+        "pointercancel",
+    ]) {
+        flowViewport.addEventListener(type, () => {
+            pan = null;
+            flowViewport.classList.remove("is-panning");
+        });
+    }
+
+    // ---- Drawer ----------------------------------------------------------------------------------------
+
+    function closeDrawer() {
+        if (!state.drawer) {
+            return;
+        }
+        replaceRoute(state.view, null, null);
+        renderDrawer();
+    }
+
+    function box(label, text) {
+        return text ? h("div", {
+            class: "rv-box",
+        }, h("div", {
+            class: "rv-eyebrow",
+            text: label,
+        }), text) : null;
+    }
+
+    function linkButton(target, label) {
+        return h("button", {
+            type: "button",
+            onclick: () => openItem(target.id),
+        }, h("span", {
+            text: target.name,
+        }), h("small", {
+            text: label,
+        }));
+    }
+
+    function linkList(buttons) {
+        return buttons.length ? h("div", {
+            class: "rv-links",
+        }, buttons) : h("p", {
+            class: "rv-muted",
+            text: t("none"),
+        });
+    }
+
+    function pickVersion(index) {
+        state.drawer.version = index;
+        renderDrawer();
+    }
+
+    function itemSide(item) {
+        const meta = Object.entries(item.meta);
+        // A link may point at an id the hub does not hold (yet); it is listed, not dropped, but cannot be opened.
+        const outgoing = item.links.map((link) => {
+            const target = itemById(link.to);
+
+            return target ? linkButton(target, link.label) : h("div", {
+                class: "rv-link-missing",
+            }, h("span", {
+                class: "rv-mono",
+                text: \`\${link.label} → \${link.to}\`,
+            }), h("small", {
+                text: t("notInHub"),
+            }));
+        });
+        const incoming = state.hub.items.flatMap((source) => source.links
+            .filter((link) => link.to === item.id)
+            .map((link) => [
+                source,
+                link.label,
+            ]));
+
+        return [
+            box(t("brief"), item.brief),
+            box(t("itemSummary"), item.summary),
+            UI.specBox(item),
+            UI.versionsList(item, state.drawer.version, pickVersion),
+            meta.length ? h("div", {
+                class: "rv-label",
+                text: t("details"),
+            }) : null,
+            meta.length ? h("dl", {
+                class: "rv-meta",
+            }, meta.map(([key, value]) => [
+                h("dt", {
+                    text: key,
+                }),
+                h("dd", {
+                    text: value,
+                }),
+            ])) : null,
+            h("div", {
+                class: "rv-label",
+                text: t("fromHere"),
+            }),
+            linkList(outgoing),
+            h("div", {
+                class: "rv-label",
+                text: t("toHere"),
+            }),
+            linkList(incoming.map(([source, label]) => linkButton(source, label))),
+            h("div", {
+                class: "rv-label",
+                text: t("history"),
+            }),
+            UI.notesList(item.notes),
+        ];
+    }
+
+    function decisionSide(decision) {
+        return [
+            box(t("context"), decision.context),
+            exampleBox(decision),
+            h("div", {
+                class: "rv-label",
+                text: t("options"),
+            }),
+            decisionOptions(decision),
+            h("div", {
+                class: "rv-label",
+                text: t("history"),
+            }),
+            UI.notesList(decision.notes),
+        ];
+    }
+
+    function buildDrawer(key) {
+        const close = h("button", {
+            type: "button",
+            class: "rv-button",
+            onclick: closeDrawer,
+        }, t("close"));
+        const parts = {
+            key,
+            sig: "",
+            viewer: null,
+            version: null,
+            eyebrow: h("div", {
+                class: "rv-eyebrow",
+            }),
+            title: h("h2", {
+                id: "drawer-title",
+            }),
+            status: h("span"),
+            pinsLabel: h("div", {
+                class: "rv-label",
+                style: {
+                    marginTop: "0",
+                },
+            }),
+            versionBar: h("div"),
+            viewerHost: h("div"),
+            side: h("div", {
+                class: "rv-drawer-side",
+            }),
+        };
+        parts.view = h("div", {
+            class: "rv-drawer-view",
+        }, parts.pinsLabel, parts.versionBar, parts.viewerHost);
+        parts.scrim = h("div", {
+            class: "rv-scrim",
+            onclick: closeDrawer,
+        });
+        parts.root = h("aside", {
+            "class": "rv-drawer",
+            "role": "dialog",
+            "aria-modal": "true",
+            "aria-labelledby": "drawer-title",
+        }, h("div", {
+            class: "rv-drawer-head",
+        }, h("div", null, parts.eyebrow, parts.title), parts.status, close), h("div", {
+            class: "rv-drawer-body",
+        }, parts.view, parts.side));
+        document.body.append(parts.scrim, parts.root);
+        close.focus();
+
+        return parts;
+    }
+
+    function removeDrawer() {
+        if (state.drawer.viewer) {
+            state.drawer.viewer.destroy();
+        }
+        state.drawer.scrim.remove();
+        state.drawer.root.remove();
+        state.drawer = null;
+    }
+
+    /** Remounts the viewer only when what it shows changed; an entity without an artifact shows none. */
+    function mountDrawerViewer(parts, entity, pins) {
+        const viewable = Boolean(entity.src || entity.body);
+        const sig = viewable ? [
+            entity.kind,
+            entity.src,
+            entity.still,
+            entity.width,
+            entity.updated,
+        ].join("|") : "";
+        if (parts.sig !== sig) {
+            if (parts.viewer) {
+                parts.viewer.destroy();
+            }
+            parts.sig = sig;
+            parts.viewer = viewable ? UI.createViewer(parts.viewerHost, entity, {
+                editable: false,
+            }) : null;
+            if (!viewable) {
+                parts.viewerHost.replaceChildren();
+            }
+        }
+        parts.view.hidden = !viewable;
+        if (parts.viewer) {
+            parts.viewer.setPins(pins, []);
+        }
+    }
+
+    function drawerTarget() {
+        const current = route();
+        if (current.item) {
+            const item = itemById(current.item);
+
+            return item ? {
+                key: \`item:\${item.id}\`,
+                item,
+            } : null;
+        }
+        const decision = current.decision
+            ? state.hub.decisions.find((candidate) => candidate.id === current.decision)
+            : null;
+
+        return decision ? {
+            key: \`decision:\${decision.id}\`,
+            decision,
+        } : null;
+    }
+
+    function renderDrawer() {
+        const target = state.hub ? drawerTarget() : null;
+        if (state.drawer && (!target || state.drawer.key !== target.key)) {
+            removeDrawer();
+        }
+        if (!target) {
+            return;
+        }
+        const parts = state.drawer ||= buildDrawer(target.key);
+        if (target.decision) {
+            const decision = target.decision;
+            parts.eyebrow.textContent = UI.groupName(state.hub, decision.group) || t("decision");
+            parts.title.textContent = decision.title;
+            parts.status.replaceChildren(UI.statusChip(decision.status));
+            parts.pinsLabel.hidden = true;
+            mountDrawerViewer(parts, {
+                ...decision,
+                name: decision.title,
+            }, []);
+            parts.side.replaceChildren(...decisionSide(decision).filter(Boolean));
+            return;
+        }
+        const item = target.item;
+        if (parts.version !== null && !(item.versions || [])[parts.version]) {
+            parts.version = null;
+        }
+        const current = parts.version === null;
+        parts.eyebrow.textContent = UI.groupName(state.hub, item.group);
+        parts.title.textContent = item.name;
+        parts.status.replaceChildren(UI.statusChip(item.status));
+        const pins = current ? UI.latestRevisePins(item) : [];
+        parts.pinsLabel.textContent = pins.length ? t("revisePins") : "";
+        parts.pinsLabel.hidden = !pins.length;
+        parts.versionBar.replaceChildren(...[
+            UI.versionBar(item, parts.version, () => pickVersion(null)),
+        ].filter(Boolean));
+        mountDrawerViewer(parts, current ? item : UI.versionEntity(item, parts.version), pins);
+        parts.side.replaceChildren(...itemSide(item).filter(Boolean));
+    }
+
+    document.addEventListener("keydown", (event) => {
+        if (event.key === "Escape") {
+            closeDrawer();
+        }
+    });
+    window.addEventListener("hashchange", () => {
+        if (!state.hub) {
+            return;
+        }
+        if (route().view === state.view) {
+            renderDrawer();
+        } else {
+            render();
+        }
+    });
+
+    // ---- Data ------------------------------------------------------------------------------------------
+
+    function render() {
+        state.view = route().view;
+        const flow = state.view === "flow";
+        renderHeader();
+        renderViews();
+        renderFilters();
+        document.getElementById("sections").hidden = flow;
+        document.getElementById("decisions").hidden = flow;
+        document.getElementById("flow").hidden = !flow;
+        if (flow) {
+            renderFlow();
+        } else {
+            renderSections();
+            renderDecisions();
+        }
+        renderDrawer();
+    }
+
+    function load(hub) {
+        state.hub = hub;
+        UI.setLang(hub.lang);
+        render();
+    }
+
+    // An export renders once from data.js: no polling, no drafts, nothing that answers.
+    const exported = UI.staticData;
+    if (exported) {
+        load(exported.hub);
+        const banner = document.getElementById("banner");
+        banner.textContent = t("readOnlyBanner", {
+            root: exported.root,
+            date: UI.formatDate(exported.exportedAt),
+        });
+        banner.hidden = false;
+        return;
+    }
+    UI.watchHub((data) => {
+        document.getElementById("error").hidden = true;
+        load(data.hub);
+    }, (error) => {
+        const node = document.getElementById("error");
+        node.textContent = t("loadFailed", {
+            error: error.message,
+        });
+        node.hidden = false;
+    });
+})();
+</script>
+</body>
+</html>
+`;
+var init_hub = () => {};
+
+// src/review-ui/review.html
+var review_default = `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Review</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="ui/app.css">
+</head>
+<body class="rv-review-page">
+<header class="rv-header">
+    <div>
+        <div class="rv-eyebrow" id="round"></div>
+        <h1 id="title"></h1>
+    </div>
+    <div class="rv-progress" id="progress"></div>
+    <div class="rv-header-end">
+        <span class="rv-count" id="count"></span>
+        <span class="rv-save" id="save" role="status"></span>
+        <a class="rv-button rv-button--quiet" href="./" id="hub-link"></a>
+    </div>
+</header>
+<main id="main"></main>
+<script src="data.js"></script>
+<script src="ui/common.js"></script>
+<script>
+(() => {
+    const UI = ReviewUI;
+    const { t, h } = UI;
+    const DRAFT_DELAY = 600;
+    const END = "end";
+    const main = document.getElementById("main");
+    const state = {
+        hub: null,
+        drafts: new Map(),
+        dirty: new Set(),
+        timers: new Map(),
+        answers: new Map(),
+        queue: null,
+        cursor: null,
+        missing: new Set(),
+        showGhosts: false,
+        message: "",
+        sending: false,
+        sent: null,
+        version: null,
+    };
+    let viewer = null;
+    let viewerSig = "";
+    let optionViewers = [];
+    let optionSig = "";
+    let regions = null;
+
+    // An export does not ship this page; opened anyway, it answers nothing and points back to the hub.
+    const exported = UI.staticData;
+    if (exported) {
+        UI.setLang(exported.hub.lang);
+        document.title = t("page.review", {
+            title: exported.hub.title,
+        });
+        document.getElementById("title").textContent = exported.hub.title;
+        document.getElementById("hub-link").textContent = t("openHub");
+        main.className = "rv-scroll";
+        main.replaceChildren(h("div", {
+            class: "rv-center",
+        }, h("h2", {
+            text: t("readOnlyTitle"),
+        }), h("p", {
+            class: "rv-muted",
+            text: t("readOnlyReview"),
+        }), h("a", {
+            class: "rv-button",
+            href: "./",
+        }, t("backToHub"))));
+        return;
+    }
+
+    // ---- Queue -----------------------------------------------------------------------------------------
+
+    function keyOf(target, id) {
+        return \`\${target}:\${id}\`;
+    }
+
+    function parseKey(key) {
+        const split = key.indexOf(":");
+
+        return {
+            target: key.slice(0, split),
+            id: key.slice(split + 1),
+        };
+    }
+
+    function entityOf(key) {
+        const { target, id } = parseKey(key);
+        const list = target === "item" ? state.hub.items : state.hub.decisions;
+
+        return list.find((entity) => entity.id === id) || null;
+    }
+
+    function pendingKeys(hub) {
+        return [
+            ...UI.orderedItems(hub).filter((item) => item.status === "review").map((item) => keyOf("item", item.id)),
+            ...hub.decisions.filter((decision) => decision.status === "open").map((d) => keyOf("decision", d.id)),
+        ];
+    }
+
+    /** The queue is frozen at load so answered entries stay; new arrivals are appended, vanished ones hidden. */
+    function entries() {
+        return state.queue.filter((key) => entityOf(key));
+    }
+
+    function serverAnswer(key) {
+        const entity = entityOf(key);
+        const note = entity && [...entity.notes].reverse()
+            .find((candidate) => candidate.by === "user" && candidate.round === state.hub.round);
+
+        return note ? {
+            verdict: note.type,
+            note: note.text,
+            pins: note.pins,
+            option: note.option ?? null,
+        } : null;
+    }
+
+    function answerOf(key) {
+        return state.answers.get(key) || serverAnswer(key);
+    }
+
+    function draftOf(key) {
+        if (!state.drafts.has(key)) {
+            state.drafts.set(key, {
+                note: "",
+                pins: [],
+                option: null,
+            });
+        }
+
+        return state.drafts.get(key);
+    }
+
+    // ---- Saving ----------------------------------------------------------------------------------------
+
+    function setSave(text, failed) {
+        const node = document.getElementById("save");
+        node.textContent = text;
+        node.classList.toggle("is-error", Boolean(failed));
+    }
+
+    function markSaved() {
+        setSave(t("saved", {
+            time: UI.formatClock(new Date()),
+        }));
+    }
+
+    function flushDraft(key, keepalive) {
+        clearTimeout(state.timers.get(key));
+        state.timers.delete(key);
+        const draft = draftOf(key);
+
+        return UI.postJson("/api/draft", {
+            ...parseKey(key),
+            note: draft.note,
+            pins: draft.pins,
+            option: draft.option,
+        }, {
+            keepalive,
+        }).then(markSaved, (error) => setSave(t("saveFailed", {
+            error: error.message,
+        }), true));
+    }
+
+    function edited(key) {
+        state.dirty.add(key);
+        clearTimeout(state.timers.get(key));
+        state.timers.set(key, setTimeout(() => flushDraft(key, false), DRAFT_DELAY));
+        setSave(t("saving"));
+    }
+
+    function flushAll() {
+        return Promise.all([...state.timers.keys()].map((key) => flushDraft(key, false)));
+    }
+
+    window.addEventListener("pagehide", () => {
+        [...state.timers.keys()].forEach((key) => flushDraft(key, true));
+    });
+
+    // ---- Navigation ------------------------------------------------------------------------------------
+
+    function currentIndex(list) {
+        if (state.cursor === END) {
+            return list.length;
+        }
+        const index = list.indexOf(state.cursor);
+
+        return index === -1 ? 0 : index;
+    }
+
+    function go(index) {
+        const list = entries();
+        const bounded = Math.max(0, Math.min(list.length, index));
+        state.cursor = bounded === list.length ? END : list[bounded];
+        state.message = "";
+        render();
+        const stage = main.querySelector(".rv-stage");
+        if (stage) {
+            stage.scrollTop = 0;
+        }
+    }
+
+    function textFieldFocused() {
+        const active = document.activeElement;
+
+        if (!active) {
+            return false;
+        }
+
+        return [
+            "INPUT",
+            "TEXTAREA",
+            "SELECT",
+        ].includes(active.tagName) || active.isContentEditable;
+    }
+
+    document.addEventListener("keydown", (event) => {
+        if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || textFieldFocused() || !state.hub) {
+            return;
+        }
+        const index = currentIndex(entries());
+        if (event.key === "ArrowRight") {
+            go(index + 1);
+        } else if (event.key === "ArrowLeft") {
+            go(index - 1);
+        }
+    });
+
+    // ---- Answers ---------------------------------------------------------------------------------------
+
+    async function answer(verdict) {
+        const key = state.cursor;
+        const draft = draftOf(key);
+        if (verdict === "revise" && !draft.note.trim() && !draft.pins.some((pin) => pin.text.trim())) {
+            state.message = t("reviseNeedsNote");
+            renderEntry(key, true);
+            return;
+        }
+        clearTimeout(state.timers.get(key));
+        state.timers.delete(key);
+        const sent = {
+            verdict,
+            note: draft.note,
+            pins: draft.pins,
+            option: draft.option,
+        };
+        try {
+            await UI.postJson("/api/answer", {
+                ...parseKey(key),
+                ...sent,
+            });
+        } catch (error) {
+            state.message = error.message;
+            flushDraft(key, false);
+            renderEntry(key, true);
+            return;
+        }
+        state.answers.set(key, sent);
+        state.drafts.delete(key);
+        state.dirty.delete(key);
+        markSaved();
+        go(currentIndex(entries()) + 1);
+        refresh();
+    }
+
+    function addPin(key, anchor) {
+        const draft = draftOf(key);
+        draft.pins.push({
+            anchor,
+            text: "",
+        });
+        edited(key);
+        renderEntry(key, true);
+        const inputs = main.querySelectorAll("[data-pin-input]");
+        inputs[inputs.length - 1].focus();
+    }
+
+    // ---- Rendering -------------------------------------------------------------------------------------
+
+    function renderHeader() {
+        const hub = state.hub;
+        const list = entries();
+        const index = currentIndex(list);
+        const done = list.filter((key) => answerOf(key)).length;
+        document.title = t("page.review", {
+            title: hub.title,
+        });
+        document.getElementById("round").textContent = t("round", {
+            n: hub.round,
+        });
+        document.getElementById("title").textContent = hub.title;
+        document.getElementById("hub-link").textContent = t("openHub");
+        document.getElementById("count").textContent = t("answeredCount", {
+            done,
+            total: list.length,
+        });
+        const segments = list.map((key, i) => {
+            const entity = entityOf(key);
+            const given = answerOf(key);
+
+            return h("button", {
+                "type": "button",
+                "class": [
+                    given ? \`is-\${given.verdict}\` : "",
+                    i === index ? "is-current" : "",
+                ].join(" "),
+                "title": entity.name || entity.title,
+                "aria-label": entity.name || entity.title,
+                "onclick": () => go(i),
+            });
+        });
+        segments.push(h("button", {
+            "type": "button",
+            "class": index === list.length ? "is-end is-current" : "is-end",
+            "title": t("summaryNav"),
+            "aria-label": t("summaryNav"),
+            "onclick": () => go(list.length),
+        }));
+        document.getElementById("progress").replaceChildren(...segments);
+    }
+
+    function hubLink(label) {
+        return h("a", {
+            class: "rv-button",
+            href: "./",
+        }, label);
+    }
+
+    function setScreen(className, ...children) {
+        if (viewer) {
+            viewer.destroy();
+            viewer = null;
+            viewerSig = "";
+        }
+        destroyOptionViewers();
+        regions = null;
+        delete main.dataset.key;
+        main.className = className;
+        main.replaceChildren(...children);
+    }
+
+    function renderEmpty() {
+        setScreen("rv-scroll", h("div", {
+            class: "rv-center",
+        }, h("h2", {
+            text: t("nothingWaiting"),
+        }), hubLink(t("backToHub"))));
+    }
+
+    function renderSent() {
+        const summary = state.sent.summary;
+        setScreen("rv-scroll", h("div", {
+            class: "rv-center",
+        }, [
+            h("h2", {
+                text: t("roundSent", {
+                    n: state.sent.round,
+                }),
+            }),
+            h("p", {
+                class: "rv-mono rv-muted",
+                text: t("sentSummary", summary),
+            }),
+            hubLink(t("backToHub")),
+        ]));
+    }
+
+    async function sendRound() {
+        state.sending = true;
+        state.message = "";
+        render();
+        await flushAll();
+        try {
+            state.sent = await UI.postJson("/api/round", {});
+        } catch (error) {
+            state.message = t("sendFailed", {
+                error: error.message,
+            });
+        }
+        state.sending = false;
+        render();
+    }
+
+    function summaryRow(key, index) {
+        const entity = entityOf(key);
+        const given = answerOf(key);
+        const detail = given ? [
+            given.option,
+            given.note,
+            ...given.pins.map((pin, i) => \`\${i + 1}: \${pin.text}\`),
+        ].filter(Boolean).join(" · ") : "";
+
+        return h("button", {
+            type: "button",
+            class: "rv-row",
+            onclick: () => go(index),
+        }, [
+            h("span", null, [
+                h("b", {
+                    text: entity.name || entity.title,
+                }),
+                detail ? h("small", {
+                    text: detail,
+                }) : null,
+            ]),
+            given ? UI.verdictChip(given.verdict) : h("span", {
+                class: "rv-verdict rv-verdict--unanswered",
+                text: t("unanswered"),
+            }),
+        ]);
+    }
+
+    function renderSummary() {
+        const list = entries();
+        const missing = list.filter((key) => !answerOf(key)).length;
+        setScreen("rv-scroll", h("div", {
+            class: "rv-center",
+        }, [
+            h("div", {
+                class: "rv-eyebrow",
+                text: t("summaryNav"),
+            }),
+            h("h2", {
+                text: t("summaryTitle"),
+            }),
+            h("p", {
+                class: "rv-muted",
+                text: t("summaryHint"),
+            }),
+            list.map(summaryRow),
+            missing ? h("p", {
+                class: "rv-muted",
+                text: t("unansweredCount", {
+                    n: missing,
+                }),
+            }) : null,
+            h("button", {
+                type: "button",
+                class: "rv-button rv-button--primary rv-send",
+                disabled: state.sending,
+                onclick: sendRound,
+            }, state.sending ? t("sending") : t("sendRound")),
+            state.message ? h("p", {
+                class: "rv-error",
+                role: "alert",
+                text: state.message,
+            }) : null,
+        ]));
+    }
+
+    function buildLayout(key) {
+        setScreen("rv-review");
+        main.dataset.key = key;
+        state.version = null;
+        regions = {
+            stage: h("section", {
+                class: "rv-stage",
+            }),
+            versionBar: h("div"),
+            viewerHost: h("div"),
+            decision: h("div", {
+                class: "rv-decision",
+            }),
+            decisionHead: h("div"),
+            decisionBody: h("div"),
+            optionCards: h("div", {
+                class: "rv-options rv-options--cards",
+            }),
+            info: h("div"),
+            edit: h("div"),
+            history: h("div"),
+            foot: h("div", {
+                class: "rv-panel-foot",
+            }),
+        };
+        main.append(regions.stage, h("aside", {
+            class: "rv-panel",
+        }, h("div", {
+            class: "rv-panel-body",
+        }, regions.info, regions.edit, regions.history), regions.foot));
+        if (parseKey(key).target === "item") {
+            regions.stage.append(regions.versionBar, regions.viewerHost);
+        } else {
+            regions.viewerHost.className = "rv-decision-artifact";
+            regions.decision.append(
+                regions.decisionHead,
+                regions.viewerHost,
+                regions.decisionBody,
+                regions.optionCards,
+            );
+            regions.stage.append(regions.decision);
+        }
+    }
+
+    /** An earlier version is shown read-only, so it carries no pins. */
+    function viewerPins(key, item) {
+        if (state.version !== null) {
+            viewer.setPins([], []);
+            return;
+        }
+        viewer.setPins(draftOf(key).pins, state.showGhosts ? UI.latestRevisePins(item) : []);
+    }
+
+    function pickVersion(key, index) {
+        state.version = index;
+        renderEntry(key, false);
+    }
+
+    function mountViewer(key, item) {
+        const version = state.version;
+        const shown = version === null ? item : UI.versionEntity(item, version);
+        regions.versionBar.replaceChildren(...[
+            UI.versionBar(item, version, () => pickVersion(key, null)),
+        ].filter(Boolean));
+        const sig = [
+            key,
+            version,
+            shown.kind,
+            shown.src,
+            shown.still,
+            shown.width,
+            item.updated,
+        ].join("|");
+        if (viewer && viewerSig === sig) {
+            viewerPins(key, item);
+            return;
+        }
+        if (viewer) {
+            viewer.destroy();
+        }
+        state.missing = new Set();
+        viewerSig = sig;
+        viewer = UI.createViewer(regions.viewerHost, shown, version === null ? {
+            editable: true,
+            onAddPin: (anchor) => addPin(key, anchor),
+            onMissing: (indexes) => {
+                state.missing = new Set(indexes);
+                main.querySelectorAll("[data-missing]").forEach((node) => {
+                    node.hidden = !state.missing.has(Number(node.dataset.missing));
+                });
+            },
+        } : {
+            editable: false,
+        });
+        viewerPins(key, item);
+    }
+
+    /** A decision's artifact is shown read-only: a decision is answered by choosing, not by pinning. */
+    function mountDecisionViewer(key, decision) {
+        const sig = decision.src ? [
+            key,
+            decision.kind,
+            decision.src,
+            decision.still,
+            decision.width,
+            decision.updated,
+        ].join("|") : "";
+        if (viewerSig === sig) {
+            return;
+        }
+        if (viewer) {
+            viewer.destroy();
+        }
+        viewer = null;
+        viewerSig = sig;
+        regions.viewerHost.replaceChildren();
+        regions.decision.classList.toggle("has-artifact", Boolean(decision.src));
+        if (decision.src) {
+            viewer = UI.createViewer(regions.viewerHost, {
+                ...decision,
+                name: decision.title,
+            }, {
+                editable: false,
+            });
+            viewer.setPins([], []);
+        }
+    }
+
+    function destroyOptionViewers() {
+        optionViewers.forEach((optionViewer) => optionViewer.destroy());
+        optionViewers = [];
+        optionSig = "";
+    }
+
+    /** One variant card: its artifact read-only like the decision's, and a button that chooses it right away. */
+    function optionCard(key, decision, option) {
+        const host = h("div", {
+            class: "rv-option-artifact",
+        });
+        if (option.src) {
+            const entity = UI.optionEntity(decision, option);
+            const optionViewer = UI.createViewer(host, entity, {
+                editable: false,
+            });
+            optionViewer.setPins([], []);
+            optionViewers.push(optionViewer);
+            host.append(UI.fullSizeLink(entity));
+        }
+
+        return h("div", {
+            "class": "rv-option rv-option-card",
+            "data-option": option.label,
+        }, [
+            h("div", null, [
+                h("b", {
+                    text: option.label,
+                }),
+                option.recommended ? h("span", {
+                    class: "rv-chip rv-chip--approved",
+                    text: t("recommended"),
+                }) : null,
+            ]),
+            option.note ? h("small", {
+                text: option.note,
+            }) : null,
+            option.src ? host : null,
+            h("button", {
+                type: "button",
+                class: "rv-button rv-button--primary",
+                onclick: () => {
+                    draftOf(key).option = option.label;
+                    answer("chose");
+                },
+            }, t("choose")),
+        ]);
+    }
+
+    /** Cards are rebuilt only when the options change, so a poll or a pick never reloads a variant's frame. */
+    function mountOptionCards(key, decision) {
+        const shown = decision.options.some((option) => option.src);
+        const sig = shown ? JSON.stringify([
+            key,
+            decision.width,
+            decision.updated,
+            decision.options,
+            state.hub.lang,
+        ]) : "";
+        regions.decision.classList.toggle("has-option-cards", shown);
+        regions.optionCards.hidden = !shown;
+        if (optionSig !== sig) {
+            destroyOptionViewers();
+            optionSig = sig;
+            regions.optionCards.replaceChildren(...(shown
+                ? decision.options.map((option) => optionCard(key, decision, option))
+                : []));
+        }
+        const picked = draftOf(key).option;
+        regions.optionCards.querySelectorAll("[data-option]").forEach((card) => {
+            card.classList.toggle("is-on", card.dataset.option === picked);
+        });
+    }
+
+    function renderDecisionStage(key, decision) {
+        const group = UI.groupName(state.hub, decision.group);
+        regions.decisionHead.replaceChildren(h("div", {
+            class: "rv-eyebrow",
+            text: group ? \`\${t("decision")} · \${group}\` : t("decision"),
+        }), h("h2", {
+            text: decision.title,
+        }));
+        mountDecisionViewer(key, decision);
+        regions.decisionBody.replaceChildren(...[
+            decision.example ? h("div", {
+                class: "rv-example",
+            }, h("div", {
+                class: "rv-eyebrow",
+                text: t("example"),
+            }), decision.example) : null,
+            decision.context ? h("p", {
+                text: decision.context,
+            }) : null,
+        ].filter(Boolean));
+        mountOptionCards(key, decision);
+    }
+
+    function renderInfo(key, entity, isItem) {
+        const given = answerOf(key);
+        const group = UI.groupName(state.hub, entity.group);
+        const box = (label, text) => text ? h("div", {
+            class: "rv-box",
+        }, h("div", {
+            class: "rv-eyebrow",
+            text: label,
+        }), text) : null;
+        regions.info.replaceChildren(...[
+            h("div", {
+                class: "rv-eyebrow",
+                text: isItem ? group : t("decision"),
+            }),
+            h("h2", {
+                text: isItem ? entity.name : entity.title,
+            }),
+            given ? h("p", null, h("span", {
+                class: \`rv-verdict rv-verdict--\${given.verdict}\`,
+                text: t("answered", {
+                    verdict: t(\`type.\${given.verdict}\`),
+                }),
+            })) : null,
+            isItem ? box(t("brief"), entity.brief) : null,
+            isItem ? box(t("itemSummary"), entity.summary) : null,
+            isItem ? UI.specBox(entity) : null,
+            isItem ? UI.versionsList(entity, state.version, (index) => pickVersion(key, index)) : null,
+        ].filter(Boolean));
+    }
+
+    function pinRow(key, pin, index) {
+        const label = UI.pinLabel(pin);
+
+        return h("li", null, [
+            h("button", {
+                "type": "button",
+                "class": "rv-num",
+                "aria-label": String(index + 1),
+                "onclick": () => viewer && viewer.focusPin(index),
+            }, String(index + 1)),
+            h("input", {
+                "type": "text",
+                "value": pin.text,
+                "placeholder": t("pinPlaceholder"),
+                "data-pin-input": "",
+                "oninput": (event) => {
+                    pin.text = event.target.value;
+                    edited(key);
+                },
+            }),
+            h("button", {
+                "type": "button",
+                "class": "rv-icon",
+                "aria-label": t("deletePin", {
+                    n: index + 1,
+                }),
+                "title": t("deletePin", {
+                    n: index + 1,
+                }),
+                "onclick": () => {
+                    draftOf(key).pins.splice(index, 1);
+                    edited(key);
+                    renderEntry(key, true);
+                },
+            }, "×"),
+            label || pin.anchor.kind === "quote" ? h("div", {
+                class: "rv-pin-meta",
+            }, [
+                label ? h("span", {
+                    class: "rv-mono",
+                    text: label,
+                }) : null,
+                pin.anchor.kind === "quote" ? h("span", {
+                    "class": "rv-error",
+                    "data-missing": String(index),
+                    "hidden": !state.missing.has(index),
+                    "text": \` \${t("pinNotFound")}\`,
+                }) : null,
+            ]) : null,
+        ]);
+    }
+
+    function renderOptions(key, decision) {
+        const draft = draftOf(key);
+
+        return h("div", {
+            class: "rv-options",
+        }, decision.options.map((option) => h("button", {
+            "type": "button",
+            "class": draft.option === option.label ? "rv-option is-on" : "rv-option",
+            "aria-pressed": draft.option === option.label ? "true" : "false",
+            "onclick": () => {
+                draft.option = option.label;
+                edited(key);
+                renderEntry(key, true);
+            },
+        }, [
+            h("b", {
+                text: option.label,
+            }),
+            option.recommended ? h("span", {
+                class: "rv-chip rv-chip--approved",
+                text: t("recommended"),
+            }) : null,
+            option.note ? h("small", {
+                text: option.note,
+            }) : null,
+        ])));
+    }
+
+    function renderEdit(key, entity, isItem) {
+        const draft = draftOf(key);
+        const previous = isItem ? UI.latestRevisePins(entity) : [];
+        regions.edit.replaceChildren(...[
+            isItem ? h("div", {
+                class: "rv-label",
+                text: t("yourPins"),
+            }) : h("div", {
+                class: "rv-label",
+                text: t("options"),
+            }),
+            previous.length ? h("label", {
+                class: "rv-check",
+            }, h("input", {
+                type: "checkbox",
+                checked: state.showGhosts,
+                onchange: (event) => {
+                    state.showGhosts = event.target.checked;
+                    viewerPins(key, entity);
+                },
+            }), t("showPreviousPins")) : null,
+            isItem ? (draft.pins.length ? h("ol", {
+                class: "rv-pinlist",
+            }, draft.pins.map((pin, index) => pinRow(key, pin, index))) : h("p", {
+                class: "rv-muted",
+                text: t("noPins"),
+            })) : renderOptions(key, entity),
+            h("label", {
+                "class": "rv-label",
+                "for": "note",
+                "style": {
+                    display: "block",
+                },
+                "text": t("note"),
+            }),
+            h("textarea", {
+                id: "note",
+                class: "rv-textarea",
+                value: draft.note,
+                placeholder: isItem ? t("notePlaceholderItem") : t("notePlaceholderDecision"),
+                oninput: (event) => {
+                    draft.note = event.target.value;
+                    edited(key);
+                },
+            }),
+            state.message ? h("p", {
+                class: "rv-error",
+                role: "alert",
+                text: state.message,
+            }) : null,
+        ].filter(Boolean));
+    }
+
+    function renderFoot(key, entity, isItem) {
+        const list = entries();
+        const index = currentIndex(list);
+        const button = (label, verdict, extra) => h("button", {
+            type: "button",
+            class: extra ? \`rv-button \${extra}\` : "rv-button",
+            onclick: () => answer(verdict),
+        }, label);
+        const choose = isItem ? null : button(t("choose"), "chose", "rv-button--primary");
+        if (choose) {
+            choose.disabled = draftOf(key).option === null;
+        }
+        regions.foot.replaceChildren(
+            h("div", {
+                class: "rv-actions",
+            }, isItem ? [
+                button(t("later"), "skipped"),
+                button(t("revise"), "revise"),
+                button(t("approve"), "approved", "rv-button--primary"),
+            ] : [
+                button(t("later"), "skipped"),
+                choose,
+            ]),
+            h("div", {
+                class: "rv-nav",
+            }, h("button", {
+                type: "button",
+                class: "rv-button rv-button--quiet",
+                disabled: index === 0,
+                onclick: () => go(index - 1),
+            }, \`‹ \${t("previous")}\`), h("button", {
+                type: "button",
+                class: "rv-button rv-button--quiet",
+                onclick: () => go(index + 1),
+            }, index + 1 === list.length ? \`\${t("summaryNav")} ›\` : \`\${t("next")} ›\`)),
+        );
+    }
+
+    /**
+     * Renders one queue entry. The viewer survives a refresh of the same artifact and the editable region is
+     * left alone while one of its fields has focus, so a poll never reloads a frame or eats a keystroke.
+     */
+    function renderEntry(key, force) {
+        const entity = entityOf(key);
+        const isItem = parseKey(key).target === "item";
+        if (main.dataset.key !== key) {
+            buildLayout(key);
+            force = true;
+        }
+        if (isItem) {
+            mountViewer(key, entity);
+        } else {
+            renderDecisionStage(key, entity);
+        }
+        renderInfo(key, entity, isItem);
+        const typing = regions.edit.contains(document.activeElement) && textFieldFocused();
+        if (force || !typing) {
+            renderEdit(key, entity, isItem);
+        }
+        regions.history.replaceChildren(h("div", {
+            class: "rv-label",
+            text: t("history"),
+        }), UI.notesList(entity.notes));
+        renderFoot(key, entity, isItem);
+    }
+
+    function render() {
+        if (!state.hub) {
+            return;
+        }
+        renderHeader();
+        if (state.sent) {
+            renderSent();
+            return;
+        }
+        const list = entries();
+        if (!list.length) {
+            renderEmpty();
+            return;
+        }
+        if (state.cursor !== END && !list.includes(state.cursor)) {
+            state.cursor = list[0];
+        }
+        if (state.cursor === END) {
+            renderSummary();
+            return;
+        }
+        renderEntry(state.cursor, false);
+    }
+
+    // ---- Server sync -----------------------------------------------------------------------------------
+
+    function onData(data) {
+        state.hub = data.hub;
+        UI.setLang(data.hub.lang);
+        // Drafts touched in this tab are newer than the server copy until they are answered.
+        for (const key of state.drafts.keys()) {
+            if (!state.dirty.has(key) && !(key in data.draft)) {
+                state.drafts.delete(key);
+            }
+        }
+        for (const [key, draft] of Object.entries(data.draft)) {
+            if (!state.dirty.has(key)) {
+                state.drafts.set(key, structuredClone(draft));
+            }
+        }
+        for (const [key, local] of state.answers) {
+            const server = serverAnswer(key);
+            if (server && server.verdict === local.verdict) {
+                state.answers.delete(key);
+            }
+        }
+        const pending = pendingKeys(data.hub);
+        if (state.queue === null) {
+            state.queue = pending;
+            state.cursor = pending[0] ?? END;
+        } else {
+            state.queue.push(...pending.filter((key) => !state.queue.includes(key)));
+        }
+        render();
+    }
+
+    const refresh = UI.watchHub(onData, (error) => setSave(t("loadFailed", {
+        error: error.message,
+    }), true));
+})();
+</script>
+</body>
+</html>
+`;
+var init_review = () => {};
+
+// src/review-ui/common.js
+var common_default = `// Shared runtime of the review hub pages: strings, API access, markdown and the per-kind artifact viewer.
+// Loaded as a classic script before each page's inline script; everything public hangs off \`ReviewUI\`.
+const ReviewUI = (() => {
+    const STRINGS = {
+        en: {
+            "page.hub": "{title} · review hub",
+            "page.review": "{title} · review",
+            "round": "Round {n}",
+            "answeredCount": "{done} / {total} answered",
+            "openHub": "Open the hub",
+            "saving": "Saving…",
+            "saved": "Saved {time}",
+            "saveFailed": "Not saved: {error}",
+            "loadFailed": "Cannot reach the review server: {error}",
+            "loading": "Loading…",
+            "fileFailed": "Could not load {path}: {error}",
+            "approve": "Approve",
+            "revise": "Request revision",
+            "later": "Later",
+            "choose": "Choose",
+            "previous": "Previous",
+            "next": "Next",
+            "summaryNav": "Summary",
+            "reviseNeedsNote": "Write a note or a pin before asking for a revision.",
+            "brief": "What to review",
+            "itemSummary": "Summary",
+            "yourPins": "Your pins",
+            "noPins": "No pins yet.",
+            "pinPlaceholder": "What should change here?",
+            "deletePin": "Delete pin {n}",
+            "pinNotFound": "not found in the current text",
+            "showPreviousPins": "Show previous pins",
+            "note": "Note",
+            "notePlaceholderItem": "What should change? Optional when approving.",
+            "notePlaceholderDecision": "Reasoning or another way (optional)",
+            "history": "History",
+            "noHistory": "No notes yet.",
+            "answered": "Answered: {verdict}",
+            "decision": "Decision",
+            "options": "Options",
+            "recommended": "Recommended",
+            "example": "Example",
+            "context": "Context",
+            "nothingWaiting": "Nothing waiting for review",
+            "summaryTitle": "Round summary",
+            "summaryHint": "Every answer is already saved. Sending the round tells the agent you are done.",
+            "unanswered": "Unanswered",
+            "unansweredCount": "{n} unanswered; they stay for the next round.",
+            "sendRound": "Send round",
+            "sending": "Sending…",
+            "sendFailed": "Could not send the round: {error}",
+            "roundSent": "Round {n} sent",
+            "sentSummary": "{approved} approved · {revise} revision · {chose} chosen · {skipped} later",
+            "backToHub": "Back to the hub",
+            "live": "Live",
+            "still": "Still",
+            "pinMode": "Pin mode",
+            "hintImage": "Click the image to pin a note.",
+            "hintPinMode": "Pin mode is on: a click pins the element. Turn it off to use the page.",
+            "hintInteractive": "The page is interactive.",
+            "pinMoment": "Pin at this moment",
+            "noteMoment": "Note at this moment",
+            "hintPinMoment": "Click the frame to place the pin.",
+            "hintMarkdown": "Select text to add a note.",
+            "addNote": "Add note",
+            "pageNumber": "Page",
+            "noteOnPage": "Note on page",
+            "pageShort": "p. {n}",
+            "notInHub": "(not in the hub)",
+            "audioFile": "Audio",
+            "pdfFile": "PDF",
+            "imageNotLoaded": "Image not loaded: {alt}",
+            "frontMatter": "Front matter",
+            "startReview": "Start review ({n})",
+            "all": "All",
+            "ungrouped": "Other",
+            "decisions": "Decisions",
+            "noItems": "No items match this filter.",
+            "emptyHub": "Nothing here yet.",
+            "close": "Close",
+            "fromHere": "From here",
+            "toHere": "To here",
+            "none": "None.",
+            "details": "Details",
+            "revisePins": "Pins of the latest revision request",
+            "lastNote": "Last note {date}",
+            "chosen": "Chosen",
+            "statusChange": "Status: {status}",
+            "choseOption": "Chose: {option}",
+            "by.user": "You",
+            "by.agent": "Agent",
+            "type.approved": "Approved",
+            "type.revise": "Revision",
+            "type.skipped": "Later",
+            "type.chose": "Chosen",
+            "type.redrawn": "Redrawn",
+            "type.note": "Note",
+            "type.status": "Status",
+            "status.planned": "Planned",
+            "status.review": "In review",
+            "status.redo": "To redo",
+            "status.approved": "Approved",
+            "status.archived": "Archived",
+            "status.open": "Open",
+            "status.decided": "Decided",
+            "readOnlyBanner": "{root}: read-only preview, exported {date}",
+            "readOnlyTitle": "Read-only preview",
+            "readOnlyReview": "This export only shows the hub; answering happens in the live review.",
+            "view": "View",
+            "viewList": "List",
+            "viewFlow": "Flow",
+            "flowMap": "Flow of the items",
+            "notLinked": "Not linked yet",
+            "zoomIn": "Zoom in",
+            "zoomOut": "Zoom out",
+            "fit": "Fit",
+            "spec": "Spec",
+            "earlierVersions": "Earlier versions",
+            "currentVersion": "Current",
+            "showingVersion": "Showing an earlier version: {label}",
+            "backToCurrent": "Back to current",
+            "openLarge": "Open {name} large",
+        },
+        tr: {
+            "page.hub": "{title} · inceleme merkezi",
+            "page.review": "{title} · inceleme",
+            "round": "Tur {n}",
+            "answeredCount": "{done} / {total} yanıtlandı",
+            "openHub": "Merkezi aç",
+            "saving": "Kaydediliyor…",
+            "saved": "Kaydedildi {time}",
+            "saveFailed": "Kaydedilemedi: {error}",
+            "loadFailed": "İnceleme sunucusuna ulaşılamıyor: {error}",
+            "loading": "Yükleniyor…",
+            "fileFailed": "{path} yüklenemedi: {error}",
+            "approve": "Onayla",
+            "revise": "Revize iste",
+            "later": "Sonra",
+            "choose": "Seç",
+            "previous": "Önceki",
+            "next": "Sonraki",
+            "summaryNav": "Özet",
+            "reviseNeedsNote": "Revize istemeden önce bir not yaz ya da bir işarete not ekle.",
+            "brief": "Neyi inceliyorsun",
+            "itemSummary": "Özet",
+            "yourPins": "İşaretlerin",
+            "noPins": "Henüz işaret yok.",
+            "pinPlaceholder": "Burada ne değişmeli?",
+            "deletePin": "{n}. işareti sil",
+            "pinNotFound": "güncel metinde bulunamadı",
+            "showPreviousPins": "Önceki işaretleri göster",
+            "note": "Not",
+            "notePlaceholderItem": "Ne değişmeli? Onaylarken isteğe bağlı.",
+            "notePlaceholderDecision": "Gerekçe ya da başka bir yol (isteğe bağlı)",
+            "history": "Geçmiş",
+            "noHistory": "Henüz not yok.",
+            "answered": "Yanıt: {verdict}",
+            "decision": "Karar",
+            "options": "Seçenekler",
+            "recommended": "Önerilen",
+            "example": "Örnek",
+            "context": "Bağlam",
+            "nothingWaiting": "İnceleme bekleyen bir şey yok",
+            "summaryTitle": "Tur özeti",
+            "summaryHint": "Her yanıt zaten kaydedildi. Turu göndermek ajana bitirdiğini bildirir.",
+            "unanswered": "Yanıtsız",
+            "unansweredCount": "{n} öğe yanıtsız; bir sonraki tura kalır.",
+            "sendRound": "Turu gönder",
+            "sending": "Gönderiliyor…",
+            "sendFailed": "Tur gönderilemedi: {error}",
+            "roundSent": "{n}. tur gönderildi",
+            "sentSummary": "{approved} onay · {revise} revize · {chose} seçim · {skipped} sonraya",
+            "backToHub": "Merkeze dön",
+            "live": "Canlı",
+            "still": "Görsel",
+            "pinMode": "İşaret modu",
+            "hintImage": "Not iliştirmek için görsele tıkla.",
+            "hintPinMode": "İşaret modu açık: tıklama öğeyi işaretler. Sayfayı kullanmak için kapat.",
+            "hintInteractive": "Sayfa etkileşimli.",
+            "pinMoment": "Bu ana işaret koy",
+            "noteMoment": "Bu ana not ekle",
+            "hintPinMoment": "İşareti koymak için kareye tıkla.",
+            "hintMarkdown": "Not eklemek için metin seç.",
+            "addNote": "Not ekle",
+            "pageNumber": "Sayfa",
+            "noteOnPage": "Sayfaya not ekle",
+            "pageShort": "s. {n}",
+            "notInHub": "(merkezde yok)",
+            "audioFile": "Ses",
+            "pdfFile": "PDF",
+            "imageNotLoaded": "Görsel yüklenmedi: {alt}",
+            "frontMatter": "Ön bilgi",
+            "startReview": "İncelemeye başla ({n})",
+            "all": "Tümü",
+            "ungrouped": "Diğer",
+            "decisions": "Kararlar",
+            "noItems": "Bu filtreye uyan öğe yok.",
+            "emptyHub": "Henüz bir şey yok.",
+            "close": "Kapat",
+            "fromHere": "Buradan",
+            "toHere": "Buraya",
+            "none": "Yok.",
+            "details": "Ayrıntılar",
+            "revisePins": "Son revize isteğinin işaretleri",
+            "lastNote": "Son not {date}",
+            "chosen": "Seçilen",
+            "statusChange": "Durum: {status}",
+            "choseOption": "Seçim: {option}",
+            "by.user": "Sen",
+            "by.agent": "Ajan",
+            "type.approved": "Onaylandı",
+            "type.revise": "Revize",
+            "type.skipped": "Sonra",
+            "type.chose": "Seçildi",
+            "type.redrawn": "Yeniden çizildi",
+            "type.note": "Not",
+            "type.status": "Durum",
+            "status.planned": "Planlandı",
+            "status.review": "İncelemede",
+            "status.redo": "Yeniden yapılacak",
+            "status.approved": "Onaylandı",
+            "status.archived": "Arşivlendi",
+            "status.open": "Açık",
+            "status.decided": "Karara bağlandı",
+            "readOnlyBanner": "{root}: salt okunur önizleme, {date} tarihinde dışa aktarıldı",
+            "readOnlyTitle": "Salt okunur önizleme",
+            "readOnlyReview": "Bu dışa aktarım yalnızca merkezi gösterir; yanıtlar canlı incelemede verilir.",
+            "view": "Görünüm",
+            "viewList": "Liste",
+            "viewFlow": "Akış",
+            "flowMap": "Öğelerin akışı",
+            "notLinked": "Henüz bağlanmamış",
+            "zoomIn": "Yakınlaştır",
+            "zoomOut": "Uzaklaştır",
+            "fit": "Sığdır",
+            "spec": "Tanım",
+            "earlierVersions": "Önceki sürümler",
+            "currentVersion": "Güncel",
+            "showingVersion": "Önceki bir sürüm gösteriliyor: {label}",
+            "backToCurrent": "Güncel sürüme dön",
+            "openLarge": "{name} öğesini büyük aç",
+        },
+    };
+    const VERDICTS = [
+        "approved",
+        "revise",
+        "skipped",
+        "chose",
+    ];
+    const POLL_MS = 2000;
+    const QUOTE_CONTEXT = 32;
+    const VIDEO_PIN_WINDOW = 0.75;
+    const DEFAULT_FRAME_WIDTH = 390;
+    // A frame whose document cannot be measured gets a screen-like height: a phone below this width, else 16:10.
+    const PORTRAIT_BELOW = 600;
+    const PHONE_RATIO = 844 / 390;
+    const WIDE_RATIO = 10 / 16;
+    // data.js runs first: live it defines nothing, an export sets \`{ hub, root, exportedAt, texts }\`.
+    const STATIC = window.REVIEW_STATIC || null;
+
+    let lang = "en";
+
+    function setLang(next) {
+        lang = STRINGS[next] ? next : "en";
+        document.documentElement.lang = lang;
+    }
+
+    function t(key, params) {
+        const template = STRINGS[lang][key] ?? STRINGS.en[key] ?? key;
+
+        return template.replace(/\\{(\\w+)\\}/g, (match, name) => (
+            params && name in params ? String(params[name]) : match
+        ));
+    }
+
+    function esc(text) {
+        return String(text ?? "").replace(/[&<>"']/g, (c) => ({
+            "&": "&amp;",
+            "<": "&lt;",
+            ">": "&gt;",
+            "\\"": "&quot;",
+            "'": "&#39;",
+        }[c]));
+    }
+
+    function unesc(text) {
+        return text.replace(/&(amp|lt|gt|quot|#39);/g, (match, name) => ({
+            "amp": "&",
+            "lt": "<",
+            "gt": ">",
+            "quot": "\\"",
+            "#39": "'",
+        }[name]));
+    }
+
+    /**
+     * Builds an element; strings among the children become text nodes, so untrusted data never reaches markup.
+     * Props: \`class\`, \`text\`, \`value\`, \`on<event>\` handlers, \`style\` object; anything else becomes an attribute,
+     * skipped when null, undefined or false.
+     */
+    function h(tag, props, ...children) {
+        const node = document.createElement(tag);
+
+        for (const [key, value] of Object.entries(props || {})) {
+            if (value === null || value === undefined || value === false) {
+                continue;
+            }
+            if (key === "class") {
+                node.className = value;
+            } else if (key === "text") {
+                node.textContent = value;
+            } else if (key === "value") {
+                node.value = value;
+            } else if (key === "style") {
+                Object.assign(node.style, value);
+            } else if (key.startsWith("on")) {
+                node.addEventListener(key.slice(2), value);
+            } else {
+                node.setAttribute(key, value === true ? "" : String(value));
+            }
+        }
+        node.append(...children.flat(Infinity).filter((child) => (
+            child !== null && child !== undefined && child !== false
+        )));
+
+        return node;
+    }
+
+    /** Relative, so the same pages work served at \`/\` and opened from an exported folder. */
+    function fileUrl(path) {
+        return "files/" + String(path).split("/").map(encodeURIComponent).join("/");
+    }
+
+    /**
+     * The text of an entity: its \`body\` when it has no \`src\`, else the file. An export carries the text of
+     * every markdown and text item, because a page opened from \`file://\` cannot fetch; any other path is
+     * fetched from the folder, which works once the export is served.
+     */
+    function readText(entity) {
+        if (!entity.src) {
+            return Promise.resolve(entity.body ?? "");
+        }
+        if (STATIC && Object.hasOwn(STATIC.texts, entity.src)) {
+            return Promise.resolve(STATIC.texts[entity.src]);
+        }
+
+        return fetch(fileUrl(entity.src), {
+            cache: "no-store",
+        }).then((response) => {
+            if (!response.ok) {
+                throw new Error(\`HTTP \${response.status}\`);
+            }
+
+            return response.text();
+        });
+    }
+
+    async function postJson(path, body, options) {
+        const response = await fetch(path, {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json",
+            },
+            body: JSON.stringify(body),
+            keepalive: Boolean(options && options.keepalive),
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) {
+            throw new Error(data.error || \`HTTP \${response.status}\`);
+        }
+
+        return data;
+    }
+
+    /**
+     * Polls \`/api/hub\` every two seconds and hands the payload to \`onData\` only when \`rev\` moved.
+     * Returns \`refresh()\`, which polls at once and resolves after \`onData\` ran.
+     */
+    function watchHub(onData, onError) {
+        let rev = null;
+        let timer = null;
+        let inFlight = null;
+
+        async function poll() {
+            clearTimeout(timer);
+            try {
+                const response = await fetch("/api/hub", {
+                    cache: "no-store",
+                });
+                if (!response.ok) {
+                    throw new Error(\`HTTP \${response.status}\`);
+                }
+                const data = await response.json();
+                if (data.rev !== rev) {
+                    rev = data.rev;
+                    onData(data);
+                }
+            } catch (error) {
+                onError(error);
+            }
+            timer = setTimeout(refresh, POLL_MS);
+        }
+
+        function refresh() {
+            inFlight ||= poll().finally(() => {
+                inFlight = null;
+            });
+
+            return inFlight;
+        }
+
+        refresh();
+
+        return refresh;
+    }
+
+    function formatDate(iso) {
+        const date = new Date(iso);
+        if (Number.isNaN(date.getTime())) {
+            return String(iso ?? "");
+        }
+
+        return date.toLocaleString(lang, {
+            day: "numeric",
+            month: "short",
+            hour: "2-digit",
+            minute: "2-digit",
+        });
+    }
+
+    function formatClock(date) {
+        return date.toLocaleTimeString(lang, {
+            hour: "2-digit",
+            minute: "2-digit",
+            second: "2-digit",
+            hour12: false,
+        });
+    }
+
+    /** Seconds as \`m:ss.s\`, the timecode a video pin is listed with. */
+    function formatTime(seconds) {
+        const total = Math.max(0, Number(seconds) || 0);
+        const minutes = Math.floor(total / 60);
+        const rest = (total - minutes * 60).toFixed(1).padStart(4, "0");
+
+        return \`\${minutes}:\${rest}\`;
+    }
+
+    function statusChip(status) {
+        return h("span", {
+            class: \`rv-chip rv-chip--\${status}\`,
+            text: t(\`status.\${status}\`),
+        });
+    }
+
+    function verdictChip(type) {
+        return h("span", {
+            class: \`rv-verdict rv-verdict--\${type}\`,
+            text: t(\`type.\${type}\`),
+        });
+    }
+
+    /** Items in group order with ungrouped (or unknown-group) items last, hub order kept inside a group. */
+    function orderedItems(hub) {
+        const rank = new Map(hub.groups.map((group, index) => [group.id, index]));
+        const rankOf = (entity) => rank.get(entity.group) ?? hub.groups.length;
+
+        return hub.items
+            .map((item, index) => ({
+                item,
+                index,
+            }))
+            .sort((a, b) => rankOf(a.item) - rankOf(b.item) || a.index - b.index)
+            .map((entry) => entry.item);
+    }
+
+    function groupName(hub, id) {
+        const group = hub.groups.find((candidate) => candidate.id === id);
+
+        return group ? group.name : "";
+    }
+
+    /** The pins of the newest \`revise\` note, which is what the agent last worked from. */
+    function latestRevisePins(entity) {
+        const note = [...entity.notes].reverse().find((candidate) => candidate.type === "revise");
+
+        return note ? note.pins : [];
+    }
+
+    function pinLabel(pin) {
+        const anchor = pin.anchor;
+        if (anchor.kind === "time") {
+            return formatTime(anchor.t);
+        }
+        if (anchor.kind === "page") {
+            return t("pageShort", {
+                n: anchor.page,
+            });
+        }
+        if (anchor.kind === "quote") {
+            const exact = anchor.exact.length > 48 ? anchor.exact.slice(0, 47) + "…" : anchor.exact;
+
+            return \`“\${exact}”\`;
+        }
+
+        return "";
+    }
+
+    function noteHeadline(note) {
+        const parts = [
+            formatDate(note.at),
+            t(\`by.\${note.by}\`),
+            t(\`type.\${note.type}\`),
+            t("round", {
+                n: note.round,
+            }),
+        ];
+
+        return parts.join(" · ");
+    }
+
+    /** Notes newest first: date, author, type, text and numbered pins. */
+    function notesList(notes) {
+        if (!notes.length) {
+            return h("p", {
+                class: "rv-muted",
+                text: t("noHistory"),
+            });
+        }
+
+        return h("ol", {
+            class: "rv-notes",
+        }, [...notes].reverse().map((note) => h("li", {
+            class: \`rv-note rv-note--\${note.by}\`,
+        }, [
+            h("div", {
+                class: "rv-note-head rv-mono",
+                text: noteHeadline(note),
+            }),
+            note.type === "status" && note.status ? h("p", {
+                text: t("statusChange", {
+                    status: t(\`status.\${note.status}\`),
+                }),
+            }) : null,
+            note.option ? h("p", {
+                text: t("choseOption", {
+                    option: note.option,
+                }),
+            }) : null,
+            note.text ? h("p", {
+                class: "rv-note-text",
+                text: note.text,
+            }) : null,
+            note.pins.length ? h("ol", {
+                class: "rv-note-pins",
+            }, note.pins.map((pin, index) => h("li", null, [
+                h("span", {
+                    class: "rv-num",
+                    text: String(index + 1),
+                }),
+                pinLabel(pin) ? h("span", {
+                    class: "rv-mono rv-muted",
+                    text: pinLabel(pin),
+                }) : null,
+                h("span", {
+                    text: pin.text,
+                }),
+            ]))) : null,
+        ])));
+    }
+
+    /** What a viewer shows for earlier version \`index\`: the item with that file; a spec's versions are markdown. */
+    function versionEntity(item, index) {
+        const version = item.versions[index];
+
+        return {
+            ...item,
+            kind: item.kind || "markdown",
+            src: version.src,
+            still: undefined,
+            name: \`\${item.name} · \${version.label}\`,
+        };
+    }
+
+    /** "Earlier versions" with the current file first; \`onPick(index)\` gets null for the current one. */
+    function versionsList(item, active, onPick) {
+        const versions = item.versions || [];
+        if (!versions.length) {
+            return null;
+        }
+        const entry = (index, label, note) => h("button", {
+            "type": "button",
+            "class": active === index ? "is-on" : null,
+            "aria-pressed": active === index ? "true" : "false",
+            "onclick": () => onPick(index),
+        }, h("span", {
+            text: label,
+        }), note ? h("small", {
+            text: note,
+        }) : null);
+
+        return h("div", null, h("div", {
+            class: "rv-label",
+            text: t("earlierVersions"),
+        }), h("div", {
+            class: "rv-links rv-versions",
+        }, entry(null, t("currentVersion"), ""), versions.map((version, index) => (
+            entry(index, version.label, version.note)
+        ))));
+    }
+
+    /** The bar above a viewer that shows an earlier version, or null while the current file is shown. */
+    function versionBar(item, active, onBack) {
+        if (active === null) {
+            return null;
+        }
+
+        return h("div", {
+            class: "rv-version-bar",
+        }, h("span", {
+            text: t("showingVersion", {
+                label: item.versions[active].label,
+            }),
+        }), h("button", {
+            type: "button",
+            class: "rv-button",
+            onclick: onBack,
+        }, t("backToCurrent")));
+    }
+
+    /** An item with both a file and a \`body\` shows the body beside the file as its spec. */
+    function specBox(entity) {
+        if (!entity.src || !entity.body) {
+            return null;
+        }
+        const body = h("div", {
+            class: "rv-spec",
+        });
+        body.innerHTML = renderMarkdown(entity.body, "");
+
+        return h("div", {
+            class: "rv-box",
+        }, h("div", {
+            class: "rv-eyebrow",
+            text: t("spec"),
+        }), body);
+    }
+
+    // ---- Markdown ------------------------------------------------------------------------------------------
+
+    function resolvePath(baseDir, target) {
+        const absolute = target.startsWith("/");
+        const parts = absolute ? [] : baseDir.split("/").filter(Boolean);
+        for (const segment of target.split("/")) {
+            if (segment === "..") {
+                parts.pop();
+            } else if (segment && segment !== ".") {
+                parts.push(segment);
+            }
+        }
+
+        return parts.join("/");
+    }
+
+    function splitUrl(url) {
+        const match = url.match(/^([^?#]*)(.*)$/);
+
+        return [
+            decodeURIComponent(match[1]),
+            match[2],
+        ];
+    }
+
+    function isExternal(url) {
+        return /^[a-z][a-z0-9+.-]*:/i.test(url) || url.startsWith("//");
+    }
+
+    /** \`href\` for a markdown link: project files go through \`/files/\`, only web and mail schemes pass through. */
+    function linkHref(url, baseDir) {
+        if (url.startsWith("#")) {
+            return url;
+        }
+        if (isExternal(url)) {
+            return /^(https?|mailto):/i.test(url) ? url : null;
+        }
+        const [path, rest] = splitUrl(url);
+
+        return fileUrl(resolvePath(baseDir, path)) + rest;
+    }
+
+    function renderInline(raw, baseDir) {
+        const codes = [];
+        let html = esc(raw).replace(/\`([^\`]+)\`/g, (match, code) => {
+            codes.push(\`<code>\${code}</code>\`);
+
+            return \`\\u0000\${codes.length - 1}\\u0000\`;
+        });
+        html = html.replace(/!\\[([^\\]]*)\\]\\(([^)\\s]+)(?:\\s+&quot;[^)]*&quot;)?\\)/g, (match, alt, url) => {
+            const target = unesc(url);
+            if (isExternal(target)) {
+                // Remote images would be a network request the hub must not make.
+                return \`<span class="rv-muted">\${esc(t("imageNotLoaded", {
+                    alt: unesc(alt) || target,
+                }))}</span>\`;
+            }
+            const [path] = splitUrl(target);
+
+            return \`<img src="\${esc(fileUrl(resolvePath(baseDir, path)))}" alt="\${alt}" loading="lazy">\`;
+        });
+        html = html.replace(/\\[([^\\]]+)\\]\\(([^)\\s]+)(?:\\s+&quot;[^)]*&quot;)?\\)/g, (match, text, url) => {
+            const href = linkHref(unesc(url), baseDir);
+
+            if (href === null) {
+                return text;
+            }
+
+            return \`<a href="\${esc(href)}" target="_blank" rel="noopener noreferrer">\${text}</a>\`;
+        });
+        html = html
+            .replace(/\\*\\*(?=\\S)(.+?)\\*\\*/g, "<strong>$1</strong>")
+            .replace(/__(?=\\S)(.+?)__/g, "<strong>$1</strong>")
+            .replace(/\\*(?=\\S)([^*]+?)\\*/g, "<em>$1</em>")
+            .replace(/(^|[^\\w])_(?=\\S)([^_]+?)_(?!\\w)/g, "$1<em>$2</em>");
+
+        return html.replace(/\\u0000(\\d+)\\u0000/g, (match, index) => codes[Number(index)]);
+    }
+
+    const BLOCK_START = /^(\\s*(\`\`\`|~~~)|#{1,6}\\s|\\s*>|\\s*([-*+]|\\d+[.)])\\s+|\\s*([-*_])(\\s*\\4){2,}\\s*$)/;
+    const LIST_ITEM = /^(\\s*)([-*+]|\\d+[.)])\\s+(.*)$/;
+    const TABLE_RULE = /^\\s*\\|?\\s*:?-+:?\\s*(\\|\\s*:?-+:?\\s*)*\\|?\\s*$/;
+
+    function tableCells(line) {
+        return line.trim().replace(/^\\|/, "").replace(/\\|$/, "").split("|").map((cell) => cell.trim());
+    }
+
+    function renderList(lines, baseDir) {
+        const ordered = /^\\s*\\d/.test(lines[0]);
+        const indent = lines[0].match(/^\\s*/)[0].length;
+        const items = [];
+        for (const line of lines) {
+            const match = line.match(LIST_ITEM);
+            if (match && match[1].length <= indent) {
+                items.push([match[3]]);
+            } else {
+                items[items.length - 1].push(line.slice(Math.min(indent + 2, line.match(/^\\s*/)[0].length)));
+            }
+        }
+        const body = items.map((item) => {
+            const [first, ...rest] = item;
+            const nested = rest.some((line) => line.trim()) ? renderBlocks(rest, baseDir) : "";
+
+            return \`<li>\${renderInline(first, baseDir)}\${nested}</li>\`;
+        }).join("");
+
+        return ordered ? \`<ol>\${body}</ol>\` : \`<ul>\${body}</ul>\`;
+    }
+
+    function renderBlocks(lines, baseDir) {
+        const out = [];
+        let i = 0;
+        while (i < lines.length) {
+            const line = lines[i];
+            const fence = line.match(/^\\s*(\`\`\`|~~~)/);
+            if (!line.trim()) {
+                i++;
+            } else if (fence) {
+                const code = [];
+                for (i++; i < lines.length && !lines[i].trim().startsWith(fence[1]); i++) {
+                    code.push(lines[i]);
+                }
+                i++;
+                out.push(\`<pre><code>\${esc(code.join("\\n"))}</code></pre>\`);
+            } else if (/^#{1,6}\\s/.test(line)) {
+                const level = line.match(/^#+/)[0].length;
+                const heading = line.slice(level).trim().replace(/\\s#+$/, "");
+                out.push(\`<h\${level}>\${renderInline(heading, baseDir)}</h\${level}>\`);
+                i++;
+            } else if (/^\\s*([-*_])(\\s*\\1){2,}\\s*$/.test(line)) {
+                out.push("<hr>");
+                i++;
+            } else if (/^\\s*>/.test(line)) {
+                const quoted = [];
+                for (; i < lines.length && /^\\s*>/.test(lines[i]); i++) {
+                    quoted.push(lines[i].replace(/^\\s*>\\s?/, ""));
+                }
+                out.push(\`<blockquote>\${renderBlocks(quoted, baseDir)}</blockquote>\`);
+            } else if (LIST_ITEM.test(line)) {
+                const block = [];
+                const indent = line.match(/^\\s*/)[0].length;
+                for (; i < lines.length; i++) {
+                    const current = lines[i];
+                    const continues = LIST_ITEM.test(current) || current.match(/^\\s*/)[0].length > indent;
+                    const blankBeforeMore = !current.trim() && i + 1 < lines.length
+                        && (LIST_ITEM.test(lines[i + 1]) || lines[i + 1].match(/^\\s*/)[0].length > indent);
+                    if (!(current.trim() && continues) && !blankBeforeMore) {
+                        break;
+                    }
+                    block.push(current);
+                }
+                out.push(renderList(block, baseDir));
+            } else if (line.includes("|") && i + 1 < lines.length && TABLE_RULE.test(lines[i + 1])) {
+                const head = tableCells(line);
+                const rows = [];
+                for (i += 2; i < lines.length && lines[i].includes("|") && lines[i].trim(); i++) {
+                    rows.push(tableCells(lines[i]));
+                }
+                const cells = (row, tag) => row
+                    .map((cell) => \`<\${tag}>\${renderInline(cell, baseDir)}</\${tag}>\`)
+                    .join("");
+                out.push(\`<div class="rv-table"><table><thead><tr>\${cells(head, "th")}</tr></thead><tbody>\${
+                    rows.map((row) => \`<tr>\${cells(row, "td")}</tr>\`).join("")}</tbody></table></div>\`);
+            } else {
+                const paragraph = [line];
+                for (i++; i < lines.length && lines[i].trim() && !BLOCK_START.test(lines[i]); i++) {
+                    paragraph.push(lines[i]);
+                }
+                out.push(\`<p>\${renderInline(paragraph.join("\\n"), baseDir)}</p>\`);
+            }
+        }
+
+        return out.join("\\n");
+    }
+
+    /** Markdown to HTML; every piece of source text is escaped before any tag is added. */
+    function renderMarkdown(source, path) {
+        const baseDir = path.split("/").slice(0, -1).join("/");
+        const text = source.replace(/\\r\\n?/g, "\\n");
+        const front = text.match(/^---\\n([\\s\\S]*?)\\n---\\n/);
+        const body = front ? text.slice(front[0].length) : text;
+        const summary = \`<summary>\${esc(t("frontMatter"))}</summary>\`;
+        const frontHtml = front ? \`<details class="rv-front">\${summary}<pre>\${esc(front[1])}</pre></details>\` : "";
+
+        return frontHtml + renderBlocks(body.split("\\n"), baseDir);
+    }
+
+    // ---- Quote anchors -------------------------------------------------------------------------------------
+
+    /** Finds a quote pin in \`text\`: the full prefix+exact+suffix first, else the \`exact\` match nearest \`start\`. */
+    function locateQuote(text, anchor) {
+        if (!anchor.exact) {
+            return -1;
+        }
+        const whole = text.indexOf(anchor.prefix + anchor.exact + anchor.suffix);
+        if (whole !== -1) {
+            return whole + anchor.prefix.length;
+        }
+        let best = -1;
+        for (let at = text.indexOf(anchor.exact); at !== -1; at = text.indexOf(anchor.exact, at + 1)) {
+            if (best === -1 || Math.abs(at - anchor.start) < Math.abs(best - anchor.start)) {
+                best = at;
+            }
+        }
+
+        return best;
+    }
+
+    /** Wraps the text range [start, end) of \`root\` in \`<mark>\`s; textContent is unchanged, so offsets stay valid. */
+    function markRange(root, start, end, number, ghost) {
+        const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+        const targets = [];
+        let offset = 0;
+        for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+            const length = node.data.length;
+            if (offset + length > start && offset < end) {
+                targets.push([
+                    node,
+                    Math.max(0, start - offset),
+                    Math.min(length, end - offset),
+                ]);
+            }
+            offset += length;
+        }
+        targets.forEach(([node, from, to], index) => {
+            const range = document.createRange();
+            range.setStart(node, from);
+            range.setEnd(node, to);
+            const mark = h("mark", {
+                class: ghost ? "rv-mark rv-mark--ghost" : "rv-mark",
+            });
+            range.surroundContents(mark);
+            if (index === targets.length - 1) {
+                mark.classList.add("rv-mark--end");
+                mark.dataset.n = String(number);
+            }
+        });
+    }
+
+    // ---- Viewer --------------------------------------------------------------------------------------------
+
+    // Every caller passes a fraction of a box; a click on its 1 px border lands just outside [0, 1], which the
+    // server refuses, so clamp rather than let one stray pin block every save.
+    function round4(value) {
+        return Math.round(Math.min(1, Math.max(0, value)) * 10000) / 10000;
+    }
+
+    function pinDot(number, left, top, ghost) {
+        return h("span", {
+            class: ghost ? "rv-pin rv-pin--ghost" : "rv-pin",
+            style: {
+                left,
+                top,
+            },
+            text: String(number),
+        });
+    }
+
+    /** A unique CSS path for \`element\`: the nearest unique id, else \`tag:nth-of-type(n)\` steps up to \`body\`. */
+    function cssPath(element, doc) {
+        const steps = [];
+        for (let node = element; node && node !== doc.body && node !== doc.documentElement; node = node.parentElement) {
+            if (node.id && doc.querySelectorAll(\`#\${CSS.escape(node.id)}\`).length === 1) {
+                steps.unshift(\`#\${CSS.escape(node.id)}\`);
+
+                return steps.join(" > ");
+            }
+            let index = 1;
+            for (let sibling = node.previousElementSibling; sibling; sibling = sibling.previousElementSibling) {
+                if (sibling.localName === node.localName) {
+                    index++;
+                }
+            }
+            steps.unshift(\`\${CSS.escape(node.localName)}:nth-of-type(\${index})\`);
+        }
+        steps.unshift("body");
+
+        return steps.join(" > ");
+    }
+
+    function queryAnchor(doc, selector) {
+        try {
+            return doc.querySelector(selector);
+        } catch (error) {
+            // A selector written by hand into hub.json can be malformed; the stored x, y still place the pin.
+            if (error instanceof DOMException && error.name === "SyntaxError") {
+                return null;
+            }
+            throw error;
+        }
+    }
+
+    function toggleButton(label, on, onclick) {
+        return h("button", {
+            "type": "button",
+            "class": on ? "rv-toggle is-on" : "rv-toggle",
+            "aria-pressed": on ? "true" : "false",
+            onclick,
+        }, label);
+    }
+
+    /** Image surface shared by \`image\` items and the still of an \`html\` item: \`point\` pins as numbered dots. */
+    function pointSurface(ctx, src, alt) {
+        const layer = h("div", {
+            class: "rv-layer",
+        });
+        const img = h("img", {
+            src: fileUrl(src),
+            alt,
+            draggable: "false",
+        });
+        const shot = h("div", {
+            class: ctx.editable ? "rv-shot is-pinnable" : "rv-shot",
+        }, img, layer);
+        if (ctx.editable) {
+            shot.addEventListener("click", (event) => {
+                const rect = img.getBoundingClientRect();
+                ctx.addPin({
+                    kind: "point",
+                    x: round4((event.clientX - rect.left) / rect.width),
+                    y: round4((event.clientY - rect.top) / rect.height),
+                });
+            });
+        }
+
+        return {
+            nodes: [
+                shot,
+                ctx.editable ? h("p", {
+                    class: "rv-hint",
+                    text: t("hintImage"),
+                }) : null,
+            ],
+            draw() {
+                layer.replaceChildren(...ctx.pinsOf("point").map(({ pin, number, ghost }) => pinDot(
+                    number,
+                    \`\${pin.anchor.x * 100}%\`,
+                    \`\${pin.anchor.y * 100}%\`,
+                    ghost,
+                )));
+            },
+            focus() {},
+            destroy() {},
+        };
+    }
+
+    /**
+     * Live HTML surface: the iframe is sized to its document so it never scrolls, scaled down only when the
+     * column is narrower, and in pin mode a capture-phase click listener turns clicks into \`element\` pins.
+     */
+    function liveSurface(ctx, item, host) {
+        const width = item.width || DEFAULT_FRAME_WIDTH;
+        const iframe = h("iframe", {
+            src: fileUrl(item.src),
+            title: item.name,
+            scrolling: "no",
+        });
+        const inner = h("div", {
+            class: "rv-live-inner",
+        }, iframe);
+        const layer = h("div", {
+            class: "rv-layer",
+        });
+        const box = h("div", {
+            class: "rv-live",
+        }, inner, layer);
+        const hint = h("p", {
+            class: "rv-hint",
+        });
+        let height = 0;
+        let scale = 1;
+        let docObserver = null;
+        let lateTimer = null;
+        // Opened from file:// the frame is another origin and contentDocument is null: the frame then keeps a
+        // screen-like height, scrolls itself, and element pins fall back to their stored x, y.
+        let opaque = false;
+        const hostObserver = new ResizeObserver(() => fit());
+
+        function doc() {
+            return iframe.contentDocument;
+        }
+
+        function showOpaque() {
+            opaque = true;
+            height = Math.round(width * (width < PORTRAIT_BELOW ? PHONE_RATIO : WIDE_RATIO));
+            iframe.setAttribute("scrolling", "auto");
+            fit();
+        }
+
+        function fit() {
+            scale = Math.min(1, (host.clientWidth || width) / width);
+            iframe.style.width = \`\${width}px\`;
+            iframe.style.height = \`\${height}px\`;
+            inner.style.transform = scale < 1 ? \`scale(\${scale})\` : "";
+            box.style.width = \`\${width * scale}px\`;
+            box.style.height = \`\${height * scale}px\`;
+            draw();
+        }
+
+        function measure() {
+            const current = doc();
+            if (!current || !current.documentElement) {
+                return;
+            }
+            const next = current.documentElement.scrollHeight;
+            if (next !== height) {
+                height = next;
+                fit();
+            } else {
+                draw();
+            }
+        }
+
+        function onFrameClick(event) {
+            if (!ctx.state.pinMode) {
+                return;
+            }
+            event.preventDefault();
+            event.stopPropagation();
+            const current = doc();
+            const target = event.target.nodeType === Node.ELEMENT_NODE ? event.target : event.target.parentElement;
+            const rect = target.getBoundingClientRect();
+            const root = current.documentElement;
+            ctx.addPin({
+                kind: "element",
+                selector: cssPath(target, current),
+                x: round4(event.pageX / root.scrollWidth),
+                y: round4(event.pageY / root.scrollHeight),
+                fx: round4(rect.width ? (event.clientX - rect.left) / rect.width : 0.5),
+                fy: round4(rect.height ? (event.clientY - rect.top) / rect.height : 0.5),
+            });
+        }
+
+        function applyPinMode() {
+            const current = doc();
+            if (current && current.documentElement) {
+                current.documentElement.style.cursor = ctx.editable && ctx.state.pinMode ? "crosshair" : "";
+            }
+            hint.textContent = ctx.state.pinMode ? t("hintPinMode") : t("hintInteractive");
+        }
+
+        iframe.addEventListener("load", () => {
+            const current = doc();
+            if (!current) {
+                showOpaque();
+                return;
+            }
+            if (!current.documentElement) {
+                return;
+            }
+            if (docObserver) {
+                docObserver.disconnect();
+            }
+            // The observer has to come from the frame's own realm to watch its elements.
+            docObserver = new iframe.contentWindow.ResizeObserver(() => measure());
+            docObserver.observe(current.documentElement);
+            if (ctx.editable) {
+                current.addEventListener("click", onFrameClick, true);
+            }
+            applyPinMode();
+            measure();
+            clearTimeout(lateTimer);
+            lateTimer = setTimeout(measure, 1000);
+        });
+        hostObserver.observe(host);
+
+        function draw() {
+            const current = doc();
+            const root = current ? current.documentElement : null;
+            if (!root && !opaque) {
+                return;
+            }
+            layer.replaceChildren(...ctx.pinsOf("element").map(({ pin, number, ghost }) => {
+                const anchor = pin.anchor;
+                const element = root ? queryAnchor(current, anchor.selector) : null;
+                const rect = element ? element.getBoundingClientRect() : null;
+                const found = rect && (rect.width || rect.height);
+                const x = found ? rect.left + anchor.fx * rect.width : anchor.x * (root ? root.scrollWidth : width);
+                const y = found ? rect.top + anchor.fy * rect.height : anchor.y * (root ? root.scrollHeight : height);
+
+                return pinDot(number, \`\${x * scale}px\`, \`\${y * scale}px\`, ghost);
+            }));
+        }
+
+        const toolbar = ctx.editable ? h("div", {
+            class: "rv-toolbar",
+        }, toggleButton(t("pinMode"), ctx.state.pinMode, (event) => {
+            ctx.state.pinMode = !ctx.state.pinMode;
+            event.currentTarget.classList.toggle("is-on", ctx.state.pinMode);
+            event.currentTarget.setAttribute("aria-pressed", String(ctx.state.pinMode));
+            applyPinMode();
+        })) : null;
+        applyPinMode();
+
+        return {
+            nodes: [
+                toolbar,
+                box,
+                ctx.editable ? hint : null,
+            ],
+            draw,
+            focus() {},
+            destroy() {
+                hostObserver.disconnect();
+                if (docObserver) {
+                    docObserver.disconnect();
+                }
+                clearTimeout(lateTimer);
+            },
+        };
+    }
+
+    function videoSurface(ctx, item) {
+        const video = h("video", {
+            src: fileUrl(item.src),
+            controls: true,
+            preload: "metadata",
+            playsinline: true,
+        });
+        const layer = h("div", {
+            class: "rv-layer",
+        });
+        const frame = h("div", {
+            class: "rv-video",
+        }, video, layer);
+        const hint = h("p", {
+            class: "rv-hint",
+        });
+        let frameTime = null;
+        let armed = false;
+
+        // mediaTime is the timestamp of the frame on screen; currentTime can run ahead of it.
+        if ("requestVideoFrameCallback" in video) {
+            const tick = (now, metadata) => {
+                frameTime = metadata.mediaTime;
+                video.requestVideoFrameCallback(tick);
+            };
+            video.requestVideoFrameCallback(tick);
+        }
+        video.addEventListener("seeking", () => {
+            frameTime = null;
+        });
+
+        function moment() {
+            return Math.round((frameTime ?? video.currentTime) * 1000) / 1000;
+        }
+
+        function arm(on) {
+            armed = on;
+            frame.classList.toggle("is-armed", on);
+            hint.textContent = on ? t("hintPinMoment") : "";
+        }
+
+        layer.addEventListener("click", (event) => {
+            if (!armed) {
+                return;
+            }
+            const rect = video.getBoundingClientRect();
+            arm(false);
+            ctx.addPin({
+                kind: "time",
+                t: moment(),
+                x: round4((event.clientX - rect.left) / rect.width),
+                y: round4((event.clientY - rect.top) / rect.height),
+            });
+        });
+
+        function draw() {
+            const now = video.currentTime;
+            layer.replaceChildren(...ctx.pinsOf("time")
+                .filter(({ pin }) => (
+                    typeof pin.anchor.x === "number" && Math.abs(pin.anchor.t - now) <= VIDEO_PIN_WINDOW
+                ))
+                .map(({ pin, number, ghost }) => pinDot(
+                    number,
+                    \`\${pin.anchor.x * 100}%\`,
+                    \`\${pin.anchor.y * 100}%\`,
+                    ghost,
+                )));
+        }
+
+        video.addEventListener("timeupdate", draw);
+        video.addEventListener("seeked", draw);
+        video.addEventListener("loadedmetadata", draw);
+
+        const toolbar = ctx.editable ? h("div", {
+            class: "rv-toolbar",
+        }, [
+            h("button", {
+                type: "button",
+                class: "rv-button",
+                onclick: () => {
+                    video.pause();
+                    arm(true);
+                },
+            }, t("pinMoment")),
+            noteMomentButton(ctx, video, moment),
+        ]) : null;
+
+        return {
+            nodes: [
+                frame,
+                toolbar,
+                ctx.editable ? hint : null,
+            ],
+            draw,
+            focus: (pin) => seekTo(video, pin),
+            destroy() {
+                video.pause();
+            },
+        };
+    }
+
+    /** Adds a \`time\` pin without a position at the media's current moment. */
+    function noteMomentButton(ctx, media, moment) {
+        return h("button", {
+            type: "button",
+            class: "rv-button",
+            onclick: () => {
+                media.pause();
+                ctx.addPin({
+                    kind: "time",
+                    t: moment(),
+                });
+            },
+        }, t("noteMoment"));
+    }
+
+    function seekTo(media, pin) {
+        if (pin.anchor.kind !== "time") {
+            return;
+        }
+        media.pause();
+        media.currentTime = pin.anchor.t;
+    }
+
+    function audioSurface(ctx, item) {
+        const audio = h("audio", {
+            src: fileUrl(item.src),
+            controls: true,
+            preload: "metadata",
+        });
+        const moment = () => Math.round(audio.currentTime * 1000) / 1000;
+
+        return {
+            nodes: [
+                h("div", {
+                    class: "rv-audio",
+                }, audio),
+                ctx.editable ? h("div", {
+                    class: "rv-toolbar",
+                }, noteMomentButton(ctx, audio, moment)) : null,
+            ],
+            draw() {},
+            focus: (pin) => seekTo(audio, pin),
+            destroy() {
+                audio.pause();
+            },
+        };
+    }
+
+    /** The PDF in the browser's own viewer; a page pin is the only anchor a foreign viewer allows. */
+    function pdfSurface(ctx, item) {
+        const frame = h("iframe", {
+            class: "rv-pdf",
+            src: fileUrl(item.src),
+            title: item.name,
+        });
+        const last = Number.isInteger(item.pages) ? item.pages : Infinity;
+        const page = h("input", {
+            "type": "number",
+            "class": "rv-page-input",
+            "min": "1",
+            "max": Number.isFinite(last) ? String(last) : null,
+            "step": "1",
+            "value": "1",
+            "aria-label": t("pageNumber"),
+        });
+        const toolbar = ctx.editable ? h("div", {
+            class: "rv-toolbar",
+        }, h("label", {
+            class: "rv-check",
+        }, t("pageNumber"), page), h("button", {
+            type: "button",
+            class: "rv-button",
+            onclick: () => {
+                // A page past the end lands on the last page, and the field shows where it landed.
+                page.value = String(Math.min(last, Math.max(1, Math.floor(Number(page.value) || 1))));
+                ctx.addPin({
+                    kind: "page",
+                    page: Number(page.value),
+                });
+            },
+        }, t("noteOnPage"))) : null;
+
+        return {
+            nodes: [
+                toolbar,
+                frame,
+            ],
+            draw() {},
+            focus(pin) {
+                if (pin.anchor.kind === "page") {
+                    frame.src = \`\${fileUrl(item.src)}#page=\${pin.anchor.page}\`;
+                }
+            },
+            destroy() {},
+        };
+    }
+
+    function renderPlainText(source) {
+        const lines = source.replace(/\\r\\n?/g, "\\n").replace(/\\n$/, "").split("\\n");
+
+        return lines.map((line) => \`<span class="rv-line">\${esc(line)}\\n</span>\`).join("");
+    }
+
+    /**
+     * A fetched text artifact rendered by \`toHtml(source)\` with \`quote\` pins: a selection becomes a pin through a
+     * floating button, and stored pins are re-found in the text and marked. Markdown and plain text share it.
+     */
+    function quoteSurface(ctx, item, toHtml, plain) {
+        const article = h("article", {
+            class: plain ? "rv-doc rv-text" : "rv-doc",
+            text: t("loading"),
+        });
+        const addButton = h("button", {
+            type: "button",
+            class: "rv-float",
+            hidden: true,
+            onmousedown: (event) => event.preventDefault(),
+            onclick: () => addSelection(),
+        }, t("addNote"));
+        const wrap = h("div", {
+            class: plain ? "rv-doc-wrap rv-doc-wrap--wide" : "rv-doc-wrap",
+        }, article, addButton);
+        let html = null;
+        let text = "";
+
+        readText(item).then((source) => {
+            html = toHtml(source);
+            draw();
+        }, (error) => {
+            article.textContent = t("fileFailed", {
+                path: item.src,
+                error: error.message,
+            });
+        });
+
+        function selectionRange() {
+            const selection = document.getSelection();
+            if (!selection || selection.isCollapsed || !selection.rangeCount) {
+                return null;
+            }
+            const range = selection.getRangeAt(0);
+
+            return article.contains(range.commonAncestorContainer) && range.toString().trim() ? range : null;
+        }
+
+        function placeButton() {
+            const range = html === null ? null : selectionRange();
+            if (!range) {
+                addButton.hidden = true;
+                return;
+            }
+            const rect = range.getBoundingClientRect();
+            const origin = wrap.getBoundingClientRect();
+            addButton.style.left = \`\${Math.max(0, rect.left - origin.left + rect.width / 2)}px\`;
+            addButton.style.top = \`\${rect.bottom - origin.top + 8}px\`;
+            addButton.hidden = false;
+        }
+
+        function addSelection() {
+            const range = selectionRange();
+            if (!range) {
+                return;
+            }
+            const before = document.createRange();
+            before.selectNodeContents(article);
+            before.setEnd(range.startContainer, range.startOffset);
+            const start = before.toString().length;
+            const exact = range.toString();
+            document.getSelection().removeAllRanges();
+            addButton.hidden = true;
+            ctx.addPin({
+                kind: "quote",
+                exact,
+                prefix: text.slice(Math.max(0, start - QUOTE_CONTEXT), start),
+                suffix: text.slice(start + exact.length, start + exact.length + QUOTE_CONTEXT),
+                start,
+            });
+        }
+
+        if (ctx.editable) {
+            document.addEventListener("selectionchange", placeButton);
+        }
+
+        function draw() {
+            if (html === null) {
+                return;
+            }
+            article.innerHTML = html;
+            text = article.textContent;
+            const missing = [];
+            for (const { pin, number, ghost, index } of ctx.pinsOf("quote")) {
+                const start = locateQuote(text, pin.anchor);
+                if (start === -1) {
+                    if (!ghost) {
+                        missing.push(index);
+                    }
+                    continue;
+                }
+                markRange(article, start, start + pin.anchor.exact.length, number, ghost);
+            }
+            ctx.reportMissing(missing);
+        }
+
+        return {
+            nodes: [
+                ctx.editable ? h("p", {
+                    class: "rv-hint",
+                    text: t("hintMarkdown"),
+                }) : null,
+                wrap,
+            ],
+            draw,
+            focus(pin, number) {
+                const mark = article.querySelector(\`mark.rv-mark--end[data-n="\${number}"]:not(.rv-mark--ghost)\`);
+                if (mark) {
+                    mark.scrollIntoView({
+                        block: "center",
+                        behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
+                    });
+                }
+            },
+            destroy() {
+                document.removeEventListener("selectionchange", placeButton);
+            },
+        };
+    }
+
+    /** A decision option as the entity a viewer or a thumbnail shows; without a width it takes the decision's. */
+    function optionEntity(decision, option) {
+        return {
+            kind: option.kind,
+            src: option.src,
+            still: option.still,
+            width: option.width || decision.width,
+            name: option.label,
+            updated: decision.updated,
+        };
+    }
+
+    /** A link over an option's preview that opens its file full size in a new tab, served or exported alike. */
+    function fullSizeLink(entity) {
+        return h("a", {
+            "class": "rv-option-open",
+            "href": fileUrl(entity.src),
+            "target": "_blank",
+            "rel": "noopener",
+            "title": t("openLarge", {
+                name: entity.name,
+            }),
+            "aria-label": t("openLarge", {
+                name: entity.name,
+            }),
+        });
+    }
+
+    /**
+     * Mounts the artifact viewer for \`item\` into \`host\`.
+     *
+     * Options: \`editable\` turns clicks into pins through \`onAddPin(anchor)\`; \`onMissing(indexes)\` hears which
+     * of the current pins a markdown text no longer contains. The returned controller redraws with
+     * \`setPins(pins, ghosts)\`, where ghosts are earlier pins drawn muted and never edited.
+     */
+    function createViewer(host, item, options) {
+        const state = {
+            mode: "live",
+            pinMode: true,
+        };
+        let pins = [];
+        let ghosts = [];
+        let surface = null;
+        const ctx = {
+            editable: Boolean(options.editable),
+            state,
+            addPin: (anchor) => options.onAddPin(anchor),
+            reportMissing: (indexes) => options.onMissing && options.onMissing(indexes),
+            pinsOf(kind) {
+                const own = pins.map((pin, index) => ({
+                    pin,
+                    index,
+                    number: index + 1,
+                    ghost: false,
+                }));
+                const old = ghosts.map((pin, index) => ({
+                    pin,
+                    index,
+                    number: index + 1,
+                    ghost: true,
+                }));
+
+                return [
+                    ...old,
+                    ...own,
+                ].filter((entry) => entry.pin.anchor.kind === kind);
+            },
+        };
+
+        function mount() {
+            if (surface) {
+                surface.destroy();
+            }
+            const stage = h("div", {
+                class: "rv-viewer-stage",
+            });
+            const modes = item.kind === "html" && item.still ? h("div", {
+                class: "rv-toolbar",
+            }, [
+                toggleButton(t("live"), state.mode === "live", () => switchMode("live")),
+                toggleButton(t("still"), state.mode === "still", () => switchMode("still")),
+            ]) : null;
+            host.replaceChildren(h("div", {
+                class: \`rv-viewer rv-viewer--\${item.src ? item.kind : "spec"}\`,
+            }, modes, stage));
+            if (!item.src) {
+                // A spec: the \`body\` rendered as markdown, quote pins anchored on it exactly as on a file.
+                surface = quoteSurface(ctx, item, (source) => renderMarkdown(source, ""), false);
+            } else if (item.kind === "image") {
+                surface = pointSurface(ctx, item.src, item.name);
+            } else if (item.kind === "html") {
+                surface = state.mode === "still"
+                    ? pointSurface(ctx, item.still, item.name)
+                    : liveSurface(ctx, item, stage);
+            } else if (item.kind === "video") {
+                surface = videoSurface(ctx, item);
+            } else if (item.kind === "audio") {
+                surface = audioSurface(ctx, item);
+            } else if (item.kind === "pdf") {
+                surface = pdfSurface(ctx, item);
+            } else if (item.kind === "text") {
+                surface = quoteSurface(ctx, item, renderPlainText, true);
+            } else {
+                surface = quoteSurface(ctx, item, (source) => renderMarkdown(source, item.src), false);
+            }
+            stage.append(...surface.nodes.filter(Boolean));
+            surface.draw();
+        }
+
+        function switchMode(mode) {
+            if (state.mode !== mode) {
+                state.mode = mode;
+                mount();
+            }
+        }
+
+        mount();
+
+        return {
+            setPins(nextPins, nextGhosts) {
+                pins = nextPins;
+                ghosts = nextGhosts || [];
+                surface.draw();
+            },
+            focusPin(index) {
+                const pin = pins[index];
+                if (!pin) {
+                    return;
+                }
+                const wantsStill = pin.anchor.kind === "point";
+                if (item.kind === "html" && item.still && wantsStill !== (state.mode === "still")) {
+                    switchMode(wantsStill ? "still" : "live");
+                }
+                surface.focus(pin, index + 1);
+            },
+            destroy() {
+                surface.destroy();
+            },
+        };
+    }
+
+    return {
+        VERDICTS,
+        setLang,
+        t,
+        esc,
+        h,
+        staticData: STATIC,
+        fileUrl,
+        readText,
+        postJson,
+        watchHub,
+        formatDate,
+        formatClock,
+        formatTime,
+        statusChip,
+        verdictChip,
+        orderedItems,
+        groupName,
+        latestRevisePins,
+        pinLabel,
+        notesList,
+        versionEntity,
+        versionsList,
+        versionBar,
+        specBox,
+        renderMarkdown,
+        optionEntity,
+        fullSizeLink,
+        createViewer,
+    };
+})();
+`;
+var init_common = () => {};
+
+// src/review-ui/app.css
+var app_default = `:root {
+    color-scheme: dark;
+    --surface: #15191f;
+    --raised: #1c2128;
+    --editor: #22272e;
+    --overlay: #2d333b;
+    --border: #373e47;
+    --border-strong: #444c56;
+    --text: #cdd9e5;
+    --text-muted: #adbac7;
+    --text-dim: #8b949e;
+    --accent: #539bf5;
+    --accent-2: #f69d50;
+    --green: #8ddb8c;
+    --red: #f47067;
+    --on-accent: #15191f;
+    --radius-s: 6px;
+    --radius-m: 8px;
+    --radius-l: 12px;
+    --sans: "Geist Variable", "Geist", ui-sans-serif, system-ui, -apple-system, sans-serif;
+    --mono: "Source Code Pro Variable", "Source Code Pro", ui-monospace, "SF Mono", Menlo, monospace;
+}
+
+* {
+    box-sizing: border-box;
+}
+
+html,
+body {
+    margin: 0;
+}
+
+body {
+    background: var(--surface);
+    color: var(--text-muted);
+    font: 16px/1.5 var(--sans);
+    -webkit-font-smoothing: antialiased;
+}
+
+button,
+input,
+textarea {
+    font: inherit;
+    color: inherit;
+}
+
+a {
+    color: var(--accent);
+}
+
+:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+}
+
+h1,
+h2,
+h3,
+b,
+strong {
+    color: var(--text);
+}
+
+h1,
+h2,
+h3 {
+    line-height: 1.2;
+    text-wrap: balance;
+}
+
+[hidden] {
+    display: none !important;
+}
+
+.rv-mono {
+    font-family: var(--mono);
+}
+
+.rv-muted {
+    color: var(--text-dim);
+}
+
+.rv-eyebrow,
+.rv-label {
+    font: 500 12px/1.4 var(--mono);
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--text-dim);
+}
+
+.rv-label {
+    margin: 32px 0 8px;
+}
+
+/* Header shared by both pages */
+
+.rv-header {
+    position: sticky;
+    top: 0;
+    z-index: 30;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 24px;
+    padding: 16px 24px;
+    background: var(--raised);
+    border-bottom: 1px solid var(--border);
+}
+
+.rv-header h1 {
+    margin: 0;
+    font-size: 20px;
+    font-weight: 600;
+}
+
+.rv-header-end {
+    margin-left: auto;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 16px;
+}
+
+.rv-count {
+    font: 500 13px/1.4 var(--mono);
+    color: var(--text-dim);
+}
+
+.rv-save {
+    font: 400 12px/1.4 var(--mono);
+    color: var(--green);
+}
+
+.rv-save.is-error,
+.rv-error {
+    color: var(--red);
+}
+
+/* Buttons, chips, toggles */
+
+.rv-button,
+.rv-toggle,
+.rv-filter {
+    min-height: 44px;
+    padding: 8px 18px;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-m);
+    background: transparent;
+    color: var(--text);
+    cursor: pointer;
+    font-weight: 500;
+    text-decoration: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+}
+
+.rv-button:hover,
+.rv-toggle:hover,
+.rv-filter:hover {
+    border-color: var(--accent);
+    color: var(--accent);
+}
+
+.rv-button:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+    border-color: var(--border-strong);
+    color: var(--text);
+}
+
+.rv-button--primary,
+.rv-button--primary:hover {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: var(--on-accent);
+    font-weight: 600;
+}
+
+.rv-button--primary:hover {
+    background: color-mix(in srgb, var(--accent) 88%, white);
+}
+
+.rv-button--primary:disabled {
+    background: var(--overlay);
+    border-color: var(--border-strong);
+    color: var(--text-muted);
+}
+
+.rv-button--quiet {
+    border-color: transparent;
+    color: var(--text-muted);
+}
+
+.rv-toggle.is-on,
+.rv-filter.is-on {
+    background: var(--overlay);
+    border-color: var(--accent);
+    color: var(--text);
+}
+
+.rv-chip,
+.rv-verdict {
+    display: inline-flex;
+    align-items: center;
+    font: 500 11px/1 var(--mono);
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    padding: 6px 8px;
+    border-radius: var(--radius-s);
+    border: 1px solid transparent;
+    white-space: nowrap;
+}
+
+.rv-chip--review,
+.rv-chip--open {
+    border-color: var(--border-strong);
+    color: var(--text);
+}
+
+.rv-chip--redo {
+    border-color: var(--accent-2);
+    color: var(--accent-2);
+}
+
+.rv-chip--approved,
+.rv-chip--decided {
+    background: color-mix(in srgb, var(--green) 14%, transparent);
+    color: var(--green);
+}
+
+.rv-chip--planned {
+    background: var(--overlay);
+    color: var(--text-muted);
+}
+
+.rv-chip--archived {
+    border-color: var(--border);
+    color: var(--text-dim);
+}
+
+.rv-verdict--approved,
+.rv-verdict--chose {
+    background: color-mix(in srgb, var(--green) 14%, transparent);
+    color: var(--green);
+}
+
+.rv-verdict--revise {
+    background: color-mix(in srgb, var(--red) 14%, transparent);
+    color: var(--red);
+}
+
+.rv-verdict--skipped,
+.rv-verdict--note,
+.rv-verdict--unanswered {
+    background: var(--overlay);
+    color: var(--text-muted);
+}
+
+.rv-num {
+    flex: none;
+    width: 24px;
+    height: 24px;
+    border-radius: 50%;
+    background: var(--accent-2);
+    color: var(--on-accent);
+    font: 600 12px/24px var(--mono);
+    text-align: center;
+}
+
+/* Viewer */
+
+.rv-viewer {
+    width: 100%;
+}
+
+.rv-viewer-stage {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    width: 100%;
+}
+
+.rv-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 16px;
+}
+
+.rv-hint {
+    font-size: 14px;
+    color: var(--text-dim);
+    text-align: center;
+    margin: 8px 0 0;
+}
+
+.rv-shot {
+    position: relative;
+    width: 100%;
+    max-width: 1100px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-m);
+    overflow: hidden;
+}
+
+.rv-shot img {
+    display: block;
+    width: 100%;
+    height: auto;
+    user-select: none;
+}
+
+.rv-shot.is-pinnable {
+    cursor: crosshair;
+}
+
+.rv-layer {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+}
+
+.rv-pin {
+    position: absolute;
+    width: 28px;
+    height: 28px;
+    margin: -14px 0 0 -14px;
+    border-radius: 50%;
+    background: var(--accent-2);
+    color: var(--on-accent);
+    font: 700 13px/28px var(--mono);
+    text-align: center;
+    box-shadow: 0 0 0 2px var(--surface), 0 2px 8px rgba(0, 0, 0, 0.5);
+}
+
+.rv-pin--ghost {
+    background: var(--border-strong);
+    color: var(--text);
+}
+
+.rv-live {
+    position: relative;
+    overflow: hidden;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-m);
+}
+
+.rv-live-inner {
+    position: absolute;
+    top: 0;
+    left: 0;
+    transform-origin: 0 0;
+}
+
+.rv-live iframe {
+    display: block;
+    border: 0;
+    background: #fff;
+}
+
+.rv-video {
+    position: relative;
+    width: 100%;
+    max-width: 1100px;
+}
+
+.rv-video video {
+    display: block;
+    width: 100%;
+    height: auto;
+    border-radius: var(--radius-m);
+    background: #000;
+}
+
+.rv-video + .rv-toolbar,
+.rv-audio + .rv-toolbar {
+    margin: 16px 0 0;
+}
+
+.rv-video.is-armed .rv-layer {
+    pointer-events: auto;
+    cursor: crosshair;
+    border-radius: var(--radius-m);
+    box-shadow: inset 0 0 0 3px var(--accent-2);
+}
+
+.rv-audio {
+    width: 100%;
+    max-width: 760px;
+    padding: 24px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-l);
+    background: var(--raised);
+}
+
+.rv-audio audio {
+    display: block;
+    width: 100%;
+}
+
+.rv-pdf {
+    display: block;
+    width: 100%;
+    max-width: 1100px;
+    height: 78vh;
+    min-height: 420px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-m);
+    background: var(--raised);
+}
+
+.rv-page-input {
+    width: 88px;
+    min-height: 44px;
+    padding: 8px 12px;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-m);
+    background: var(--overlay);
+    color: var(--text);
+    font-family: var(--mono);
+}
+
+.rv-doc-wrap {
+    position: relative;
+    width: 100%;
+    max-width: 760px;
+}
+
+.rv-doc-wrap--wide {
+    max-width: 1100px;
+}
+
+.rv-doc {
+    background: var(--raised);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-l);
+    padding: 32px 40px;
+    font-size: 16px;
+    line-height: 1.65;
+    overflow-wrap: break-word;
+    text-wrap: pretty;
+}
+
+.rv-doc > :first-child {
+    margin-top: 0;
+}
+
+.rv-doc h1 {
+    font-size: 28px;
+}
+
+.rv-doc h2 {
+    font-size: 22px;
+    margin-top: 32px;
+}
+
+.rv-doc h3 {
+    font-size: 18px;
+    margin-top: 24px;
+}
+
+.rv-doc img {
+    max-width: 100%;
+    border-radius: var(--radius-s);
+}
+
+.rv-doc code {
+    font: 0.88em var(--mono);
+    background: var(--editor);
+    padding: 1px 4px;
+    border-radius: 4px;
+}
+
+.rv-doc pre {
+    font: 13px/1.5 var(--mono);
+    background: var(--editor);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-m);
+    padding: 16px;
+    overflow-x: auto;
+}
+
+.rv-doc pre code {
+    background: none;
+    padding: 0;
+}
+
+.rv-doc blockquote {
+    margin: 16px 0;
+    padding: 0 16px;
+    border-left: 3px solid var(--border-strong);
+}
+
+.rv-doc hr {
+    border: 0;
+    border-top: 1px solid var(--border);
+    margin: 32px 0;
+}
+
+.rv-table {
+    overflow-x: auto;
+}
+
+.rv-doc table {
+    border-collapse: collapse;
+    font-size: 15px;
+}
+
+.rv-doc th,
+.rv-doc td {
+    border-bottom: 1px solid var(--border);
+    padding: 8px 12px;
+    text-align: left;
+    vertical-align: top;
+}
+
+.rv-front summary {
+    cursor: pointer;
+    color: var(--text-dim);
+    font: 500 12px var(--mono);
+}
+
+/* Plain text with line numbers drawn by CSS, so they never enter textContent or a selection. */
+.rv-text {
+    counter-reset: line;
+    padding: 16px 0;
+    background: var(--editor);
+    font: 13px/1.6 var(--mono);
+}
+
+.rv-line {
+    display: block;
+    position: relative;
+    min-height: 1.6em;
+    padding: 0 24px 0 64px;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.rv-line::before {
+    counter-increment: line;
+    content: counter(line);
+    position: absolute;
+    left: 0;
+    width: 48px;
+    text-align: right;
+    color: var(--text-dim);
+    user-select: none;
+}
+
+.rv-mark {
+    background: color-mix(in srgb, var(--accent-2) 22%, transparent);
+    color: var(--text);
+    border-bottom: 2px solid var(--accent-2);
+}
+
+.rv-mark--ghost {
+    background: var(--overlay);
+    border-bottom-color: var(--text-dim);
+}
+
+.rv-mark--end::after {
+    content: attr(data-n);
+    display: inline-block;
+    min-width: 18px;
+    height: 18px;
+    margin-left: 2px;
+    border-radius: 9px;
+    background: var(--accent-2);
+    color: var(--on-accent);
+    font: 700 11px/18px var(--mono);
+    text-align: center;
+    vertical-align: super;
+}
+
+.rv-mark--ghost.rv-mark--end::after {
+    background: var(--border-strong);
+    color: var(--text);
+}
+
+.rv-float {
+    position: absolute;
+    z-index: 5;
+    transform: translateX(-50%);
+    min-height: 44px;
+    padding: 8px 16px;
+    border: 0;
+    border-radius: var(--radius-m);
+    background: var(--accent);
+    color: var(--on-accent);
+    font-weight: 600;
+    cursor: pointer;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+}
+
+/* Notes */
+
+.rv-notes {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+
+.rv-note {
+    padding: 12px 0;
+    border-top: 1px solid var(--border);
+    font-size: 15px;
+}
+
+.rv-note p {
+    margin: 4px 0 0;
+}
+
+.rv-note-head {
+    font-size: 12px;
+    color: var(--text-dim);
+}
+
+.rv-note--user .rv-note-text {
+    color: var(--text);
+}
+
+.rv-note-pins {
+    list-style: none;
+    margin: 8px 0 0;
+    padding: 0;
+}
+
+.rv-note-pins li {
+    display: flex;
+    gap: 8px;
+    align-items: baseline;
+    margin: 4px 0;
+}
+
+.rv-note-pins .rv-num {
+    width: 20px;
+    height: 20px;
+    font-size: 11px;
+    line-height: 20px;
+    background: var(--border-strong);
+    color: var(--text);
+}
+
+.rv-box {
+    background: var(--editor);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-m);
+    padding: 12px 16px;
+    margin: 16px 0;
+}
+
+.rv-box .rv-eyebrow {
+    margin-bottom: 4px;
+}
+
+/* Review page */
+
+.rv-review-page {
+    display: flex;
+    flex-direction: column;
+    height: 100vh;
+}
+
+.rv-review {
+    flex: 1;
+    min-height: 0;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 420px;
+}
+
+.rv-scroll {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+}
+
+.rv-stage {
+    overflow: auto;
+    padding: 32px;
+    min-width: 0;
+    background: var(--editor);
+}
+
+.rv-panel {
+    display: flex;
+    flex-direction: column;
+    border-left: 1px solid var(--border);
+    background: var(--raised);
+    min-height: 0;
+}
+
+.rv-panel-body {
+    flex: 1;
+    overflow-y: auto;
+    padding: 24px 24px 32px;
+}
+
+.rv-panel h2 {
+    font-size: 24px;
+    margin: 8px 0;
+}
+
+.rv-panel-foot {
+    border-top: 1px solid var(--border);
+    padding: 16px 24px;
+    background: var(--raised);
+}
+
+.rv-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.rv-actions .rv-button {
+    flex: 1 1 auto;
+}
+
+.rv-nav {
+    display: flex;
+    justify-content: space-between;
+    margin-top: 8px;
+}
+
+.rv-progress {
+    flex: 1 1 240px;
+    display: flex;
+    gap: 4px;
+    min-width: 160px;
+}
+
+.rv-progress button {
+    flex: 1;
+    height: 24px;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    cursor: pointer;
+    position: relative;
+}
+
+.rv-progress button::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 9px;
+    height: 6px;
+    border-radius: 3px;
+    background: var(--overlay);
+}
+
+.rv-progress .is-approved::before,
+.rv-progress .is-chose::before {
+    background: var(--green);
+}
+
+.rv-progress .is-revise::before {
+    background: var(--red);
+}
+
+.rv-progress .is-skipped::before,
+.rv-progress .is-note::before {
+    background: var(--text-dim);
+}
+
+.rv-progress .is-end {
+    flex: 0.5;
+}
+
+.rv-progress .is-end::before {
+    background: var(--border-strong);
+}
+
+.rv-progress .is-current::before {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+}
+
+.rv-pinlist {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+
+.rv-pinlist li {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    align-items: center;
+    margin: 8px 0;
+}
+
+.rv-pinlist .rv-num {
+    border: 0;
+    cursor: pointer;
+    width: 32px;
+    height: 32px;
+    line-height: 32px;
+}
+
+.rv-pinlist input {
+    flex: 1 1 160px;
+    min-height: 44px;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-m);
+    padding: 8px 12px;
+    background: var(--overlay);
+    color: var(--text);
+}
+
+.rv-pin-meta {
+    flex-basis: 100%;
+    padding-left: 40px;
+    font-size: 13px;
+    color: var(--text-dim);
+}
+
+.rv-icon {
+    min-width: 44px;
+    min-height: 44px;
+    border: 0;
+    border-radius: var(--radius-m);
+    background: none;
+    color: var(--text-muted);
+    cursor: pointer;
+    font-size: 18px;
+}
+
+.rv-icon:hover {
+    color: var(--red);
+}
+
+textarea.rv-textarea {
+    display: block;
+    width: 100%;
+    min-height: 112px;
+    padding: 12px;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-m);
+    background: var(--overlay);
+    color: var(--text);
+    resize: vertical;
+}
+
+/* text-dim fails AA on the overlay tone, so placeholders there use the muted step. */
+input::placeholder,
+textarea::placeholder {
+    color: var(--text-muted);
+    opacity: 0.85;
+}
+
+input:focus-visible,
+textarea:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 0;
+    border-color: var(--accent);
+}
+
+.rv-check {
+    display: inline-flex;
+    gap: 8px;
+    align-items: center;
+    min-height: 44px;
+    font-size: 14px;
+    cursor: pointer;
+}
+
+.rv-check input {
+    accent-color: var(--accent);
+}
+
+.rv-options {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.rv-option {
+    text-align: left;
+    padding: 16px;
+    min-height: 44px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-m);
+    background: var(--raised);
+    color: var(--text-muted);
+    cursor: pointer;
+}
+
+.rv-option:hover {
+    border-color: var(--border-strong);
+}
+
+.rv-option.is-on {
+    border-color: var(--accent);
+    box-shadow: inset 0 0 0 1px var(--accent);
+    background: color-mix(in srgb, var(--accent) 10%, var(--raised));
+}
+
+.rv-option small {
+    display: block;
+    margin-top: 4px;
+    color: var(--text-dim);
+    font-size: 14px;
+}
+
+.rv-option .rv-chip {
+    margin-left: 8px;
+}
+
+.rv-decision {
+    max-width: 760px;
+    margin: 0 auto;
+}
+
+.rv-decision h2 {
+    font-size: 28px;
+    margin: 8px 0 16px;
+}
+
+.rv-example {
+    background: var(--raised);
+    border: 1px solid var(--border);
+    border-left: 3px solid var(--accent);
+    border-radius: var(--radius-m);
+    padding: 16px 20px;
+    margin: 16px 0;
+    font-size: 17px;
+    color: var(--text);
+    white-space: pre-wrap;
+}
+
+.rv-center {
+    max-width: 760px;
+    margin: 48px auto;
+    padding: 0 24px;
+}
+
+.rv-row {
+    display: flex;
+    justify-content: space-between;
+    gap: 16px;
+    width: 100%;
+    text-align: left;
+    padding: 16px;
+    margin-bottom: 8px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-m);
+    background: var(--raised);
+    cursor: pointer;
+}
+
+.rv-row:hover {
+    border-color: var(--border-strong);
+}
+
+.rv-row small {
+    display: block;
+    color: var(--text-dim);
+    font-size: 14px;
+}
+
+.rv-row .rv-verdict {
+    align-self: center;
+}
+
+.rv-send {
+    width: 100%;
+    min-height: 56px;
+    margin-top: 24px;
+    font-size: 17px;
+}
+
+/* Hub page */
+
+.rv-wrap {
+    max-width: 1280px;
+    margin: 0 auto;
+    padding: 0 24px 64px;
+}
+
+.rv-filters {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 24px 0 8px;
+}
+
+.rv-filter .rv-mono {
+    font-size: 12px;
+    color: var(--text-dim);
+}
+
+.rv-filter.is-on .rv-mono {
+    color: var(--text-muted);
+}
+
+.rv-section {
+    padding: 32px 0 16px;
+    border-bottom: 1px solid var(--border);
+}
+
+.rv-section h2 {
+    font-size: 20px;
+    margin: 0 0 4px;
+}
+
+.rv-section > p {
+    margin: 0 0 16px;
+    color: var(--text-dim);
+}
+
+.rv-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(232px, 1fr));
+    gap: 16px;
+    margin-top: 16px;
+}
+
+.rv-card {
+    display: flex;
+    flex-direction: column;
+    text-align: left;
+    padding: 0;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-l);
+    background: var(--raised);
+    cursor: pointer;
+    overflow: hidden;
+}
+
+.rv-card:hover {
+    border-color: var(--border-strong);
+}
+
+.rv-thumb {
+    position: relative;
+    height: 240px;
+    overflow: hidden;
+    background: var(--editor);
+    border-bottom: 1px solid var(--border);
+}
+
+.rv-thumb img,
+.rv-thumb video {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    object-position: top;
+}
+
+.rv-thumb iframe {
+    position: absolute;
+    top: 0;
+    left: 0;
+    border: 0;
+    transform-origin: 0 0;
+    pointer-events: none;
+    background: #fff;
+}
+
+.rv-thumb-doc {
+    padding: 16px;
+    height: 100%;
+}
+
+.rv-thumb-doc b {
+    display: block;
+    font-size: 17px;
+    margin-bottom: 8px;
+}
+
+.rv-thumb-doc p {
+    margin: 0;
+    font-size: 14px;
+    color: var(--text-muted);
+}
+
+.rv-thumb-text {
+    margin: 0;
+    padding: 16px;
+    height: 100%;
+    font: 12px/1.6 var(--mono);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    color: var(--text-muted);
+}
+
+.rv-thumb-icon {
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    padding: 16px;
+    text-align: center;
+}
+
+.rv-thumb-glyph {
+    display: grid;
+    place-items: center;
+    width: 72px;
+    height: 72px;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-l);
+    background: var(--raised);
+    color: var(--accent-2);
+    font: 600 28px/1 var(--mono);
+}
+
+.rv-thumb-glyph--pdf {
+    font-size: 18px;
+    letter-spacing: 0.06em;
+    color: var(--red);
+}
+
+.rv-thumb-caption {
+    font: 500 13px/1.4 var(--mono);
+    color: var(--text-muted);
+    overflow-wrap: anywhere;
+}
+
+.rv-card-body {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 12px 16px 16px;
+}
+
+.rv-card-body .rv-chip {
+    align-self: flex-start;
+}
+
+.rv-decisions {
+    display: grid;
+    gap: 16px;
+    margin-top: 16px;
+}
+
+.rv-decision-card {
+    border: 1px solid var(--border);
+    border-radius: var(--radius-l);
+    background: var(--raised);
+    padding: 20px 24px;
+}
+
+.rv-decision-card h3 {
+    margin: 0;
+    font-size: 18px;
+}
+
+.rv-headrow {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 16px;
+}
+
+.rv-decision-card .rv-option {
+    cursor: default;
+}
+
+.rv-decision-card .rv-option:hover {
+    border-color: var(--border);
+}
+
+.rv-decision-card .rv-option.is-on {
+    border-color: var(--green);
+    box-shadow: inset 0 0 0 1px var(--green);
+    background: color-mix(in srgb, var(--green) 8%, var(--raised));
+}
+
+.rv-scrim {
+    position: fixed;
+    inset: 0;
+    z-index: 40;
+    background: rgba(0, 0, 0, 0.6);
+}
+
+/* The drawer sits on the raised tone with a strong edge: labels in text-dim fail AA on the overlay tone. */
+.rv-drawer {
+    position: fixed;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 50;
+    display: flex;
+    flex-direction: column;
+    width: min(1100px, 100vw);
+    background: var(--raised);
+    border-left: 1px solid var(--border-strong);
+    box-shadow: 0 30px 80px -20px rgba(0, 0, 0, 0.65);
+    animation: rv-slide 0.18s ease-out;
+}
+
+@keyframes rv-slide {
+    from {
+        transform: translateX(32px);
+        opacity: 0;
+    }
+}
+
+.rv-drawer-head {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    padding: 16px 24px;
+    border-bottom: 1px solid var(--border);
+}
+
+.rv-drawer-head h2 {
+    margin: 4px 0 0;
+    font-size: 22px;
+}
+
+.rv-drawer-head .rv-button {
+    margin-left: auto;
+}
+
+.rv-drawer-body {
+    flex: 1;
+    overflow-y: auto;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 360px;
+    gap: 32px;
+    padding: 24px;
+}
+
+.rv-drawer-view {
+    align-self: start;
+    min-width: 0;
+    padding: 16px;
+    border-radius: var(--radius-l);
+    background: var(--editor);
+}
+
+.rv-drawer-side > :first-child {
+    margin-top: 0;
+}
+
+.rv-meta {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 4px 16px;
+    margin: 0;
+    font-size: 14px;
+}
+
+.rv-meta dt {
+    font-family: var(--mono);
+    color: var(--text-dim);
+}
+
+.rv-meta dd {
+    margin: 0;
+    overflow-wrap: anywhere;
+}
+
+.rv-links {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.rv-links button,
+.rv-link-missing {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    min-height: 44px;
+    padding: 8px 12px;
+    text-align: left;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-m);
+    background: transparent;
+    color: var(--text);
+}
+
+.rv-links button {
+    cursor: pointer;
+}
+
+.rv-links button:hover {
+    border-color: var(--accent);
+}
+
+.rv-links small {
+    color: var(--text-dim);
+}
+
+.rv-link-missing {
+    border-style: dashed;
+    color: var(--text-dim);
+}
+
+.rv-versions button.is-on {
+    border-color: var(--accent);
+    background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+
+.rv-version-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px 16px;
+    width: 100%;
+    margin-bottom: 16px;
+    padding: 8px 8px 8px 16px;
+    border: 1px solid var(--accent-2);
+    border-radius: var(--radius-m);
+    background: color-mix(in srgb, var(--accent-2) 10%, var(--raised));
+    color: var(--text);
+    font-size: 14px;
+}
+
+.rv-spec {
+    font-size: 15px;
+    overflow-wrap: break-word;
+}
+
+.rv-spec > :first-child {
+    margin-top: 0;
+}
+
+.rv-spec > :last-child {
+    margin-bottom: 0;
+}
+
+.rv-thumb-doc .rv-eyebrow {
+    display: block;
+    margin-bottom: 8px;
+    color: var(--accent-2);
+}
+
+/* Header view switch, read-only banner */
+
+.rv-segment {
+    display: inline-flex;
+    padding: 3px;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-m);
+}
+
+.rv-segment button {
+    min-height: 38px;
+    padding: 6px 16px;
+    border: 0;
+    border-radius: var(--radius-s);
+    background: transparent;
+    color: var(--text-muted);
+    cursor: pointer;
+    font-weight: 500;
+}
+
+.rv-segment button:hover {
+    color: var(--accent);
+}
+
+.rv-segment button.is-on {
+    background: var(--overlay);
+    color: var(--text);
+}
+
+.rv-banner {
+    margin: 0;
+    padding: 8px 24px;
+    border-bottom: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--text-dim);
+    font-size: 13px;
+}
+
+/* Decision artifacts */
+
+.rv-decision-card.has-artifact {
+    display: grid;
+    grid-template-columns: 220px minmax(0, 1fr);
+    gap: 24px;
+}
+
+.rv-decision-thumb {
+    align-self: start;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-m);
+    overflow: hidden;
+    cursor: pointer;
+}
+
+.rv-decision-thumb:hover {
+    border-color: var(--accent);
+}
+
+.rv-decision-thumb .rv-thumb {
+    border-bottom: 0;
+}
+
+.rv-decision.has-artifact {
+    max-width: 1100px;
+}
+
+.rv-decision-artifact {
+    margin: 16px 0;
+}
+
+/* Variant cards: options carrying an artifact of their own, side by side until the column gets narrow */
+
+.rv-decision.has-option-cards {
+    max-width: none;
+}
+
+.rv-options--cards {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+    gap: 16px;
+    margin-top: 12px;
+}
+
+.rv-options--cards .rv-option {
+    min-width: 0;
+}
+
+.rv-option-card {
+    cursor: default;
+}
+
+.rv-option-card > .rv-button {
+    margin-top: 12px;
+}
+
+.rv-option-artifact {
+    position: relative;
+    max-height: 560px;
+    margin-top: 12px;
+    overflow: hidden;
+    border-radius: var(--radius-m);
+}
+
+.rv-option-artifact .rv-thumb {
+    border: 1px solid var(--border);
+    border-radius: var(--radius-m);
+}
+
+.rv-option-open {
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    border-radius: var(--radius-m);
+    cursor: zoom-in;
+}
+
+.rv-option-open:hover,
+.rv-option-open:focus-visible {
+    box-shadow: inset 0 0 0 2px var(--accent);
+}
+
+/* Flow view: node cards over one SVG edge layer, on a dotted editor surface */
+
+.rv-flow {
+    padding-top: 16px;
+}
+
+.rv-flow-tools {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+    margin-bottom: 8px;
+}
+
+.rv-flow-tools .rv-button {
+    min-width: 44px;
+    padding: 8px 12px;
+}
+
+.rv-flow-zoom {
+    min-width: 48px;
+    text-align: center;
+    font-size: 13px;
+}
+
+.rv-flow-viewport {
+    position: relative;
+    height: max(360px, calc(100dvh - 240px));
+    overflow: auto;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-l);
+    background-color: var(--editor);
+    background-image: radial-gradient(var(--border) 1px, transparent 1.5px);
+    background-size: 20px 20px;
+    background-attachment: local;
+    cursor: grab;
+    overscroll-behavior: contain;
+}
+
+.rv-flow-viewport.is-panning {
+    cursor: grabbing;
+    user-select: none;
+}
+
+.rv-flow-sizer {
+    position: relative;
+}
+
+.rv-flow-canvas {
+    position: absolute;
+    top: 0;
+    left: 0;
+    transform-origin: 0 0;
+}
+
+.rv-flow-edges {
+    position: absolute;
+    top: 0;
+    left: 0;
+    overflow: visible;
+    pointer-events: none;
+}
+
+.rv-arrow path {
+    fill: var(--text-muted);
+}
+
+.rv-arrow--hot path {
+    fill: var(--accent);
+}
+
+.rv-flow-edge {
+    fill: none;
+    stroke: var(--text-muted);
+    stroke-width: 1.5;
+    opacity: 0.7;
+    marker-end: url(#rv-arrow);
+}
+
+.rv-flow-edge.is-missing {
+    stroke-dasharray: 4 4;
+    marker-end: none;
+}
+
+.rv-flow-edge.is-hot {
+    stroke: var(--accent);
+    stroke-width: 2;
+    opacity: 1;
+}
+
+.rv-flow-edge.is-hot:not(.is-missing) {
+    marker-end: url(#rv-arrow-hot);
+}
+
+.rv-flow-label {
+    position: absolute;
+    z-index: 1;
+    transform: translate(-50%, -50%);
+    max-width: 112px;
+    padding: 2px 6px;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-s);
+    background: var(--raised);
+    color: var(--text-muted);
+    font: 500 11px/1.4 var(--mono);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    pointer-events: none;
+}
+
+.rv-flow-label.is-hot {
+    border-color: var(--accent);
+    color: var(--text);
+}
+
+.rv-flow-label--missing {
+    transform: translateY(-50%);
+    border-style: dashed;
+    color: var(--text-dim);
+    pointer-events: auto;
+    cursor: help;
+}
+
+.rv-flow-heading {
+    position: absolute;
+    margin: 0;
+}
+
+.rv-flow-node {
+    position: absolute;
+    z-index: 2;
+    display: flex;
+    flex-direction: column;
+    width: 200px;
+    height: 240px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-l);
+    background: var(--raised);
+    overflow: hidden;
+    cursor: pointer;
+}
+
+.rv-flow-node:hover {
+    box-shadow: 0 0 0 1px var(--accent);
+}
+
+.rv-flow-node--review {
+    border-color: var(--accent);
+}
+
+.rv-flow-node--redo {
+    border-color: var(--accent-2);
+}
+
+.rv-flow-node--approved {
+    border-color: var(--green);
+}
+
+.rv-flow-node--archived {
+    opacity: 0.6;
+}
+
+.rv-flow-thumb {
+    flex: none;
+    display: flex;
+    justify-content: center;
+    height: 150px;
+    overflow: hidden;
+    background: var(--editor);
+    border-bottom: 1px solid var(--border);
+}
+
+.rv-flow-thumb .rv-thumb {
+    flex: 1;
+    height: 100%;
+    border-bottom: 0;
+}
+
+.rv-flow-node.is-portrait .rv-flow-thumb .rv-thumb {
+    flex: none;
+    width: 84px;
+    border-left: 1px solid var(--border);
+    border-right: 1px solid var(--border);
+}
+
+.rv-flow-thumb .rv-thumb-doc,
+.rv-flow-thumb .rv-thumb-text,
+.rv-flow-thumb .rv-thumb-icon {
+    padding: 10px 12px;
+}
+
+.rv-flow-thumb .rv-thumb-doc b {
+    font-size: 14px;
+}
+
+.rv-flow-thumb .rv-thumb-doc p,
+.rv-flow-thumb .rv-thumb-text {
+    font-size: 11px;
+}
+
+.rv-flow-thumb .rv-thumb-glyph {
+    width: 56px;
+    height: 56px;
+    font-size: 22px;
+}
+
+.rv-flow-body {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+    padding: 8px 12px 10px;
+}
+
+.rv-flow-body .rv-eyebrow {
+    font-size: 10px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.rv-flow-body b {
+    font-size: 14px;
+    line-height: 1.3;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.rv-flow-body .rv-chip {
+    align-self: flex-start;
+    padding: 4px 6px;
+    font-size: 10px;
+}
+
+@media (max-width: 900px) {
+    .rv-review-page {
+        display: block;
+        height: auto;
+    }
+
+    .rv-review {
+        display: block;
+    }
+
+    .rv-stage {
+        padding: 16px;
+    }
+
+    .rv-panel {
+        border-left: 0;
+        border-top: 1px solid var(--border);
+    }
+
+    .rv-panel-foot {
+        position: sticky;
+        bottom: 0;
+    }
+
+    .rv-drawer-body {
+        grid-template-columns: 1fr;
+    }
+
+    .rv-decision-card.has-artifact {
+        grid-template-columns: 1fr;
+    }
+
+    .rv-doc {
+        padding: 20px;
+    }
+}
+
+@media (max-width: 480px) {
+    .rv-header {
+        padding: 12px 16px;
+    }
+
+    .rv-wrap {
+        padding: 0 16px 48px;
+    }
+
+    .rv-header-end {
+        margin-left: 0;
+    }
+
+    .rv-banner {
+        padding: 8px 16px;
+    }
+
+    .rv-line {
+        padding-left: 48px;
+        padding-right: 12px;
+    }
+
+    .rv-line::before {
+        width: 36px;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+        animation: none !important;
+        transition: none !important;
+        scroll-behavior: auto !important;
+    }
+}
+`;
+var init_app = () => {};
+
+// src/review-ui.ts
+var HTML_TYPE = "text/html; charset=utf-8", REVIEW_UI_ASSETS;
+var init_review_ui = __esm(() => {
+  init_hub();
+  init_review();
+  init_common();
+  init_app();
+  REVIEW_UI_ASSETS = new Map([
+    [
+      "/",
+      {
+        body: hub_default,
+        type: HTML_TYPE
+      }
+    ],
+    [
+      "/review",
+      {
+        body: review_default,
+        type: HTML_TYPE
+      }
+    ],
+    [
+      "/ui/common.js",
+      {
+        body: common_default,
+        type: "text/javascript; charset=utf-8"
+      }
+    ],
+    [
+      "/ui/app.css",
+      {
+        body: app_default,
+        type: "text/css; charset=utf-8"
+      }
+    ],
+    [
+      "/data.js",
+      {
+        body: "",
+        type: "text/javascript; charset=utf-8"
+      }
+    ]
+  ]);
+});
+
+// src/review-server.ts
+import { createReadStream, readFileSync as readFileSync11, realpathSync as realpathSync2, statSync as statSync7, writeFileSync as writeFileSync3 } from "node:fs";
+import { createServer } from "node:http";
+import { basename as basename7, extname, join as join15, relative as relative3, resolve as resolve2, sep } from "node:path";
+async function startReviewServer(opts) {
+  const root = resolve2(opts.root);
+  const store = new ReviewStore(root);
+  store.read();
+  const context = {
+    store,
+    realRoot: realpathSync2(root),
+    port: 0
+  };
+  const server = createServer((request, response) => {
+    handle(context, request, response).catch((error) => fail(response, error));
+  });
+  context.port = await bind(server, opts.port);
+  const url = `http://${HOST}:${context.port}/`;
+  const infoPath = serverInfoPath(root);
+  const info = {
+    pid: process.pid,
+    port: context.port,
+    url,
+    root,
+    startedAt: store.timestamp()
+  };
+  writeFileSync3(infoPath, JSON.stringify(info, null, 2) + `
+`, "utf8");
+  return {
+    url,
+    port: context.port,
+    close: async () => {
+      unlinkIfPresent(infoPath);
+      await new Promise((done, reject) => {
+        server.close((error) => error === undefined ? done() : reject(error));
+        server.closeAllConnections();
+      });
+    }
+  };
+}
+function readServerInfo(root) {
+  let raw;
+  try {
+    raw = readFileSync11(serverInfoPath(resolve2(root)), "utf8");
+  } catch (error) {
+    if (isErrno2(error, "ENOENT")) {
+      return;
+    }
+    throw error;
+  }
+  const info = JSON.parse(raw);
+  return isAlive(info.pid) ? info : undefined;
+}
+function serverInfoPath(root) {
+  return join15(new ReviewStore(root).dir, "server.json");
+}
+async function bind(server, port) {
+  if (port !== undefined) {
+    if (!await listen(server, port)) {
+      throw new ReviewError(`port ${port} is in use`);
+    }
+    return boundPort(server);
+  }
+  for (let candidate = FIRST_PORT;candidate <= LAST_PORT; candidate++) {
+    if (await listen(server, candidate)) {
+      return boundPort(server);
+    }
+  }
+  throw new ReviewError(`no free port in ${FIRST_PORT}..${LAST_PORT}`);
+}
+function listen(server, port) {
+  return new Promise((done, reject) => {
+    const onError = (error) => {
+      server.off("listening", onListening);
+      if (isErrno2(error, "EADDRINUSE")) {
+        done(false);
+        return;
+      }
+      reject(error);
+    };
+    const onListening = () => {
+      server.off("error", onError);
+      done(true);
+    };
+    server.once("error", onError);
+    server.once("listening", onListening);
+    server.listen(port, HOST);
+  });
+}
+function boundPort(server) {
+  const address = server.address();
+  if (address === null || typeof address === "string") {
+    throw new Error("the review server is not bound to a TCP port");
+  }
+  return address.port;
+}
+async function handle(context, request, response) {
+  response.setHeader("Cache-Control", "no-store");
+  response.setHeader("X-Content-Type-Options", "nosniff");
+  const host = request.headers.host;
+  if (host !== `${HOST}:${context.port}` && host !== `localhost:${context.port}`) {
+    sendJson(response, 403, { error: "the review hub answers only on 127.0.0.1" });
+    return;
+  }
+  const path = (request.url ?? "/").split("?")[0] ?? "/";
+  const method = request.method ?? "GET";
+  const asset = REVIEW_UI_ASSETS.get(path);
+  if (asset !== undefined) {
+    allow(method, ["GET"]);
+    response.writeHead(200, { "Content-Type": asset.type });
+    response.end(asset.body);
+    return;
+  }
+  if (path.startsWith("/files/")) {
+    allow(method, ["GET", "HEAD"]);
+    serveFile(context, path.slice("/files/".length), request, response);
+    return;
+  }
+  switch (path) {
+    case "/api/hub":
+      allow(method, ["GET"]);
+      sendJson(response, 200, hubState(context));
+      return;
+    case "/api/draft":
+      allow(method, ["POST"]);
+      saveDraft(context.store, await readJson(request));
+      sendJson(response, 200, { ok: true });
+      return;
+    case "/api/answer":
+      allow(method, ["POST"]);
+      submitAnswer(context, await readJson(request));
+      sendJson(response, 200, { ok: true });
+      return;
+    case "/api/round":
+      allow(method, ["POST"]);
+      await readJson(request);
+      sendJson(response, 200, sendRound(context.store));
+      return;
+  }
+  throw new HttpError(404, "not found");
+}
+function allow(method, allowed) {
+  if (!allowed.includes(method)) {
+    throw new HttpError(405, `method ${method} is not allowed here`);
+  }
+}
+function hubState(context) {
+  const { store } = context;
+  const hub = store.read();
+  const withPages = (entity) => {
+    const pages = pdfPagesOf(context, entity);
+    return pages === undefined ? entity : { ...entity, pages };
+  };
+  return {
+    rev: revision(store),
+    hub: {
+      ...hub,
+      items: hub.items.map(withPages),
+      decisions: hub.decisions.map(withPages)
+    },
+    draft: store.readDraft(),
+    root: basename7(store.root)
+  };
+}
+function revision(store) {
+  return [store.hubPath, store.eventsPath, store.draftPath].map((path) => {
+    const stats = statSync7(path, { throwIfNoEntry: false });
+    return stats === undefined ? "0" : `${Math.trunc(stats.mtimeMs).toString(36)}.${stats.size.toString(36)}`;
+  }).join("-");
+}
+function saveDraft(store, body) {
+  const fields = object3(body);
+  const target = parseOneOf(fields.target, TARGETS, "target");
+  const id = parseId(fields.id, "id");
+  const draft = {
+    note: optionalString(fields.note, "note") ?? "",
+    pins: fields.pins === undefined ? [] : parsePins(fields.pins, "pins"),
+    option: fields.option === null ? null : optionalString(fields.option, "option") ?? null
+  };
+  const empty = draft.note === "" && draft.pins.length === 0 && draft.option === null;
+  if (!empty) {
+    const hub = store.read();
+    const entities = target === "item" ? hub.items : hub.decisions;
+    if (!entities.some((entity) => entity.id === id)) {
+      throw new ReviewError(`unknown ${target} "${id}"`);
+    }
+  }
+  store.writeDraft(`${target}:${id}`, empty ? null : draft);
+}
+function submitAnswer(context, body) {
+  const fields = object3(body);
+  answer(context.store, {
+    target: parseOneOf(fields.target, TARGETS, "target"),
+    id: parseId(fields.id, "id"),
+    verdict: parseOneOf(fields.verdict, VERDICTS, "verdict"),
+    note: optionalString(fields.note, "note"),
+    pins: fields.pins === undefined ? undefined : parsePins(fields.pins, "pins"),
+    option: fields.option === null ? undefined : optionalString(fields.option, "option")
+  }, (artifact) => pdfPagesOf(context, artifact));
+}
+function pdfPagesOf(context, artifact) {
+  if (artifact.kind !== "pdf" || artifact.src === undefined) {
+    return;
+  }
+  let file;
+  try {
+    file = realFile(context.realRoot, join15(context.realRoot, ...artifact.src.split("/")));
+  } catch (error) {
+    if (error instanceof HttpError) {
+      return;
+    }
+    throw error;
+  }
+  return pdfPages(file);
+}
+function object3(value) {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new ReviewError("request body must be a JSON object");
+  }
+  return value;
+}
+function optionalString(value, path) {
+  if (value !== undefined && typeof value !== "string") {
+    throw new ReviewError(`${path} must be a string`);
+  }
+  return value;
+}
+async function readJson(request) {
+  if (!(request.headers["content-type"] ?? "").startsWith("application/json")) {
+    request.resume();
+    throw new HttpError(415, "Content-Type must be application/json");
+  }
+  const raw = await readBody(request);
+  if (raw.trim() === "") {
+    return;
+  }
+  try {
+    return JSON.parse(raw);
+  } catch (error) {
+    if (error instanceof SyntaxError) {
+      throw new HttpError(400, "request body is not valid JSON");
+    }
+    throw error;
+  }
+}
+function readBody(request) {
+  return new Promise((done, reject) => {
+    const tooLarge = () => {
+      request.removeAllListeners("data");
+      request.resume();
+      reject(new HttpError(413, `request body exceeds ${MAX_BODY_BYTES} bytes`));
+    };
+    if (Number(request.headers["content-length"]) > MAX_BODY_BYTES) {
+      tooLarge();
+      return;
+    }
+    const chunks = [];
+    let size = 0;
+    request.on("data", (chunk) => {
+      size += chunk.length;
+      if (size > MAX_BODY_BYTES) {
+        tooLarge();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    request.on("end", () => done(Buffer.concat(chunks).toString("utf8")));
+    request.on("error", reject);
+  });
+}
+function serveFile(context, encoded, request, response) {
+  const segments = encoded.split("/").map((segment) => {
+    try {
+      return decodeURIComponent(segment);
+    } catch (error) {
+      if (error instanceof URIError) {
+        throw new HttpError(400, "malformed percent-encoding in path");
+      }
+      throw error;
+    }
+  });
+  if (isRefusedPath(segments)) {
+    throw new HttpError(404, "not found");
+  }
+  const file = realFile(context.realRoot, join15(context.realRoot, ...segments));
+  const size = statSync7(file).size;
+  const range = parseRange(request.headers.range, size);
+  if (range === "unsatisfiable") {
+    response.writeHead(416, { "Content-Range": `bytes */${size}` });
+    response.end();
+    return;
+  }
+  const headers = {
+    "Content-Type": CONTENT_TYPES[extname(file).toLowerCase()] ?? "application/octet-stream",
+    "Accept-Ranges": "bytes"
+  };
+  const { start, end } = range ?? { start: 0, end: size - 1 };
+  headers["Content-Length"] = size === 0 ? 0 : end - start + 1;
+  if (range !== undefined) {
+    headers["Content-Range"] = `bytes ${start}-${end}/${size}`;
+  }
+  response.writeHead(range === undefined ? 200 : 206, headers);
+  if (request.method === "HEAD" || size === 0) {
+    response.end();
+    return;
+  }
+  const stream = createReadStream(file, { start, end });
+  stream.on("error", () => response.destroy());
+  response.on("close", () => stream.destroy());
+  stream.pipe(response);
+}
+function realFile(realRoot, path) {
+  let real;
+  try {
+    real = realpathSync2(path);
+  } catch (error) {
+    if (isErrno2(error, "ENOENT") || isErrno2(error, "ENOTDIR")) {
+      throw new HttpError(404, "not found");
+    }
+    throw error;
+  }
+  const inside = real.startsWith(realRoot + sep) && !isRefusedPath(relative3(realRoot, real).split(sep));
+  if (!inside || !statSync7(real).isFile()) {
+    throw new HttpError(404, "not found");
+  }
+  return real;
+}
+function parseRange(header, size) {
+  const match = header === undefined ? null : /^bytes=(\d*)-(\d*)$/.exec(header.trim());
+  if (match === null) {
+    return;
+  }
+  const [, first = "", last = ""] = match;
+  if (first === "" && last === "") {
+    return;
+  }
+  if (first === "") {
+    const suffix = Number(last);
+    return suffix === 0 || size === 0 ? "unsatisfiable" : { start: Math.max(0, size - suffix), end: size - 1 };
+  }
+  const start = Number(first);
+  const end = last === "" ? Number.POSITIVE_INFINITY : Number(last);
+  if (end < start) {
+    return;
+  }
+  return start >= size ? "unsatisfiable" : { start, end: Math.min(end, size - 1) };
+}
+function sendJson(response, status, body) {
+  const payload = JSON.stringify(body);
+  response.writeHead(status, {
+    "Content-Type": "application/json; charset=utf-8",
+    "Content-Length": Buffer.byteLength(payload)
+  });
+  response.end(payload);
+}
+function fail(response, error) {
+  if (response.headersSent) {
+    response.destroy();
+    return;
+  }
+  if (error instanceof HttpError) {
+    sendJson(response, error.status, { error: error.message });
+    return;
+  }
+  if (error instanceof ReviewError) {
+    sendJson(response, 400, { error: error.message });
+    return;
+  }
+  console.error(error instanceof Error ? error.stack : error);
+  sendJson(response, 500, { error: "internal error" });
+}
+var HOST = "127.0.0.1", FIRST_PORT = 8766, LAST_PORT = 8799, MAX_BODY_BYTES, CONTENT_TYPES, HttpError;
+var init_review_server = __esm(() => {
+  init_review_hub();
+  init_review_model();
+  init_review_pdf();
+  init_review_store();
+  init_review_ui();
+  MAX_BODY_BYTES = 256 * 1024;
+  CONTENT_TYPES = {
+    ".html": "text/html; charset=utf-8",
+    ".htm": "text/html; charset=utf-8",
+    ".css": "text/css; charset=utf-8",
+    ".js": "text/javascript; charset=utf-8",
+    ".mjs": "text/javascript; charset=utf-8",
+    ".json": "application/json; charset=utf-8",
+    ".md": "text/markdown; charset=utf-8",
+    ".markdown": "text/markdown; charset=utf-8",
+    ".txt": "text/plain; charset=utf-8",
+    ".fountain": "text/plain; charset=utf-8",
+    ".srt": "text/plain; charset=utf-8",
+    ".vtt": "text/vtt; charset=utf-8",
+    ".csv": "text/csv; charset=utf-8",
+    ".yaml": "text/plain; charset=utf-8",
+    ".yml": "text/plain; charset=utf-8",
+    ".log": "text/plain; charset=utf-8",
+    ".svg": "image/svg+xml",
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".webp": "image/webp",
+    ".gif": "image/gif",
+    ".avif": "image/avif",
+    ".ico": "image/x-icon",
+    ".mp4": "video/mp4",
+    ".webm": "video/webm",
+    ".mov": "video/quicktime",
+    ".m4v": "video/x-m4v",
+    ".mp3": "audio/mpeg",
+    ".wav": "audio/wav",
+    ".m4a": "audio/mp4",
+    ".ogg": "audio/ogg",
+    ".aac": "audio/aac",
+    ".flac": "audio/flac",
+    ".woff": "font/woff",
+    ".woff2": "font/woff2",
+    ".ttf": "font/ttf",
+    ".otf": "font/otf",
+    ".pdf": "application/pdf"
+  };
+  HttpError = class HttpError extends Error {
+    status;
+    constructor(status, message) {
+      super(message);
+      this.status = status;
+    }
+  };
+});
+
+// src/review-export.ts
+import {
+  copyFileSync,
+  mkdirSync as mkdirSync6,
+  readdirSync as readdirSync6,
+  readFileSync as readFileSync12,
+  realpathSync as realpathSync3,
+  rmdirSync,
+  rmSync as rmSync2,
+  statSync as statSync8,
+  writeFileSync as writeFileSync4
+} from "node:fs";
+import { basename as basename8, dirname as dirname4, join as join16, posix, relative as relative4, resolve as resolve3, sep as sep2 } from "node:path";
+function exportReview(store, out, opts) {
+  const hub = store.read();
+  const realRoot = realpathSync3(store.root);
+  const realOut = realTarget(resolve3(out));
+  assertOutLocation(realRoot, realOut, out);
+  const shown = filterHub(hub, opts.statuses ?? ITEM_STATUSES.filter((status) => status !== "archived"));
+  const collection = {
+    realRoot,
+    realOut,
+    files: new Map,
+    skipped: []
+  };
+  const texts = {};
+  for (const item of shown.items) {
+    collectItem(collection, item, texts);
+  }
+  for (const decision of shown.decisions) {
+    collectArtifact(collection, `decision ${decision.id}`, decision, texts);
+    for (const option of decision.options) {
+      collectArtifact(collection, `decision ${decision.id} option ${option.label}`, option, texts);
+    }
+  }
+  const exportedAt = store.timestamp();
+  const data = JSON.stringify({ hub: shown, root: basename8(realRoot), exportedAt, texts }).replace(/<\/script/gi, "<\\/script").replace(/\u2028/g, "\\u2028").replace(/\u2029/g, "\\u2029");
+  const { mark } = prepareOut(realOut, out, opts.force === true);
+  let bytes = 0;
+  const written = [];
+  const write = (path, content) => {
+    mkdirSync6(dirname4(join16(realOut, path)), { recursive: true });
+    writeFileSync4(join16(realOut, path), content, "utf8");
+    bytes += Buffer.byteLength(content);
+    written.push(path);
+  };
+  for (const [path, key] of UI_FILES) {
+    write(path, uiAsset(key));
+  }
+  write("data.js", `window.REVIEW_STATIC = ${data};
+`);
+  write(".nojekyll", "");
+  for (const [path, real] of collection.files) {
+    const target = join16(realOut, "files", ...path.split("/"));
+    mkdirSync6(dirname4(target), { recursive: true });
+    copyFileSync(real, target);
+    bytes += statSync8(target).size;
+    written.push(`files/${path}`);
+  }
+  if (mark) {
+    write(EXPORT_MARKER, [exportedAt, ...written].join(`
+`) + `
+`);
+  }
+  return {
+    items: shown.items.length,
+    decisions: shown.decisions.length,
+    files: collection.files.size,
+    bytes,
+    skipped: collection.skipped
+  };
+}
+function filterHub(hub, statuses) {
+  const items = hub.items.filter((item) => statuses.includes(item.status));
+  const used = new Set([...items, ...hub.decisions].map((entry) => entry.group));
+  return {
+    ...hub,
+    groups: hub.groups.filter((group) => used.has(group.id)),
+    items
+  };
+}
+function collectItem(collection, item, texts) {
+  const from = `item ${item.id}`;
+  collectArtifact(collection, from, item, texts);
+  for (const version of item.versions ?? []) {
+    const kind = kindForPath(version.src) ?? item.kind;
+    collectArtifact(collection, `${from} version ${version.label}`, { kind, src: version.src }, texts);
+  }
+}
+function collectArtifact(collection, from, artifact, texts) {
+  if (artifact.still !== undefined) {
+    include(collection, from, artifact.still, artifact.still);
+  }
+  const { src, kind } = artifact;
+  if (src === undefined || kind === undefined) {
+    return;
+  }
+  const real = include(collection, from, src, src);
+  if (real === undefined) {
+    return;
+  }
+  switch (kind) {
+    case "html":
+      collectHtml(collection, src, readFileSync12(real, "utf8"));
+      return;
+    case "markdown": {
+      const content = readFileSync12(real, "utf8");
+      texts[src] = content;
+      for (const ref of matches2(content, MARKDOWN_IMAGE, MARKDOWN_IMG_TAG)) {
+        includeReference(collection, src, ref);
+      }
+      return;
+    }
+    case "text":
+      texts[src] = readFileSync12(real, "utf8");
+      return;
+    case "image":
+    case "video":
+    case "audio":
+    case "pdf":
+      return;
+  }
+}
+function collectHtml(collection, from, html) {
+  const refs = [
+    ...matches2(html, HTML_ATTRIBUTE),
+    ...matches2(html, HTML_SRCSET).flatMap(srcsetUrls),
+    ...matches2(html, HTML_STYLE_BLOCK, HTML_STYLE_ATTRIBUTE).flatMap(cssReferences)
+  ];
+  for (const ref of refs) {
+    const resolved = includeReference(collection, from, ref);
+    if (resolved !== undefined && resolved.path.toLowerCase().endsWith(".css")) {
+      for (const cssRef of cssReferences(readFileSync12(resolved.real, "utf8"))) {
+        includeReference(collection, resolved.path, cssRef);
+      }
+    }
+  }
+}
+function cssReferences(css) {
+  return matches2(css, CSS_URL, CSS_IMPORT);
+}
+function srcsetUrls(srcset) {
+  return srcset.split(",").map((candidate) => candidate.trim().split(/\s+/)[0] ?? "").filter((url) => url !== "");
+}
+function matches2(text, ...patterns) {
+  return patterns.flatMap((pattern) => [...text.matchAll(pattern)].map((match) => match.slice(1).find((group) => group !== undefined) ?? "").filter((value) => value.trim() !== ""));
+}
+function includeReference(collection, from, ref) {
+  const trimmed = ref.trim();
+  if (SCHEME.test(trimmed) || trimmed.startsWith("/") || trimmed.startsWith("#")) {
+    return;
+  }
+  const bare = trimmed.replace(/[?#].*$/s, "");
+  if (bare === "") {
+    return;
+  }
+  let decoded;
+  try {
+    decoded = decodeURIComponent(bare);
+  } catch (error) {
+    if (error instanceof URIError) {
+      collection.skipped.push({ from, ref, reason: "malformed percent-encoding" });
+      return;
+    }
+    throw error;
+  }
+  const path = posix.normalize(posix.join(posix.dirname(from), decoded)).replace(/\/+$/, "");
+  const real = include(collection, from, ref, path);
+  return real === undefined ? undefined : { path, real };
+}
+function include(collection, from, ref, path) {
+  const skip = (reason) => {
+    collection.skipped.push({ from, ref, reason });
+    return;
+  };
+  const known = collection.files.get(path);
+  if (known !== undefined) {
+    return known;
+  }
+  const segments = path.split("/");
+  if (segments[0] === "..") {
+    return skip("outside the project");
+  }
+  if (path === "" || path === ".") {
+    return skip("not a file");
+  }
+  if (isRefusedPath(segments)) {
+    return skip("refused path");
+  }
+  let real;
+  try {
+    real = realpathSync3(join16(collection.realRoot, ...segments));
+  } catch (error) {
+    if (isErrno2(error, "ENOENT") || isErrno2(error, "ENOTDIR")) {
+      return skip("missing");
+    }
+    throw error;
+  }
+  if (!real.startsWith(collection.realRoot + sep2)) {
+    return skip("outside the project");
+  }
+  if (isRefusedPath(relative4(collection.realRoot, real).split(sep2))) {
+    return skip("refused path");
+  }
+  if (real === collection.realOut || real.startsWith(collection.realOut + sep2)) {
+    return skip("inside the export");
+  }
+  if (!statSync8(real).isFile()) {
+    return skip("not a file");
+  }
+  collection.files.set(path, real);
+  return real;
+}
+function realTarget(path) {
+  const missing = [];
+  let current = path;
+  for (;; ) {
+    try {
+      return join16(realpathSync3(current), ...missing);
+    } catch (error) {
+      if (!isErrno2(error, "ENOENT")) {
+        throw error;
+      }
+    }
+    missing.unshift(basename8(current));
+    current = dirname4(current);
+  }
+}
+function assertOutLocation(realRoot, realOut, out) {
+  if (realRoot === realOut || realRoot.startsWith(realOut + sep2)) {
+    throw new ReviewError(`${out} is the project root or contains it; export into a folder of its own`);
+  }
+  const reviewDir = join16(realRoot, ".ac", "review");
+  if (realOut === reviewDir || realOut.startsWith(reviewDir + sep2)) {
+    throw new ReviewError(`${out} is inside ${reviewDir}; export somewhere else`);
+  }
+}
+function prepareOut(realOut, out, force) {
+  const stat = statSync8(realOut, { throwIfNoEntry: false });
+  if (stat === undefined) {
+    mkdirSync6(realOut, { recursive: true });
+    return { mark: true };
+  }
+  if (!stat.isDirectory()) {
+    throw new ReviewError(`${out} is not a folder`);
+  }
+  const entries = readdirSync6(realOut);
+  if (entries.length === 0) {
+    return { mark: true };
+  }
+  if (entries.includes(EXPORT_MARKER)) {
+    removeEarlierExport(realOut);
+    return { mark: true };
+  }
+  if (!force) {
+    throw new ReviewError(`${out} is not empty and holds no earlier export; pass --force to write into it`);
+  }
+  return { mark: false };
+}
+function removeEarlierExport(realOut) {
+  const listed = readFileSync12(join16(realOut, EXPORT_MARKER), "utf8").split(`
+`).slice(1).filter((line) => line !== "");
+  const inside = (path) => path.startsWith(realOut + sep2);
+  for (const path of [...listed, EXPORT_MARKER]) {
+    const target = resolve3(realOut, path);
+    if (inside(target) && statSync8(target, { throwIfNoEntry: false })?.isFile() === true) {
+      rmSync2(target);
+    }
+  }
+  for (const path of listed) {
+    for (let folder = dirname4(resolve3(realOut, path));inside(folder); folder = dirname4(folder)) {
+      if (statSync8(folder, { throwIfNoEntry: false }) === undefined) {
+        continue;
+      }
+      if (readdirSync6(folder).length > 0) {
+        break;
+      }
+      rmdirSync(folder);
+    }
+  }
+}
+function uiAsset(key) {
+  const asset = REVIEW_UI_ASSETS.get(key);
+  if (asset === undefined) {
+    throw new Error(`review UI asset ${key} is not bundled`);
+  }
+  return asset.body;
+}
+var EXPORT_MARKER = ".ac-review-export", UI_FILES, HTML_ATTRIBUTE, HTML_SRCSET, HTML_STYLE_BLOCK, HTML_STYLE_ATTRIBUTE, CSS_URL, CSS_IMPORT, MARKDOWN_IMAGE, MARKDOWN_IMG_TAG, SCHEME;
+var init_review_export = __esm(() => {
+  init_review_model();
+  init_review_store();
+  init_review_ui();
+  UI_FILES = [
+    [
+      "index.html",
+      "/"
+    ],
+    [
+      "ui/common.js",
+      "/ui/common.js"
+    ],
+    [
+      "ui/app.css",
+      "/ui/app.css"
+    ]
+  ];
+  HTML_ATTRIBUTE = /(?<![\w-])(?:src|href|poster)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>"']+))/gi;
+  HTML_SRCSET = /(?<![\w-])srcset\s*=\s*(?:"([^"]*)"|'([^']*)')/gi;
+  HTML_STYLE_BLOCK = /<style\b[^>]*>([\s\S]*?)<\/style>/gi;
+  HTML_STYLE_ATTRIBUTE = /(?<![\w-])style\s*=\s*(?:"([^"]*)"|'([^']*)')/gi;
+  CSS_URL = /url\(\s*(?:"([^"]*)"|'([^']*)'|([^)"'\s]*))\s*\)/gi;
+  CSS_IMPORT = /@import\s+(?:"([^"]*)"|'([^']*)')/gi;
+  MARKDOWN_IMAGE = /!\[[^\]]*\]\(\s*(?:<([^>]*)>|([^\s)]+))(?:\s+(?:"[^"]*"|'[^']*'|\([^)]*\)))?\s*\)/g;
+  MARKDOWN_IMG_TAG = /<img\b[^>]*?\ssrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>"']+))/gi;
+  SCHEME = /^[a-z][a-z0-9+.-]*:/i;
 });
 
 // node_modules/commander/index.js
@@ -41826,6 +49979,2417 @@ function findClaudeAncestor(probe) {
   return;
 }
 
+// src/design-cli.ts
+import { existsSync as existsSync6, mkdirSync as mkdirSync5, statSync as statSync5 } from "node:fs";
+import { basename as basename6, join as join14, relative as relative2, resolve } from "node:path";
+
+// src/design-build.ts
+import {
+  closeSync as closeSync2,
+  constants as constants3,
+  openSync as openSync2,
+  readdirSync as readdirSync5,
+  readFileSync as readFileSync7,
+  renameSync as renameSync2,
+  statSync as statSync3,
+  writeSync as writeSync2
+} from "node:fs";
+import { join as join11 } from "node:path";
+
+// src/design-tokens.ts
+import { readFileSync as readFileSync6, statSync as statSync2 } from "node:fs";
+import { join as join10 } from "node:path";
+
+class DesignError extends Error {
+  name = "DesignError";
+}
+var DESIGN_FILE = "DESIGN.md";
+var TOKEN_NAME = /^[A-Za-z0-9_-]+$/;
+var UNSAFE_CSS_VALUE = /[;{}<>\r\n]/;
+var REFERENCE = /\{([^{}]*)\}/g;
+var VAR_PREFIXES = new Map([
+  ["colors", "color"],
+  ["rounded", "rounded"],
+  ["spacing", "spacing"]
+]);
+var TYPOGRAPHY_PROPERTIES = new Map([
+  ["fontFamily", { suffix: "family", css: "font-family" }],
+  ["fontSize", { suffix: "size", css: "font-size" }],
+  ["fontWeight", { suffix: "weight", css: "font-weight" }],
+  ["lineHeight", { suffix: "line-height", css: "line-height" }],
+  ["letterSpacing", { suffix: "letter-spacing", css: "letter-spacing" }],
+  ["fontFeature", { suffix: "feature", css: "font-feature-settings" }]
+]);
+var COMPONENT_PROPERTIES = new Map([
+  ["backgroundColor", "background-color"],
+  ["textColor", "color"],
+  ["rounded", "border-radius"],
+  ["padding", "padding"],
+  ["height", "height"],
+  ["width", "width"],
+  ["borderColor", "border-color"]
+]);
+function readDesignTokens(root) {
+  const path = join10(root, DESIGN_FILE);
+  if (!statSync2(path, { throwIfNoEntry: false })?.isFile()) {
+    return;
+  }
+  const { yaml, firstLine } = splitFrontMatter(readFileSync6(path, "utf8"));
+  return designTokenCss(parseYamlSubset(yaml, firstLine, DESIGN_FILE));
+}
+function splitFrontMatter(text) {
+  const lines = text.replace(/^﻿/, "").split(/\r?\n/);
+  const close = lines.findIndex((line, index) => index > 0 && line.trimEnd() === "---");
+  if (lines[0]?.trimEnd() !== "---" || close === -1) {
+    throw new DesignError(`${DESIGN_FILE}: no front matter (expected YAML between --- on line 1 and a closing ---)`);
+  }
+  return {
+    yaml: lines.slice(1, close).join(`
+`),
+    firstLine: 2
+  };
+}
+function parseYamlSubset(text, firstLine = 1, source = DESIGN_FILE) {
+  const root = new Map;
+  const stack = [{ indent: 0, map: root }];
+  let pending;
+  text.split(/\r?\n/).forEach((raw, index) => {
+    const line = firstLine + index;
+    const fail = (message) => new DesignError(`${source}:${line}: ${message}`);
+    const content = raw.replace(/^ +/, "");
+    const indent = raw.length - content.length;
+    if (content.startsWith("\t")) {
+      throw fail("tabs are not allowed in indentation");
+    }
+    const trimmed = content.trimEnd();
+    if (trimmed === "" || trimmed.startsWith("#")) {
+      return;
+    }
+    if (pending !== undefined) {
+      if (indent <= pending.indent) {
+        throw new DesignError(`${source}:${pending.line}: "${pending.key}" has no value`);
+      }
+      stack.push({ indent, map: pending.map });
+      pending = undefined;
+    }
+    while (stack.length > 1 && (stack.at(-1)?.indent ?? 0) > indent) {
+      stack.pop();
+    }
+    const top = stack.at(-1);
+    if (top === undefined || top.indent !== indent) {
+      throw fail("indentation does not match any open mapping");
+    }
+    const { key, value } = parseEntry(trimmed, fail);
+    if (top.map.has(key)) {
+      throw fail(`duplicate key "${key}"`);
+    }
+    if (value !== undefined) {
+      top.map.set(key, value);
+      return;
+    }
+    const child = new Map;
+    top.map.set(key, child);
+    pending = { indent, key, line, map: child };
+  });
+  if (pending !== undefined) {
+    throw new DesignError(`${source}:${pending.line}: "${pending.key}" has no value`);
+  }
+  return root;
+}
+function designTokenCss(doc) {
+  const rootVars = [];
+  const darkVars = [];
+  const rules = [];
+  const warnings = [];
+  for (const [group, value] of doc) {
+    switch (group) {
+      case "colors":
+        for (const [name, color] of tokenEntries(value, group)) {
+          if (typeof color === "string") {
+            rootVars.push(declaration(`--color-${name}`, cssValue(doc, color, `colors.${name}`)));
+            continue;
+          }
+          const { light, dark } = themedColor(color, `colors.${name}`);
+          rootVars.push(declaration(`--color-${name}`, cssValue(doc, light, `colors.${name}.light`)));
+          darkVars.push(declaration(`--color-${name}`, cssValue(doc, dark, `colors.${name}.dark`)));
+        }
+        break;
+      case "rounded":
+      case "spacing":
+        for (const [name, size] of tokenEntries(value, group)) {
+          const path = `${group}.${name}`;
+          rootVars.push(declaration(`--${group}-${name}`, cssValue(doc, scalar(size, path), path)));
+        }
+        break;
+      case "typography":
+        for (const [name, style] of tokenEntries(value, group)) {
+          const path = `typography.${name}`;
+          for (const [property, raw] of mapping(style, path)) {
+            const known = TYPOGRAPHY_PROPERTIES.get(property);
+            if (known === undefined) {
+              warnings.push(`${path}.${property}: unknown typography property, skipped`);
+              continue;
+            }
+            const where = `${path}.${property}`;
+            const css = typographyValue(property, cssValue(doc, scalar(raw, where), where));
+            rootVars.push(declaration(`--type-${name}-${known.suffix}`, css));
+          }
+          rules.push(rule(`.type-${name}`, typographyDeclarations(name, mapping(style, path))));
+        }
+        break;
+      case "components":
+        for (const [name, props] of tokenEntries(value, group)) {
+          rules.push(rule(`.ds-${name}`, componentDeclarations(doc, name, props, warnings)));
+        }
+        break;
+    }
+  }
+  const blocks = [
+    ...rootVars.length === 0 ? [] : [rule(":root", rootVars)],
+    ...darkVars.length === 0 ? [] : [
+      `@media (prefers-color-scheme: dark) {
+${indentLines(rule(":root:not([data-theme=light])", darkVars))}
+}`,
+      rule(":root[data-theme=dark]", darkVars)
+    ],
+    ...rules
+  ];
+  return {
+    css: blocks.map((block) => `${block}
+`).join(""),
+    warnings
+  };
+}
+function parseEntry(content, fail) {
+  if (content === "-" || content.startsWith("- ")) {
+    throw fail("sequences are not supported");
+  }
+  if (/^[{[]/.test(content)) {
+    throw fail("flow collections are not supported");
+  }
+  if (/^["']/.test(content)) {
+    throw fail("quoted keys are not supported");
+  }
+  const colon = content.search(/:(\s|$)/);
+  if (colon < 1) {
+    throw fail("expected `key: value`");
+  }
+  return {
+    key: content.slice(0, colon).trimEnd(),
+    value: parseValue(content.slice(colon + 1).trim(), fail)
+  };
+}
+function parseValue(raw, fail) {
+  if (raw === "" || raw.startsWith("#")) {
+    return;
+  }
+  if (raw.startsWith('"') || raw.startsWith("'")) {
+    return quoted(raw, fail);
+  }
+  if (raw.startsWith("{")) {
+    return flowMapping(raw, fail);
+  }
+  if (raw.startsWith("[")) {
+    throw fail("flow collections are not supported");
+  }
+  if (/^[&*]/.test(raw)) {
+    throw fail("anchors and aliases are not supported");
+  }
+  if (/^[|>]/.test(raw)) {
+    throw fail("multi-line scalars are not supported");
+  }
+  if (raw.startsWith("!")) {
+    throw fail("tags are not supported");
+  }
+  const comment = raw.search(/\s#/);
+  const value = (comment === -1 ? raw : raw.slice(0, comment)).trimEnd();
+  if (/:(\s|$)/.test(value)) {
+    throw fail("an unquoted value cannot contain `: `; quote it");
+  }
+  return value;
+}
+function flowMapping(raw, fail) {
+  const unclosed = () => fail("a flow mapping must close on its line");
+  const skipSpace = (from) => {
+    let next = from;
+    while (/\s/.test(raw.charAt(next))) {
+      next += 1;
+    }
+    return next;
+  };
+  const map = new Map;
+  let index = 1;
+  for (;; ) {
+    index = skipSpace(index);
+    if (index >= raw.length) {
+      throw unclosed();
+    }
+    if (raw.charAt(index) === "}") {
+      break;
+    }
+    if (/["']/.test(raw.charAt(index))) {
+      throw fail("quoted keys are not supported");
+    }
+    const keyEnd = raw.slice(index).search(/[,}]|:(\s|$)/);
+    if (keyEnd === -1) {
+      throw unclosed();
+    }
+    const key = raw.slice(index, index + keyEnd).trim();
+    if (raw.charAt(index + keyEnd) !== ":" || key === "") {
+      throw fail("expected `key: value` in a flow mapping");
+    }
+    if (/^[{[]/.test(key)) {
+      throw fail("nested flow collections are not supported");
+    }
+    if (map.has(key)) {
+      throw fail(`duplicate key "${key}"`);
+    }
+    index = skipSpace(index + keyEnd + 1);
+    const first = raw.charAt(index);
+    if (first === "{") {
+      throw fail("nested flow mappings are not supported; quote a `{token.path}` reference");
+    }
+    if (first === "#") {
+      throw fail("a value starting with `#` is a YAML comment; quote it");
+    }
+    if (first === "[") {
+      throw fail("flow sequences are not supported");
+    }
+    if (first === '"' || first === "'") {
+      const read = readQuoted(raw, index, fail);
+      map.set(key, read.value);
+      index = skipSpace(read.end);
+    } else {
+      const valueEnd = raw.slice(index).search(/[,}]|\s#/);
+      if (valueEnd === -1 || /\s/.test(raw.charAt(index + valueEnd))) {
+        throw unclosed();
+      }
+      const value = raw.slice(index, index + valueEnd).trim();
+      if (value === "") {
+        throw fail(`"${key}" has no value`);
+      }
+      if (/:(\s|$)/.test(value)) {
+        throw fail("an unquoted value cannot contain `: `; quote it");
+      }
+      map.set(key, value);
+      index += valueEnd;
+    }
+    const separator = raw.charAt(index);
+    if (separator === ",") {
+      index += 1;
+    } else if (separator === "") {
+      throw unclosed();
+    } else if (separator !== "}") {
+      throw fail("expected `,` or `}` after the value");
+    }
+  }
+  const rest = raw.slice(index + 1);
+  if (rest !== "" && !/^\s+#/.test(rest)) {
+    throw fail(`unexpected text after the closing }: ${rest.trim()}`);
+  }
+  return map;
+}
+function quoted(raw, fail) {
+  const { value, end } = readQuoted(raw, 0, fail);
+  const rest = raw.slice(end);
+  if (rest !== "" && !/^\s+#/.test(rest)) {
+    throw fail(`unexpected text after the closing quote: ${rest.trim()}`);
+  }
+  return value;
+}
+function readQuoted(raw, start, fail) {
+  const quote = raw.charAt(start);
+  let value = "";
+  let index = start + 1;
+  for (;; ) {
+    if (index >= raw.length) {
+      throw fail("unterminated string (multi-line scalars are not supported)");
+    }
+    const char = raw.charAt(index);
+    if (quote === "'" && char === "'") {
+      if (raw.charAt(index + 1) !== "'") {
+        break;
+      }
+      value += "'";
+      index += 2;
+      continue;
+    }
+    if (quote === '"' && char === '"') {
+      break;
+    }
+    if (quote === '"' && char === "\\") {
+      value += unescape2(raw.charAt(index + 1), fail);
+      index += 2;
+      continue;
+    }
+    value += char;
+    index += 1;
+  }
+  return { value, end: index + 1 };
+}
+function unescape2(char, fail) {
+  switch (char) {
+    case '"':
+    case "\\":
+    case "/":
+      return char;
+    case "n":
+      return `
+`;
+    case "t":
+      return "\t";
+    default:
+      throw fail(`unsupported escape \\${char}`);
+  }
+}
+function mapping(value, path) {
+  if (typeof value === "string") {
+    throw new DesignError(`${DESIGN_FILE}: ${path} must be a mapping`);
+  }
+  return value;
+}
+function scalar(value, path) {
+  if (typeof value !== "string") {
+    throw new DesignError(`${DESIGN_FILE}: ${path} must be a value, not a mapping`);
+  }
+  return value;
+}
+function tokenEntries(group, path) {
+  const entries = mapping(group, path);
+  for (const name of entries.keys()) {
+    if (!TOKEN_NAME.test(name)) {
+      throw new DesignError(`${DESIGN_FILE}: ${path}.${name}: a token name may hold only letters, digits, - and _`);
+    }
+  }
+  return entries;
+}
+function themedColor(value, path) {
+  const light = value.get("light");
+  const dark = value.get("dark");
+  if (value.size !== 2 || light === undefined || dark === undefined) {
+    throw new DesignError(`${DESIGN_FILE}: ${path} must be a colour or a mapping of exactly light and dark`);
+  }
+  return {
+    light: scalar(light, `${path}.light`),
+    dark: scalar(dark, `${path}.dark`)
+  };
+}
+function cssValue(doc, value, path) {
+  const resolved = value.replace(REFERENCE, (_match, reference) => {
+    return referenceVar(doc, reference, path);
+  });
+  if (UNSAFE_CSS_VALUE.test(resolved)) {
+    throw new DesignError(`${DESIGN_FILE}: ${path}: a value cannot contain ; { } < > or a line break`);
+  }
+  return resolved;
+}
+function referenceVar(doc, reference, path) {
+  const [group = "", name = "", property, ...rest] = reference.split(".");
+  const unknown = new DesignError(`${DESIGN_FILE}: ${path}: unknown token reference {${reference}}`);
+  const target = doc.get(group);
+  const token = typeof target === "string" ? undefined : target?.get(name);
+  if (token === undefined || rest.length > 0) {
+    throw unknown;
+  }
+  const prefix = VAR_PREFIXES.get(group);
+  if (prefix !== undefined && property === undefined) {
+    return `var(--${prefix}-${name})`;
+  }
+  if (group !== "typography") {
+    throw unknown;
+  }
+  if (property === undefined) {
+    throw new DesignError(`${DESIGN_FILE}: ${path}: {${reference}} names a whole typography; use it as a component's typography`);
+  }
+  const known = TYPOGRAPHY_PROPERTIES.get(property);
+  if (known === undefined || typeof token === "string" || !token.has(property)) {
+    throw unknown;
+  }
+  return `var(--type-${name}-${known.suffix})`;
+}
+function typographyValue(property, value) {
+  if (property !== "fontFamily" && property !== "fontFeature") {
+    return value;
+  }
+  return value.split(",").map((part) => part.trim()).map((part) => {
+    if (/^["']/.test(part) || part.startsWith("var(")) {
+      return part;
+    }
+    if (property === "fontFamily") {
+      return /\s/.test(part) ? `"${part}"` : part;
+    }
+    if (part === "normal") {
+      return part;
+    }
+    const [tag = "", ...setting] = part.split(/\s+/);
+    return [`"${tag}"`, ...setting].join(" ");
+  }).join(", ");
+}
+function typographyDeclarations(name, style) {
+  return [...style.keys()].flatMap((property) => {
+    const known = TYPOGRAPHY_PROPERTIES.get(property);
+    return known === undefined ? [] : [declaration(known.css, `var(--type-${name}-${known.suffix})`)];
+  });
+}
+function componentDeclarations(doc, name, props, warnings) {
+  const declarations = [];
+  for (const [property, raw] of mapping(props, `components.${name}`)) {
+    const path = `components.${name}.${property}`;
+    const value = scalar(raw, path);
+    if (property === "typography") {
+      declarations.push(...componentTypography(doc, value, path));
+      continue;
+    }
+    const css = COMPONENT_PROPERTIES.get(property);
+    if (css === undefined) {
+      warnings.push(`${path}: unmapped component property, skipped`);
+      continue;
+    }
+    declarations.push(declaration(css, cssValue(doc, value, path)));
+  }
+  return declarations;
+}
+function componentTypography(doc, value, path) {
+  const match = /^\{typography\.([^.{}]+)\}$/.exec(value);
+  if (match === null) {
+    throw new DesignError(`${DESIGN_FILE}: ${path} must be a reference like {typography.body-md}`);
+  }
+  const name = match[1] ?? "";
+  const typography = doc.get("typography");
+  const style = typeof typography === "string" ? undefined : typography?.get(name);
+  if (style === undefined || typeof style === "string") {
+    throw new DesignError(`${DESIGN_FILE}: ${path}: unknown token reference {typography.${name}}`);
+  }
+  return typographyDeclarations(name, style);
+}
+function declaration(property, value) {
+  return `${property}: ${value};`;
+}
+function rule(selector, declarations) {
+  return [
+    `${selector} {`,
+    ...declarations.map((line) => `    ${line}`),
+    "}"
+  ].join(`
+`);
+}
+function indentLines(text) {
+  return text.split(`
+`).map((line) => `    ${line}`).join(`
+`);
+}
+
+// src/design-build.ts
+var COMPONENTS_DIR = ".ac/design/components";
+var SCREENS_DIR = ".ac/design/screens";
+var PROMPTS_DIR = ".ac/design/prompts";
+var TOKENS_REGION = "tokens";
+var MAX_DEPTH = 8;
+var COMPONENT_NAME = /^[a-z][a-z0-9-]*$/;
+var MARKER = /<!--\s*(\/?)ac:(\S*?)(?:\s+([\s\S]*?))?\s*-->/g;
+var DEFAULTS_LINE = /^<!--\s*ac:defaults\s+([\s\S]*?)\s*-->[ \t]*(?:\r?\n|$)/;
+var SLOT = /\{\{\{\s*([A-Za-z_][A-Za-z0-9_-]*)\s*\}\}\}|\{\{\s*([A-Za-z_][A-Za-z0-9_-]*)\s*\}\}/g;
+var MARKER_OR_SLOT = new RegExp(`<!--\\s*\\/?ac:[\\s\\S]*?-->|${SLOT.source}`, "g");
+var JSON_SLOT = new RegExp(`"(?:${SLOT.source})"|${SLOT.source}`, "g");
+function buildScreens(root, options = {}) {
+  if (statSync3(join11(root, COMPONENTS_DIR, `${TOKENS_REGION}.html`), { throwIfNoEntry: false }) !== undefined) {
+    throw new DesignError(`${COMPONENTS_DIR}/${TOKENS_REGION}.html: "${TOKENS_REGION}" is a reserved name`);
+  }
+  const screens = selectScreens(root, options.stems ?? []);
+  const builder = new DesignBuilder(root);
+  const outputs = screens.map((file) => {
+    const path = join11(root, SCREENS_DIR, file);
+    const source = `${SCREENS_DIR}/${file}`;
+    const before = readFileSync7(path, "utf8");
+    return { path, source, before, after: builder.expand(before, source, 1, []) };
+  });
+  const changed = outputs.filter(({ before, after }) => before !== after);
+  if (options.check !== true) {
+    for (const { path, after } of changed) {
+      writeAtomic(path, after);
+    }
+  }
+  return {
+    screens: screens.length,
+    changed: changed.map(({ source }) => source),
+    warnings: builder.warnings
+  };
+}
+function selectScreens(root, stems) {
+  const dir = join11(root, SCREENS_DIR);
+  if (!statSync3(dir, { throwIfNoEntry: false })?.isDirectory()) {
+    throw new DesignError(`no ${SCREENS_DIR}/ in ${root} (run \`ac design init\`)`);
+  }
+  const all = readdirSync5(dir).filter((file) => file.endsWith(".html")).sort();
+  if (stems.length === 0) {
+    return all;
+  }
+  const picked = [...new Set(stems.map((stem) => stem.endsWith(".html") ? stem : `${stem}.html`))];
+  for (const file of picked) {
+    if (!all.includes(file)) {
+      throw new DesignError(`unknown screen "${file.slice(0, -".html".length)}": no ${SCREENS_DIR}/${file}`);
+    }
+  }
+  return picked;
+}
+
+class DesignBuilder {
+  root;
+  warnings = [];
+  partials = new Map;
+  tokens;
+  constructor(root) {
+    this.root = root;
+  }
+  expand(text, source, firstLine, chain, via) {
+    let output = "";
+    let cursor = 0;
+    for (const region of outermostRegions(text, source, firstLine)) {
+      const at = `${source}:${region.line}${via === undefined ? "" : ` via ${via}`}`;
+      output += text.slice(cursor, region.innerStart) + this.render(region, at, chain);
+      cursor = region.innerEnd;
+    }
+    return output + text.slice(cursor);
+  }
+  render(region, at, chain) {
+    if (region.name === TOKENS_REGION) {
+      return this.tokenStyle(at);
+    }
+    if (chain.includes(region.name)) {
+      throw new DesignError(`${at}: component cycle ${[...chain, region.name].join(" -> ")}`);
+    }
+    if (chain.length >= MAX_DEPTH) {
+      throw new DesignError(`${at}: components nest deeper than ${MAX_DEPTH} (${[...chain, region.name].join(" -> ")})`);
+    }
+    const partial = this.partial(region.name, at);
+    const filled = fillSlots(partial, region.params, at);
+    return this.expand(filled, partial.source, partial.firstLine, [...chain, region.name], at);
+  }
+  tokenStyle(at) {
+    if (this.tokens === undefined) {
+      const tokens = readDesignTokens(this.root);
+      if (tokens === undefined) {
+        throw new DesignError(`${at}: the ${TOKENS_REGION} region needs DESIGN.md at the project root`);
+      }
+      this.tokens = tokens;
+      this.warnings.push(...tokens.warnings);
+    }
+    return `<style data-ac-tokens>
+${this.tokens.css}</style>`;
+  }
+  partial(name, at) {
+    const cached = this.partials.get(name);
+    if (cached !== undefined) {
+      return cached;
+    }
+    const source = `${COMPONENTS_DIR}/${name}.html`;
+    const path = join11(this.root, COMPONENTS_DIR, `${name}.html`);
+    if (!statSync3(path, { throwIfNoEntry: false })?.isFile()) {
+      throw new DesignError(`${at}: unknown component "${name}" (no ${source})`);
+    }
+    const text = readFileSync7(path, "utf8");
+    const defaults = DEFAULTS_LINE.exec(text);
+    const partial = {
+      name,
+      source,
+      body: defaults === null ? text : text.slice(defaults[0].length),
+      firstLine: defaults === null ? 1 : 2,
+      defaults: defaults === null ? new Map : parseParams(defaults[1] ?? "", `${source}:1`)
+    };
+    this.partials.set(name, partial);
+    return partial;
+  }
+}
+function outermostRegions(text, source, firstLine) {
+  const regions = [];
+  const open = [];
+  let line = firstLine;
+  let scanned = 0;
+  for (const match of text.matchAll(MARKER)) {
+    const start = match.index;
+    line += countNewlines(text, scanned, start);
+    scanned = start;
+    const at = `${source}:${line}`;
+    const [marker, slash, name = "", rawParams = ""] = match;
+    if (!COMPONENT_NAME.test(name)) {
+      throw new DesignError(`${at}: invalid component name "${name}" (expected [a-z][a-z0-9-]*)`);
+    }
+    if (slash === "") {
+      const params = rawParams === "" ? new Map : parseParams(rawParams, at);
+      open.push({ name, params, line, end: start + marker.length });
+      continue;
+    }
+    if (rawParams !== "") {
+      throw new DesignError(`${at}: the closing marker of ac:${name} takes no params`);
+    }
+    const innermost = open.pop();
+    if (innermost === undefined) {
+      throw new DesignError(`${at}: /ac:${name} closes nothing`);
+    }
+    if (innermost.name !== name) {
+      throw new DesignError(`${at}: /ac:${name} does not close ac:${innermost.name} (opened at line ${innermost.line})`);
+    }
+    if (open.length === 0) {
+      regions.push({
+        name,
+        params: innermost.params,
+        line: innermost.line,
+        innerStart: innermost.end,
+        innerEnd: start
+      });
+    }
+  }
+  const unclosed = open.at(-1);
+  if (unclosed !== undefined) {
+    throw new DesignError(`${source}:${unclosed.line}: ac:${unclosed.name} is never closed`);
+  }
+  return regions;
+}
+function countNewlines(text, from, to) {
+  let count = 0;
+  for (let index = text.indexOf(`
+`, from);index !== -1 && index < to; index = text.indexOf(`
+`, index + 1)) {
+    count += 1;
+  }
+  return count;
+}
+function parseParams(raw, at) {
+  let parsed;
+  try {
+    parsed = JSON.parse(raw);
+  } catch (error) {
+    if (error instanceof SyntaxError) {
+      throw new DesignError(`${at}: invalid params JSON (${error.message})`);
+    }
+    throw error;
+  }
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+    throw new DesignError(`${at}: params must be a JSON object`);
+  }
+  const params = new Map;
+  for (const [key, value] of Object.entries(parsed)) {
+    params.set(key, paramValue(value, `param "${key}"`, at));
+  }
+  return params;
+}
+function paramValue(value, path, at) {
+  if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") {
+    return String(value);
+  }
+  if (Array.isArray(value)) {
+    return value.map((item, index) => nestedComponent(item, `${path}[${index}]`, at));
+  }
+  if (typeof value === "object" && value !== null) {
+    return [nestedComponent(value, path, at)];
+  }
+  throw new DesignError(`${at}: ${path} must be a string, number, boolean, a {"ac": "<component>"} object or an array of them`);
+}
+function nestedComponent(value, path, at) {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new DesignError(`${at}: ${path} must be a {"ac": "<component>"} object`);
+  }
+  const { ac: name, ...params } = value;
+  if (typeof name !== "string" || !COMPONENT_NAME.test(name)) {
+    throw new DesignError(`${at}: ${path} needs an "ac" key naming a component ([a-z][a-z0-9-]*)`);
+  }
+  for (const [key, inner] of Object.entries(params)) {
+    paramValue(inner, `${path}.${key}`, at);
+  }
+  return { name, params };
+}
+function fillSlots(partial, params, at) {
+  const lookup = (key) => {
+    const value = params.get(key) ?? partial.defaults.get(key);
+    if (value === undefined) {
+      throw new DesignError(`${at}: component "${partial.name}" needs param "${key}", which has no default`);
+    }
+    return value;
+  };
+  const fillJson = (marker) => marker.replace(JSON_SLOT, (_slot, wholeRaw, wholeEscaped, raw, escaped) => {
+    const whole = wholeRaw ?? wholeEscaped;
+    if (whole !== undefined) {
+      return markerJson(jsonValue(lookup(whole)));
+    }
+    const key = raw ?? escaped ?? "";
+    const value = lookup(key);
+    if (typeof value !== "string") {
+      throw new DesignError(`${at}: param "${key}" holds a component; pass it as a whole JSON value, "{{${key}}}"`);
+    }
+    return markerJson(JSON.stringify(value)).slice(1, -1);
+  });
+  return partial.body.replace(MARKER_OR_SLOT, (match, raw, escaped) => {
+    if (match.startsWith("<!--")) {
+      return fillJson(match);
+    }
+    const value = lookup(raw ?? escaped ?? "");
+    if (typeof value !== "string") {
+      return nestedMarkup(value);
+    }
+    return raw === undefined ? escapeHtml(value) : value;
+  });
+}
+function nestedMarkup(components) {
+  return components.map(({ name, params }) => {
+    const json = Object.keys(params).length === 0 ? "" : ` ${markerJson(JSON.stringify(params))}`;
+    return `<!-- ac:${name}${json} --><!-- /ac:${name} -->`;
+  }).join("");
+}
+function jsonValue(value) {
+  return typeof value === "string" ? JSON.stringify(value) : JSON.stringify(value.map(({ name, params }) => ({ ac: name, ...params })));
+}
+function markerJson(json) {
+  return json.replace(/</g, "\\u003c").replace(/>/g, "\\u003e");
+}
+function escapeHtml(value) {
+  return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+}
+function writeAtomic(path, content) {
+  const temporary = `${path}.${process.pid}.tmp`;
+  const flags = constants3.O_WRONLY | constants3.O_CREAT | constants3.O_TRUNC | constants3.O_NOFOLLOW;
+  const fd = openSync2(temporary, flags, 420);
+  try {
+    writeSync2(fd, typeof content === "string" ? Buffer.from(content) : content);
+  } finally {
+    closeSync2(fd);
+  }
+  renameSync2(temporary, path);
+}
+
+// src/design-shot.ts
+import { spawn as spawn2 } from "node:child_process";
+import { createHash as createHash3 } from "node:crypto";
+import { closeSync as closeSync3, existsSync as existsSync4, mkdtempSync, openSync as openSync3, readFileSync as readFileSync8, readSync, rmSync } from "node:fs";
+import { tmpdir as tmpdir4 } from "node:os";
+import { delimiter, join as join12 } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { pathToFileURL } from "node:url";
+var DEFAULT_WIDTH = 390;
+var MAX_WIDTH = 4096;
+var VIEWPORT_HEIGHT = 844;
+var DEVICE_SCALE = 2;
+var STARTUP_TIMEOUT_MS = 15000;
+var SCREEN_TIMEOUT_MS = 30000;
+var STOP_TIMEOUT_MS = 5000;
+var POLL_MS = 50;
+var PNG_HEAD_BYTES = 1024;
+var SOURCE_KEYWORD = "ac-source";
+var PNG_SIGNATURE2 = Uint8Array.of(137, 80, 78, 71, 13, 10, 26, 10);
+var IHDR_END = 8 + 8 + 13 + 4;
+var SETTLED = "document.fonts.ready" + ".then(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))))";
+var META = /<meta\b[^>]*>/gi;
+var ATTRIBUTE = /([^\s=/>]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/g;
+var ENV_CHROME = [
+  "AC_CHROME_PATH",
+  "CHROME_PATH",
+  "PUPPETEER_EXECUTABLE_PATH"
+];
+var FIXED_CHROME = [
+  "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+  "/Applications/Google Chrome Canary.app/Contents/MacOS/Google Chrome Canary",
+  "/Applications/Chromium.app/Contents/MacOS/Chromium",
+  "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+  "/opt/google/chrome/chrome"
+];
+var PATH_CHROME = [
+  "google-chrome-stable",
+  "google-chrome",
+  "chromium-browser",
+  "chromium",
+  "microsoft-edge"
+];
+var CHROME_ENV_VARS = ENV_CHROME;
+var CRC_TABLE = Uint32Array.from({ length: 256 }, (_unused, index) => {
+  let crc = index;
+  for (let bit = 0;bit < 8; bit += 1) {
+    crc = crc & 1 ? 3988292384 ^ crc >>> 1 : crc >>> 1;
+  }
+  return crc >>> 0;
+});
+function crc32(bytes) {
+  let crc = 4294967295;
+  for (const byte of bytes) {
+    crc = (CRC_TABLE[(crc ^ byte) & 255] ?? 0) ^ crc >>> 8;
+  }
+  return (crc ^ 4294967295) >>> 0;
+}
+function sourceHash(html) {
+  return `sha256:${createHash3("sha256").update(html).digest("hex")}`;
+}
+function stampSourceHash(png, hash) {
+  const text = Buffer.from(`${SOURCE_KEYWORD}\x00${hash}`, "latin1");
+  return Buffer.concat([
+    png.subarray(0, IHDR_END),
+    pngChunk("tEXt", text),
+    png.subarray(IHDR_END)
+  ]);
+}
+function readSourceHash(png) {
+  const bytes = Buffer.from(png.buffer, png.byteOffset, png.byteLength);
+  if (bytes.length < PNG_SIGNATURE2.length || !bytes.subarray(0, PNG_SIGNATURE2.length).equals(PNG_SIGNATURE2)) {
+    return;
+  }
+  for (let offset = PNG_SIGNATURE2.length;offset + 12 <= bytes.length; ) {
+    const length = bytes.readUInt32BE(offset);
+    const end = offset + 12 + length;
+    if (end > bytes.length) {
+      return;
+    }
+    const type = bytes.toString("latin1", offset + 4, offset + 8);
+    if (type === "IEND") {
+      return;
+    }
+    if (type === "tEXt") {
+      const data = bytes.toString("latin1", offset + 8, offset + 8 + length);
+      const separator = data.indexOf("\x00");
+      if (data.slice(0, separator) === SOURCE_KEYWORD) {
+        return data.slice(separator + 1);
+      }
+    }
+    offset = end;
+  }
+  return;
+}
+function pngChunk(type, data) {
+  const body = Buffer.concat([
+    Buffer.from(type, "latin1"),
+    data
+  ]);
+  const length = Buffer.alloc(4);
+  length.writeUInt32BE(data.length);
+  const crc = Buffer.alloc(4);
+  crc.writeUInt32BE(crc32(body));
+  return Buffer.concat([
+    length,
+    body,
+    crc
+  ]);
+}
+function shouldShoot(input) {
+  if (input.changed || input.force || input.png === undefined) {
+    return true;
+  }
+  const stamped = readSourceHash(input.png);
+  return stamped !== undefined && stamped !== input.hash;
+}
+function staleShots(root, files, options) {
+  const dir = join12(root, SCREENS_DIR);
+  return files.map((file) => {
+    const stem = file.slice(0, -".html".length);
+    return { stem, html: join12(dir, file), png: join12(dir, `${stem}.png`) };
+  }).filter((target, index) => {
+    const changed = options.changed.includes(files[index] ?? "");
+    if (changed || options.force) {
+      return true;
+    }
+    return shouldShoot({
+      changed,
+      force: options.force,
+      png: existsSync4(target.png) ? readHead(target.png) : undefined,
+      hash: sourceHash(readFileSync8(target.html))
+    });
+  });
+}
+function readHead(path) {
+  const head = Buffer.alloc(PNG_HEAD_BYTES);
+  const fd = openSync3(path, "r");
+  try {
+    return head.subarray(0, readSync(fd, head, 0, PNG_HEAD_BYTES, 0));
+  } finally {
+    closeSync3(fd);
+  }
+}
+function screenWidth(html) {
+  const meta = metaWidth(html);
+  return meta === undefined ? DEFAULT_WIDTH : parseWidth(meta, '<meta name="ac:width">');
+}
+function parseWidth(raw, where) {
+  const width = /^[1-9]\d{0,3}$/.test(raw) ? Number(raw) : Number.NaN;
+  if (!(width <= MAX_WIDTH)) {
+    throw new DesignError(`${where}: "${raw}" is not a width in CSS px (1 to ${MAX_WIDTH})`);
+  }
+  return width;
+}
+function metaWidth(html) {
+  for (const [tag] of html.matchAll(META)) {
+    const attributes = new Map;
+    for (const [, name = "", double, single, bare] of tag.matchAll(ATTRIBUTE)) {
+      attributes.set(name.toLowerCase(), double ?? single ?? bare ?? "");
+    }
+    if (attributes.get("name") === "ac:width") {
+      return attributes.get("content") ?? "";
+    }
+  }
+  return;
+}
+function findChrome(env, fileExists) {
+  const fromEnv = ENV_CHROME.map((name) => env[name] ?? "").filter((path) => path !== "");
+  const dirs = (env["PATH"] ?? "").split(delimiter).filter((dir) => dir !== "");
+  const onPath = PATH_CHROME.flatMap((name) => dirs.map((dir) => join12(dir, name)));
+  return [...fromEnv, ...FIXED_CHROME, ...onPath].find((path) => fileExists(path));
+}
+async function shootScreens(chrome, targets, options) {
+  const profile = mkdtempSync(join12(tmpdir4(), "ac-chrome-profile-"));
+  const child = spawn2(chrome, [
+    "--headless=new",
+    "--remote-debugging-port=0",
+    `--user-data-dir=${profile}`,
+    "--hide-scrollbars",
+    "--no-first-run",
+    "--no-default-browser-check",
+    "--disable-gpu",
+    "about:blank"
+  ], { stdio: "ignore" });
+  let spawnError;
+  child.on("error", (error) => {
+    spawnError = error;
+  });
+  let cdp;
+  try {
+    cdp = await Cdp.open(await devToolsUrl(chrome, child, profile, () => spawnError));
+    for (const target of targets) {
+      options.onResult(await shootOne(cdp, target));
+    }
+  } finally {
+    cdp?.close();
+    await stopChrome(child);
+    rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
+}
+async function devToolsUrl(chrome, child, profile, spawnError) {
+  const file = join12(profile, "DevToolsActivePort");
+  const deadline = Date.now() + STARTUP_TIMEOUT_MS;
+  for (;; ) {
+    const error = spawnError();
+    if (error !== undefined) {
+      throw new DesignError(`cannot start ${chrome}: ${error.message}`);
+    }
+    if (child.exitCode !== null || child.signalCode !== null) {
+      throw new DesignError(`${chrome} exited during startup (${child.exitCode ?? child.signalCode})`);
+    }
+    const [port = "", path = ""] = existsSync4(file) ? readFileSync8(file, "utf8").split(`
+`) : [];
+    if (/^\d+$/.test(port.trim()) && path.trim().startsWith("/")) {
+      return `ws://127.0.0.1:${port.trim()}${path.trim()}`;
+    }
+    if (Date.now() >= deadline) {
+      throw new DesignError(`${chrome} did not open DevTools within ${STARTUP_TIMEOUT_MS / 1000} s`);
+    }
+    await delay(POLL_MS);
+  }
+}
+async function stopChrome(child) {
+  if (child.pid === undefined) {
+    return;
+  }
+  child.kill("SIGTERM");
+  if (!await exited(child, STOP_TIMEOUT_MS)) {
+    child.kill("SIGKILL");
+    await exited(child, STOP_TIMEOUT_MS);
+  }
+}
+function exited(child, ms) {
+  if (child.exitCode !== null || child.signalCode !== null) {
+    return Promise.resolve(true);
+  }
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => resolve(false), ms);
+    child.once("exit", () => {
+      clearTimeout(timer);
+      resolve(true);
+    });
+  });
+}
+async function shootOne(cdp, target) {
+  const run = { abandoned: false };
+  try {
+    const timeout = `timed out after ${SCREEN_TIMEOUT_MS / 1000} s`;
+    await withTimeout(capture(cdp, target, run), SCREEN_TIMEOUT_MS, timeout, () => {
+      run.abandoned = true;
+    });
+    return { stem: target.stem, png: target.png };
+  } catch (error) {
+    if (!(error instanceof Error)) {
+      throw error;
+    }
+    return { stem: target.stem, png: target.png, error: error.message };
+  }
+}
+async function capture(cdp, target, run) {
+  const html = readFileSync8(target.html);
+  const width = screenWidth(html.toString("utf8"));
+  const targetId = stringField(await cdp.send("Target.createTarget", { url: "about:blank" }), "targetId");
+  try {
+    const sessionId = stringField(await cdp.send("Target.attachToTarget", { targetId, flatten: true }), "sessionId");
+    const page = (method, params = {}) => cdp.send(method, params, sessionId);
+    await page("Page.enable");
+    await page("Emulation.setDeviceMetricsOverride", {
+      width,
+      height: VIEWPORT_HEIGHT,
+      deviceScaleFactor: DEVICE_SCALE,
+      mobile: false
+    });
+    await page("Emulation.setEmulatedMedia", {
+      features: [
+        { name: "prefers-reduced-motion", value: "reduce" },
+        { name: "prefers-color-scheme", value: "light" }
+      ]
+    });
+    const loaded = cdp.once("Page.loadEventFired", sessionId);
+    const navigation = await page("Page.navigate", { url: pathToFileURL(target.html).href });
+    if (typeof navigation["errorText"] === "string") {
+      throw new DesignError(`cannot load ${target.html}: ${navigation["errorText"]}`);
+    }
+    await loaded;
+    const settled = await page("Runtime.evaluate", {
+      expression: SETTLED,
+      awaitPromise: true
+    });
+    if (settled["exceptionDetails"] !== undefined) {
+      throw new DesignError("the page did not settle (document.fonts.ready failed)");
+    }
+    const metrics = await page("Page.getLayoutMetrics");
+    const size = metrics["cssContentSize"];
+    if (typeof size?.height !== "number") {
+      throw new DesignError("Chrome reported no content size");
+    }
+    const height = Math.max(1, Math.ceil(size.height));
+    const shot = await page("Page.captureScreenshot", {
+      format: "png",
+      captureBeyondViewport: true,
+      clip: { x: 0, y: 0, width, height, scale: 1 }
+    });
+    const png = Buffer.from(stringField(shot, "data"), "base64");
+    if (!run.abandoned) {
+      writeAtomic(target.png, stampSourceHash(png, sourceHash(html)));
+    }
+  } finally {
+    await cdp.send("Target.closeTarget", { targetId });
+  }
+}
+async function withTimeout(work, ms, message, onTimeout) {
+  let timer;
+  const timeout = new Promise((_resolve, reject) => {
+    timer = setTimeout(() => {
+      onTimeout();
+      reject(new DesignError(message));
+    }, ms);
+  });
+  try {
+    return await Promise.race([
+      work,
+      timeout
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+function stringField(result, key) {
+  const value = result[key];
+  if (typeof value !== "string") {
+    throw new DesignError(`Chrome DevTools answered without "${key}"`);
+  }
+  return value;
+}
+
+class Cdp {
+  socket;
+  nextId = 1;
+  closed;
+  pending = new Map;
+  waiters = new Set;
+  constructor(socket) {
+    this.socket = socket;
+    socket.addEventListener("message", (event) => this.receive(String(event.data)));
+    socket.addEventListener("close", () => this.fail(new DesignError("Chrome closed the DevTools connection")));
+  }
+  static open(url) {
+    return new Promise((resolve, reject) => {
+      const socket = new WebSocket(url);
+      socket.addEventListener("open", () => resolve(new Cdp(socket)), { once: true });
+      socket.addEventListener("error", () => {
+        reject(new DesignError(`cannot connect to Chrome DevTools at ${url}`));
+      }, { once: true });
+    });
+  }
+  send(method, params = {}, sessionId) {
+    if (this.closed !== undefined) {
+      return Promise.reject(this.closed);
+    }
+    const id = this.nextId++;
+    return new Promise((resolve, reject) => {
+      this.pending.set(id, { resolve, reject });
+      const session = sessionId === undefined ? {} : { sessionId };
+      this.socket.send(JSON.stringify({ id, method, params, ...session }));
+    });
+  }
+  once(method, sessionId) {
+    return new Promise((resolve) => {
+      this.waiters.add({ method, sessionId, resolve });
+    });
+  }
+  close() {
+    this.socket.close();
+  }
+  receive(data) {
+    const message = JSON.parse(data);
+    if (message.id !== undefined) {
+      const call = this.pending.get(message.id);
+      this.pending.delete(message.id);
+      if (message.error !== undefined) {
+        call?.reject(new DesignError(`Chrome DevTools: ${message.error.message ?? "unknown error"}`));
+      } else {
+        call?.resolve(message.result ?? {});
+      }
+      return;
+    }
+    for (const waiter of this.waiters) {
+      if (waiter.method === message.method && waiter.sessionId === message.sessionId) {
+        this.waiters.delete(waiter);
+        waiter.resolve();
+      }
+    }
+  }
+  fail(error) {
+    this.closed = error;
+    for (const call of this.pending.values()) {
+      call.reject(error);
+    }
+    this.pending.clear();
+  }
+}
+
+// src/design-cli.ts
+init_review_store();
+function registerDesignCommands(program) {
+  const design = program.command("design").description("Self-contained HTML screens in <project>/.ac/design/ built from component partials " + "and the DESIGN.md tokens.");
+  const sub = (spec, description) => design.command(spec).description(description).option("--dir <path>", "Project root holding DESIGN.md and .ac/design/.", process.cwd());
+  sub("init", "Create .ac/design/components/, screens/ and prompts/ (safe to repeat).").action(guarded((opts) => {
+    const root = resolve(opts.dir);
+    const created = [COMPONENTS_DIR, SCREENS_DIR, PROMPTS_DIR].filter((dir) => {
+      const path = join14(root, dir);
+      if (statSync5(path, { throwIfNoEntry: false })?.isDirectory()) {
+        return false;
+      }
+      mkdirSync5(path, { recursive: true });
+      return true;
+    });
+    print(created.length === 0 ? `design folders already exist in ${root}` : created.map((dir) => `created ${dir}/`).join(`
+`));
+  }));
+  sub("build [stem...]", "Rebuild the marked regions of every screen, or of the named screens, then shoot the " + "PNG of each changed or stale screen.").option("--check", "Write nothing; exit 1 when a screen would change.").option("--no-shots", "Skip the PNG screenshots.").action(guarded(async (stems, opts) => {
+    const root = resolve(opts.dir);
+    const check = opts.check === true;
+    const report = buildScreens(root, { stems, check });
+    for (const source of report.changed) {
+      print(`${check ? "would change" : "built"} ${source}`);
+    }
+    for (const warning of report.warnings) {
+      process.stderr.write(`warning: ${warning}
+`);
+    }
+    print(`${report.screens} screens, ${report.changed.length} ${check ? "would change" : "changed"}`);
+    if (check && report.changed.length > 0) {
+      process.exitCode = 1;
+    }
+    if (check || !opts.shots) {
+      return;
+    }
+    const changed = report.changed.map((source) => basename6(source));
+    await shoot(root, staleShots(root, selectScreens(root, stems), { changed, force: false }), false);
+  }));
+  sub("shoot [stem...]", "Shoot the PNG of every stale screen, or of the named screens. The CSS width is the " + `screen's <meta name="ac:width"> (default 390).`).option("--force", "Shoot even a current PNG or one another tool made.").action(guarded(async (stems, opts) => {
+    const root = resolve(opts.dir);
+    const targets = staleShots(root, selectScreens(root, stems), { changed: [], force: opts.force === true });
+    await shoot(root, targets, true);
+    if (targets.length === 0) {
+      print("0 shot");
+    }
+  }));
+  sub("tokens", "Print the CSS generated from the DESIGN.md front matter.").action(guarded((opts) => {
+    const root = resolve(opts.dir);
+    const tokens = readDesignTokens(root);
+    if (tokens === undefined) {
+      throw new DesignError(`no ${DESIGN_FILE} in ${root}`);
+    }
+    for (const warning of tokens.warnings) {
+      process.stderr.write(`warning: ${warning}
+`);
+    }
+    process.stdout.write(tokens.css);
+  }));
+}
+async function shoot(root, targets, required) {
+  if (targets.length === 0) {
+    return;
+  }
+  const chrome = findChrome(process.env, existsSync6);
+  if (chrome === undefined) {
+    const vars = CHROME_ENV_VARS.join(", ");
+    process.stderr.write(`warning: no Chrome found for the screen PNGs; set ${vars} or install Google Chrome
+`);
+    if (required) {
+      process.exitCode = 1;
+    }
+    return;
+  }
+  let shot = 0;
+  let failed = 0;
+  await shootScreens(chrome, targets, {
+    onResult: ({ png, error }) => {
+      const source = relative2(root, png);
+      if (error === undefined) {
+        shot += 1;
+        print(`shot ${source}`);
+        return;
+      }
+      failed += 1;
+      process.stderr.write(`${source}: ${error}
+`);
+    }
+  });
+  print(`${shot} shot${failed === 0 ? "" : `, ${failed} failed`}`);
+  const hub = new ReviewStore(root);
+  if (shot > 0 && hub.exists()) {
+    hub.refreshReadme();
+  }
+  if (failed > 0) {
+    process.exitCode = 1;
+  }
+}
+function guarded(action) {
+  return async (...args) => {
+    try {
+      await action(...args);
+    } catch (error) {
+      if (!(error instanceof DesignError)) {
+        throw error;
+      }
+      process.stderr.write(`${error.message}
+`);
+      process.exitCode = 1;
+    }
+  };
+}
+function print(text) {
+  process.stdout.write(`${text}
+`);
+}
+
+// src/review-cli.ts
+init_review_hub();
+init_review_model();
+init_review_store();
+import { spawn as spawn3 } from "node:child_process";
+import { readFileSync as readFileSync13, statSync as statSync9 } from "node:fs";
+import { basename as basename9, isAbsolute, join as join17, relative as relative5, resolve as resolve4, sep as sep3 } from "node:path";
+var DEFAULT_WATCH_INTERVAL_MS = 500;
+var DETACH_POLL_MS = 100;
+var DETACH_TIMEOUT_MS = 5000;
+var SUMMARY_ORDER = [
+  "review",
+  "redo",
+  "approved",
+  "planned",
+  "archived"
+];
+var USER_EVENT_TYPES = new Set(["answer", "round"]);
+function registerReviewCommands(program) {
+  const review = program.command("review").description("A project-scoped review hub in <project>/.ac/review/: present artifacts and decisions, " + "let the user answer in a browser, and tail every answer with `review watch`.");
+  const sub = (spec, description) => review.command(spec).description(description).option("--dir <path>", "Project root holding .ac/review/.", process.cwd());
+  sub("init", "Create .ac/review/ with an empty hub (safe to repeat).").option("--title <value>", "Hub title (defaults to the project folder name).").option("--lang <value>", `Browser language: ${LANGS.join("|")}.`, "en").action(guarded2((opts) => {
+    const root = resolve4(opts.dir);
+    const lang = parseOneOf(opts.lang, LANGS, "--lang");
+    const { store, created, gitignore } = ReviewStore.init(root, { title: opts.title ?? basename9(root), lang });
+    print2(`review hub ready: ${store.dir} (${created ? "created" : "existing"}; gitignore ${gitignore})`);
+  }));
+  sub("group <id>", "Add a group, or replace the one with this id.").requiredOption("--name <value>", "Group name.").option("--description <value>", "What the group holds.").action(guarded2((id, opts) => {
+    const store = openStore(opts);
+    const existed = store.read().groups.some((group) => group.id === id);
+    upsertGroup(store, { id, name: opts.name, description: opts.description });
+    print2(`${existed ? "updated" : "added"} group ${id}`);
+  }));
+  withArtifactOptions(sub("add <id>", "Present an artifact for review, or update the one with this id.")).option("--name <value>", "Display name (required for a new item).").option("--body <markdown>", "A description shown instead of, or under, a file (a screen specified in words).").option("--previous <label=path>", "An earlier file of this item, oldest first (repeatable).", collect, []).option("--group <id>", "Group id (the group must exist).").option("--brief <value>", "What the reviewer should look at.").option("--summary <value>", "One-line summary.").option("--status <value>", `Status (default review for a new item): ${ITEM_STATUSES.join("|")}.`).option("--link <to=label>", "Link to another item (repeatable).", collect, []).option("--meta <key=value>", "Free metadata (repeatable).", collect, []).option("--note <value>", "Append an agent note.").action(guarded2((id, opts) => {
+    const store = openStore(opts);
+    const root = store.root;
+    const existed = store.read().items.some((item) => item.id === id);
+    if (!existed && opts.name === undefined) {
+      throw new ReviewError("a new item needs --name");
+    }
+    if (!existed && opts.src === undefined && opts.body === undefined) {
+      throw new ReviewError("a new item needs --src, --body, or both");
+    }
+    const input = {
+      id,
+      name: opts.name,
+      group: opts.group,
+      ...artifactInput(root, opts),
+      status: opts.status === undefined ? undefined : parseOneOf(opts.status, ITEM_STATUSES, "--status"),
+      body: opts.body,
+      versions: opts.previous.length === 0 ? undefined : opts.previous.map((raw) => {
+        const [label, path] = splitPair(raw, "--previous", "label=path");
+        return { label, src: projectFile(root, path, "--previous") };
+      }),
+      brief: opts.brief,
+      summary: opts.summary,
+      links: opts.link.length === 0 ? undefined : opts.link.map((raw) => {
+        const [to, label] = splitPair(raw, "--link", "to=label");
+        return { to, label };
+      }),
+      meta: opts.meta.length === 0 ? undefined : Object.fromEntries(opts.meta.map((raw) => splitPair(raw, "--meta", "key=value"))),
+      note: opts.note
+    };
+    const item = upsertItem(store, input);
+    print2(`${existed ? "updated" : "added"} ${item.id} (${item.status})`);
+  }));
+  const decisionHelp = "Put a question with options to the user, or update the one with this id.";
+  withArtifactOptions(sub("decision <id>", decisionHelp)).requiredOption("--title <value>", "The question.").option("--option <label[::note]>", "An option, with an optional note after `::` (repeatable, two or more).", collect, []).option("--option-src <label::path>", "A file showing one option on its own card, kind from the extension (repeatable). " + "Options updated without it keep their file.", collect, []).option("--recommend <label>", "The label of the option to mark recommended.").option("--context <value>", "Background the user needs to decide.").option("--example <value>", "An example of what the options mean.").option("--group <id>", "Group id (the group must exist).").option("--note <value>", "Append an agent note.").action(guarded2((id, opts) => {
+    const store = openStore(opts);
+    const stored = store.read().decisions.find((decision) => decision.id === id);
+    if (stored === undefined && opts.option.length < 2) {
+      throw new ReviewError("a new decision needs two or more --option");
+    }
+    const options = opts.option.length === 0 ? stored?.options ?? [] : parseOptions(opts.option, opts.recommend);
+    const decision = upsertDecision(store, {
+      id,
+      title: opts.title,
+      group: opts.group,
+      ...artifactInput(store.root, opts),
+      context: opts.context,
+      example: opts.example,
+      options: opts.option.length === 0 && opts.optionSrc.length === 0 ? undefined : attachOptionSources(store.root, options, opts.optionSrc),
+      note: opts.note
+    });
+    const existed = stored !== undefined;
+    print2(`${existed ? "updated" : "added"} decision ${decision.id} (${decision.status})`);
+  }));
+  sub("redrawn <id>", "Tell the reviewer an item was revised and put it back in review.").requiredOption("--note <value>", "What changed.").action(guarded2((id, opts) => {
+    markRedrawn(openStore(opts), id, opts.note);
+    print2(`${id} back in review`);
+  }));
+  sub("note <id>", "Append an agent note to an item (or a decision with --decision).").requiredOption("--text <value>", "The note.").option("--decision", "The id names a decision.").action(guarded2((id, opts) => {
+    const target = opts.decision === true ? "decision" : "item";
+    addNote(openStore(opts), target, id, opts.text);
+    print2(`noted ${target}:${id}`);
+  }));
+  sub("status <id> <status>", "Move an item to a status.").option("--note <value>", "Why.").action(guarded2((id, status, opts) => {
+    const item = setStatus(openStore(opts), id, parseOneOf(status, ITEM_STATUSES, "status"), opts.note);
+    print2(`${item.id} -> ${item.status}`);
+  }));
+  sub("import <file>", "Merge a hub JSON document into the hub by id.").action(guarded2((file, opts) => {
+    const counts = importHub(openStore(opts), readJson2(file));
+    print2(`imported ${counts.groups} groups, ${counts.items} items, ${counts.decisions} decisions`);
+  }));
+  sub("list", "List the revisions the agent owes (status redo), or the items in --status.").option("--status <value>", `List items in this status: ${ITEM_STATUSES.join("|")}.`).option("--json", "Print { items, hub } as JSON.").action(guarded2((opts) => {
+    const hub = openStore(opts).read();
+    const status = opts.status === undefined ? undefined : parseOneOf(opts.status, ITEM_STATUSES, "--status");
+    const listed = listedItems(hub, status);
+    if (opts.json === true) {
+      print2(JSON.stringify({ items: listed.map(({ item }) => item), hub: hubSummary(hub) }, null, 2));
+      return;
+    }
+    for (const { item, note } of listed) {
+      print2(listBlock(item, note).join(`
+`));
+    }
+    print2(summaryLine(hub));
+  }));
+  sub("show <id>", "Show an item or decision with its full notes history, oldest first.").option("--json", "Print the entity as JSON.").action(guarded2((id, opts) => {
+    const hub = openStore(opts).read();
+    const entity = hub.items.find((item) => item.id === id) ?? hub.decisions.find((decision) => decision.id === id);
+    if (entity === undefined) {
+      throw new ReviewError(`unknown item or decision "${id}"`);
+    }
+    print2(opts.json === true ? JSON.stringify(entity, null, 2) : showLines(entity).join(`
+`));
+  }));
+  sub("serve", "Serve the review UI in the browser; the first free port of 8766..8799 unless --port.").option("--port <n>", "Port to listen on (0 picks a free one).").option("--open", "Open the browser at the URL.").option("--detach", "Start the server in the background, print its URL and pid, and exit.").action(guarded2(runServe));
+  sub("watch", "Tail the user's answers as one line each; run it under Claude Code's Monitor tool.").option("--after <n>", "Print events after this seq (default: only events from now on).").option("--until-round", "Exit 0 right after printing a round event.").option("--all", "Also print the agent's own events (upsert, redrawn, note, status).").option("--interval <ms>", "Poll interval.", String(DEFAULT_WATCH_INTERVAL_MS)).action(guarded2(runWatch));
+  sub("export <out>", "Write a read-only static copy of the hub to <out>, for a static host or opening from disk.").option("--status <list>", `Comma-separated item statuses to keep (default: all but archived): ${ITEM_STATUSES.join("|")}.`).option("--force", "Write into a non-empty folder that holds no earlier export (deletes nothing).").action(guarded2(runExport));
+}
+function formatReviewEvent(event) {
+  const ref = `${event.target}:${event.id}`;
+  const note = event.note === undefined || event.note === "" ? [] : [oneLine2(event.note)];
+  const prefix = `#${event.seq}`;
+  switch (event.type) {
+    case "answer":
+      return [
+        `${prefix} ${event.verdict?.toUpperCase() ?? "ANSWER"} ${ref} round:${event.round}`,
+        ...event.option === undefined ? [] : [`option: ${oneLine2(event.option)}`],
+        ...note,
+        ...(event.pins ?? []).map((pin, index) => formatPin(pin, index + 1))
+      ].join(" | ");
+    case "round": {
+      const counts = event.summary === undefined ? [] : Object.entries(event.summary).map(([verdict, count]) => `${verdict} ${count}`);
+      return [
+        `${prefix} ROUND ${event.round} sent`,
+        ...counts.length === 0 ? [] : [counts.join(", ")]
+      ].join(" | ");
+    }
+    case "status":
+      return [`${prefix} STATUS ${ref} -> ${event.status ?? "?"}`, ...note].join(" | ");
+    case "redrawn":
+    case "note":
+    case "upsert":
+      return [`${prefix} ${event.type.toUpperCase()} ${ref}`, ...note].join(" | ");
+  }
+}
+function formatPin(pin, index) {
+  const { label, position } = describeAnchor(pin.anchor);
+  const place = position === undefined ? "" : ` (${position.x},${position.y})`;
+  return `pin${index} ${label}${place}: ${oneLine2(pin.text)}`;
+}
+function guarded2(action) {
+  return async (...args) => {
+    try {
+      await action(...args);
+    } catch (error) {
+      if (!(error instanceof ReviewError)) {
+        throw error;
+      }
+      process.stderr.write(`${error.message}
+`);
+      process.exitCode = 1;
+    }
+  };
+}
+function print2(text) {
+  process.stdout.write(`${text}
+`);
+}
+function openStore(opts) {
+  return new ReviewStore(resolve4(opts.dir));
+}
+function collect(value, previous) {
+  return [...previous, value];
+}
+function oneLine2(text) {
+  return text.replace(/\r?\n|\r/g, " ");
+}
+function parseInteger(value, flag, min) {
+  const number = Number(value);
+  if (value.trim() === "" || !Number.isInteger(number) || number < min) {
+    throw new ReviewError(`${flag} must be an integer >= ${min}, got "${value}"`);
+  }
+  return number;
+}
+function splitPair(raw, flag, shape) {
+  const index = raw.indexOf("=");
+  if (index < 1) {
+    throw new ReviewError(`${flag} must look like ${shape}, got "${raw}"`);
+  }
+  return [raw.slice(0, index), raw.slice(index + 1)];
+}
+function withArtifactOptions(command) {
+  return command.option("--src <path>", "The file to show, inside the project.").option("--kind <value>", `${ITEM_KINDS.join("|")}; defaults to the one the --src extension implies.`).option("--still <path>", "A still image for an html or video file, inside the project.").option("--width <n>", "CSS pixel viewport width an html file renders at.");
+}
+function artifactInput(root, opts) {
+  if (opts.src === undefined) {
+    if (opts.kind !== undefined || opts.still !== undefined) {
+      throw new ReviewError("--kind and --still need a --src");
+    }
+    return {
+      width: opts.width === undefined ? undefined : parseInteger(opts.width, "--width", 1)
+    };
+  }
+  const kind = opts.kind === undefined ? kindForPath(opts.src) : parseOneOf(opts.kind, ITEM_KINDS, "--kind");
+  if (kind === undefined) {
+    throw new ReviewError(`--kind is required: the extension of ${opts.src} implies none of ${ITEM_KINDS.join(", ")}`);
+  }
+  return {
+    kind,
+    src: projectFile(root, opts.src, "--src"),
+    still: opts.still === undefined ? undefined : projectFile(root, opts.still, "--still"),
+    width: opts.width === undefined ? undefined : parseInteger(opts.width, "--width", 1)
+  };
+}
+function projectFile(root, path, flag) {
+  const absolute = resolve4(root, path);
+  const inside = relative5(root, absolute);
+  if (inside === "" || inside.startsWith("..") || isAbsolute(inside)) {
+    throw new ReviewError(`${flag} must name a file inside the project, got "${path}"`);
+  }
+  if (!statSync9(absolute, { throwIfNoEntry: false })?.isFile()) {
+    throw new ReviewError(`${flag} file not found: ${path} (relative to ${root})`);
+  }
+  return inside.split(sep3).join("/");
+}
+function parseOptions(raw, recommend) {
+  const options = raw.map((entry) => {
+    const index = entry.indexOf("::");
+    const label = (index === -1 ? entry : entry.slice(0, index)).trim();
+    const note = index === -1 ? "" : entry.slice(index + 2).trim();
+    return {
+      label,
+      ...note === "" ? {} : { note },
+      ...label === recommend ? { recommended: true } : {}
+    };
+  });
+  if (recommend !== undefined && !options.some((option) => option.recommended === true)) {
+    throw new ReviewError(`--recommend must be one of ${options.map((option) => option.label).join(", ")}`);
+  }
+  return options;
+}
+function attachOptionSources(root, options, raw) {
+  const sources = new Map;
+  for (const entry of raw) {
+    const index = entry.indexOf("::");
+    const label = entry.slice(0, Math.max(index, 0)).trim();
+    const path = index === -1 ? "" : entry.slice(index + 2).trim();
+    if (label === "" || path === "") {
+      throw new ReviewError(`--option-src must look like label::path, got "${entry}"`);
+    }
+    if (!options.some((option) => option.label === label)) {
+      const labels = options.map((option) => option.label).join(", ");
+      throw new ReviewError(`--option-src names no option "${label}"; the options are ${labels}`);
+    }
+    const kind = kindForPath(path);
+    if (kind === undefined) {
+      throw new ReviewError(`--option-src ${path}: the extension implies none of ${ITEM_KINDS.join(", ")}`);
+    }
+    sources.set(label, { kind, src: projectFile(root, path, "--option-src") });
+  }
+  return options.map((option) => {
+    const source = sources.get(option.label);
+    return source === undefined ? option : { label: option.label, note: option.note, recommended: option.recommended, ...source };
+  });
+}
+function readJson2(file) {
+  const path = resolve4(file);
+  let raw;
+  try {
+    raw = readFileSync13(path, "utf8");
+  } catch (error) {
+    if (error instanceof Error && error.code === "ENOENT") {
+      throw new ReviewError(`import file not found: ${path}`);
+    }
+    throw error;
+  }
+  try {
+    return JSON.parse(raw);
+  } catch (error) {
+    if (error instanceof SyntaxError) {
+      throw new ReviewError(`${path}: invalid JSON (${error.message})`);
+    }
+    throw error;
+  }
+}
+function describeAnchor(anchor) {
+  switch (anchor.kind) {
+    case "point":
+      return { label: "point", position: fixed(anchor.x, anchor.y) };
+    case "element":
+      return { label: `element ${oneLine2(anchor.selector)}`, position: fixed(anchor.x, anchor.y) };
+    case "time":
+      return {
+        label: `time ${anchor.t}s`,
+        position: anchor.x === undefined || anchor.y === undefined ? undefined : fixed(anchor.x, anchor.y)
+      };
+    case "quote":
+      return { label: `quote "${oneLine2(anchor.exact)}"` };
+    case "page":
+      return { label: `page ${anchor.page}` };
+  }
+}
+function fixed(x, y) {
+  return { x: x.toFixed(2), y: y.toFixed(2) };
+}
+function formatPinDetail(pin, index) {
+  const { label, position } = describeAnchor(pin.anchor);
+  const place = position === undefined ? "" : ` at (${position.x}, ${position.y})`;
+  return `pin ${index} ${label}${place}: ${oneLine2(pin.text)}`;
+}
+function listedItems(hub, status) {
+  if (status === undefined || status === "redo") {
+    return pendingRevisions(hub);
+  }
+  return hub.items.filter((item) => item.status === status).map((item) => ({ item, note: item.notes.at(-1) }));
+}
+function listBlock(item, note) {
+  return [
+    `${item.status} ${item.id} (${shownFile(item)})${note === undefined ? "" : ` round ${note.round}`}`,
+    ...note === undefined || note.text === "" ? [] : [`  note: ${oneLine2(note.text)}`],
+    ...(note?.pins ?? []).map((pin, index) => `  ${formatPinDetail(pin, index + 1)}`)
+  ];
+}
+function shownFile(item) {
+  return item.src === undefined ? "spec" : `${item.kind} ${item.src}`;
+}
+function hubSummary(hub) {
+  return {
+    round: hub.round,
+    counts: {
+      items: Object.fromEntries(SUMMARY_ORDER.map((status) => [status, hub.items.filter((item) => item.status === status).length])),
+      decisions: Object.fromEntries(DECISION_STATUSES.map((status) => [
+        status,
+        hub.decisions.filter((decision) => decision.status === status).length
+      ]))
+    }
+  };
+}
+function summaryLine(hub) {
+  const { round, counts } = hubSummary(hub);
+  const join = (record) => Object.entries(record).map(([status, count]) => `${status} ${count}`).join(", ");
+  return `items: ${join(counts.items)}; decisions: ${join(counts.decisions)}; round ${round}`;
+}
+function showLines(entity) {
+  const artifact = [
+    ["kind", entity.kind],
+    ["src", entity.src],
+    ["still", entity.still],
+    ["width", entity.width?.toString()]
+  ];
+  const fields = "options" in entity ? [
+    ["status", entity.status],
+    ["group", entity.group],
+    ...artifact,
+    ["context", entity.context],
+    ["example", entity.example],
+    ["chosen", entity.chosen],
+    ...entity.options.map((option) => [
+      `option ${option.label}${option.src === undefined ? "" : ` [${option.kind} ${option.src}]`}` + (option.recommended === true ? " (recommended)" : ""),
+      option.note ?? ""
+    ]),
+    ["updated", entity.updated]
+  ] : [
+    ["status", entity.status],
+    ...artifact,
+    ["group", entity.group],
+    ["brief", entity.brief],
+    ["summary", entity.summary],
+    ["body", entity.body === undefined ? undefined : oneLine2(entity.body)],
+    ...(entity.versions ?? []).map((version) => [
+      `version ${version.label}`,
+      `${version.src}${version.note === undefined ? "" : ` (${oneLine2(version.note)})`}`
+    ]),
+    ...entity.links.map((link) => [`link ${link.to}`, link.label]),
+    ...Object.entries(entity.meta).map(([key, value]) => [`meta ${key}`, value]),
+    ["updated", entity.updated]
+  ];
+  const heading = "options" in entity ? `decision ${entity.id}: ${entity.title}` : `item ${entity.id}: ${entity.name}`;
+  return [
+    heading,
+    ...fields.flatMap(([label, value]) => value === undefined ? [] : [`${label}: ${value}`.trimEnd()]),
+    `notes (${entity.notes.length}):`,
+    ...entity.notes.flatMap((note) => [
+      `  ${noteHeading(note)}: ${oneLine2(note.text)}`.trimEnd(),
+      ...note.pins.map((pin, index) => `    ${formatPinDetail(pin, index + 1)}`)
+    ])
+  ];
+}
+function noteHeading(note) {
+  const extra = note.option !== undefined ? ` option "${note.option}"` : note.status !== undefined ? ` -> ${note.status}` : "";
+  return `${note.at} ${note.by} ${note.type}${extra} round ${note.round}`;
+}
+async function runServe(opts) {
+  const root = resolve4(opts.dir);
+  await Promise.resolve().then(() => init_review_server());
+  const seq = openStore(opts).lastSeq();
+  const running = readServerInfo(root);
+  if (running !== undefined) {
+    print2(`ALREADY url=${running.url} pid=${running.pid} seq=${seq}`);
+    return;
+  }
+  const port = opts.port === undefined ? undefined : parseInteger(opts.port, "--port", 0);
+  if (opts.detach === true) {
+    relaunchServe(root, port);
+    const started = await waitForServer(() => readServerInfo(root));
+    print2(`SERVE url=${started.url} pid=${started.pid} root=${root} seq=${seq}`);
+    if (opts.open === true) {
+      openBrowser(started.url);
+    }
+    return;
+  }
+  const server = await startReviewServer({ root, port });
+  print2(`SERVE url=${server.url} pid=${process.pid} root=${root} seq=${seq}`);
+  if (opts.open === true) {
+    openBrowser(server.url);
+  }
+  const stop = () => {
+    server.close().then(() => process.exit(0));
+  };
+  process.once("SIGINT", stop);
+  process.once("SIGTERM", stop);
+}
+function relaunchServe(root, port) {
+  const script = process.argv[1];
+  if (script === undefined) {
+    throw new ReviewError("cannot start the server in the background: the ac entry script path is unknown");
+  }
+  const args = ["review", "serve", "--dir", root, ...port === undefined ? [] : ["--port", String(port)]];
+  spawn3(process.execPath, [...process.execArgv, script, ...args], { detached: true, stdio: "ignore" }).unref();
+}
+async function waitForServer(read) {
+  const deadline = Date.now() + DETACH_TIMEOUT_MS;
+  for (;; ) {
+    const found = read();
+    if (found !== undefined) {
+      return found;
+    }
+    if (Date.now() >= deadline) {
+      throw new ReviewError(`review server did not start within ${DETACH_TIMEOUT_MS / 1000} s`);
+    }
+    await sleep(DETACH_POLL_MS);
+  }
+}
+function openBrowser(url) {
+  const child = spawn3(process.platform === "darwin" ? "open" : "xdg-open", [url], {
+    detached: true,
+    stdio: "ignore"
+  });
+  child.on("error", (error) => {
+    process.stderr.write(`could not open the browser: ${error.message}
+`);
+  });
+  child.unref();
+}
+async function runWatch(opts) {
+  const store = openStore(opts);
+  store.read();
+  const interval = parseInteger(opts.interval, "--interval", 1);
+  let after = opts.after === undefined ? store.lastSeq() : parseInteger(opts.after, "--after", 0);
+  await Promise.resolve().then(() => init_review_server());
+  print2(`WATCH hub=${store.dir} after=${after} url=${readServerInfo(store.root)?.url ?? "none"}`);
+  for (;; ) {
+    const last = store.lastSeq();
+    if (last < after) {
+      print2(`RESET seq=${last} (events.jsonl shrank below ${after}; watching from its new end)`);
+      after = last;
+    }
+    for (const event of store.events(after)) {
+      after = event.seq;
+      if (opts.all !== true && !USER_EVENT_TYPES.has(event.type)) {
+        continue;
+      }
+      print2(formatReviewEvent(event));
+      if (opts.untilRound === true && event.type === "round") {
+        return;
+      }
+    }
+    await sleep(interval);
+  }
+}
+async function runExport(out, opts) {
+  await Promise.resolve().then(() => init_review_export());
+  const target = resolve4(out);
+  const report = exportReview(openStore(opts), target, {
+    statuses: opts.status?.split(",").map((status) => parseOneOf(status.trim(), ITEM_STATUSES, "--status")),
+    force: opts.force
+  });
+  for (const { from, ref, reason } of report.skipped) {
+    process.stderr.write(`skipped ${from}: ${ref} (${reason})
+`);
+  }
+  print2(`exported ${report.items} items, ${report.decisions} decisions, ${report.files} files (${formatSize(report.bytes)}) to ${target}`);
+  print2(`open ${join17(target, "index.html")}`);
+}
+function formatSize(bytes) {
+  const kilobytes = bytes / 1024;
+  return kilobytes < 1024 ? `${kilobytes.toFixed(1)} KB` : `${(kilobytes / 1024).toFixed(1)} MB`;
+}
+function sleep(ms) {
+  return new Promise((done) => setTimeout(done, ms));
+}
+
+// src/stitch-cli.ts
+import { createHash as createHash4 } from "node:crypto";
+import { closeSync as closeSync5, constants as constants5, mkdirSync as mkdirSync7, openSync as openSync5, readFileSync as readFileSync14, renameSync as renameSync4, statSync as statSync10, writeSync as writeSync4 } from "node:fs";
+import { basename as basename10, dirname as dirname5, isAbsolute as isAbsolute2, join as join18, relative as relative6, resolve as resolve5 } from "node:path";
+
+// src/stitch-client.ts
+import http from "node:http";
+import https from "node:https";
+var DEFAULT_ENDPOINT = "https://stitch.googleapis.com/mcp";
+var READ_TIMEOUT_MS = 60000;
+var GENERATION_TIMEOUT_MS = 900000;
+var PROJECT_PAGE_SIZE = 100;
+
+class StitchError extends Error {
+  name = "StitchError";
+}
+
+class StitchToolError extends StitchError {
+  name = "StitchToolError";
+}
+
+class StitchTransportError extends StitchError {
+  name = "StitchTransportError";
+}
+function bareId(name) {
+  return name.slice(name.lastIndexOf("/") + 1);
+}
+
+class StitchClient {
+  apiKey;
+  fetchImpl;
+  endpoint;
+  nextId = 1;
+  constructor(options) {
+    const apiKey = options.apiKey?.trim() ?? "";
+    if (apiKey === "") {
+      throw new StitchError("STITCH_API_KEY is not set");
+    }
+    this.apiKey = apiKey;
+    this.fetchImpl = options.fetch ?? nodeFetch;
+    this.endpoint = options.endpoint ?? DEFAULT_ENDPOINT;
+  }
+  async call(tool, args, options = {}) {
+    const id = this.nextId++;
+    const { response, body } = await this.send(tool, options.timeoutMs ?? READ_TIMEOUT_MS, this.endpoint, {
+      method: "POST",
+      headers: {
+        "X-Goog-Api-Key": this.apiKey,
+        "Content-Type": "application/json",
+        Accept: "application/json, text/event-stream"
+      },
+      body: JSON.stringify({ jsonrpc: "2.0", id, method: "tools/call", params: { name: tool, arguments: args } })
+    });
+    if (!response.ok) {
+      throw httpError(tool, response);
+    }
+    const isStream = (response.headers.get("content-type") ?? "").includes("text/event-stream");
+    const message = isStream ? messageFromStream(tool, body, id) : parseJson2(tool, body);
+    if (message.error !== undefined) {
+      throw new StitchToolError(`Stitch ${tool} failed: ${message.error.message ?? "JSON-RPC error"}`);
+    }
+    const result = message.result;
+    if (result === undefined) {
+      throw new StitchError(`Stitch ${tool} returned no result`);
+    }
+    const text = result.content?.[0]?.text;
+    if (result.isError === true) {
+      throw new StitchToolError(`Stitch ${tool} failed: ${text ?? "unknown error"}`);
+    }
+    if (result.structuredContent !== undefined) {
+      return result.structuredContent;
+    }
+    if (text === undefined) {
+      throw new StitchError(`Stitch ${tool} returned no content`);
+    }
+    return parseJson2(tool, text);
+  }
+  async downloadHtml(file) {
+    const { html } = await this.call("download_file", { name: file.name });
+    if (typeof html !== "string") {
+      throw new StitchError(`Stitch download_file returned no HTML for ${file.name}`);
+    }
+    return html;
+  }
+  async downloadImage(file) {
+    const { image } = await this.call("download_file", { name: file.name });
+    if (typeof image !== "string") {
+      throw new StitchError(`Stitch download_file returned no image for ${file.name}`);
+    }
+    return Buffer.from(image, "base64");
+  }
+  listProjects(pageSize, pageToken) {
+    return this.call("list_projects", { pageSize, ...pageToken === undefined ? {} : { pageToken } });
+  }
+  async findProjectByTitle(title) {
+    let pageToken;
+    do {
+      const page = await this.listProjects(PROJECT_PAGE_SIZE, pageToken);
+      const match = page.projects?.find((project) => project.title === title);
+      if (match !== undefined) {
+        return match;
+      }
+      pageToken = page.nextPageToken === "" ? undefined : page.nextPageToken;
+    } while (pageToken !== undefined);
+    return;
+  }
+  getProject(projectId) {
+    return this.call("get_project", { name: `projects/${projectId}` });
+  }
+  createProject(title) {
+    return this.call("create_project", { title });
+  }
+  uploadDesignMd(projectId, designMd) {
+    return this.call("upload_design_md", {
+      projectId,
+      designMdBase64: Buffer.from(designMd).toString("base64")
+    });
+  }
+  createDesignSystemFromDesignMd(projectId, instance, deviceType) {
+    return this.call("create_design_system_from_design_md", {
+      projectId,
+      selectedScreenInstance: { id: instance.id, sourceScreen: instance.sourceScreen },
+      ...deviceType === undefined ? {} : { deviceType }
+    });
+  }
+  async getScreen(name) {
+    return withId(await this.call("get_screen", { name }));
+  }
+  updateScreen(args) {
+    return this.call("update_screen", args);
+  }
+  async generateScreens(tool, args) {
+    let result;
+    try {
+      result = await this.call(tool, args, { timeoutMs: GENERATION_TIMEOUT_MS });
+    } catch (error) {
+      if (!(error instanceof StitchTransportError)) {
+        throw error;
+      }
+      throw new StitchError(`Stitch ${tool} lost its answer (${error.message}); the generation may still finish in project ` + `${args.projectId}. Do not rerun it: find the screen in Stitch and record it with ` + "`ac stitch adopt <stem> <screenId>`.");
+    }
+    const components = result.outputComponents ?? [];
+    const screens = drawnScreens(components.flatMap((component) => component.design?.screens ?? []));
+    const notes = components.flatMap((component) => component.text === undefined ? [] : [component.text]);
+    if (screens.length === 0) {
+      const said = notes.length === 0 ? "" : `: ${notes.join(" ")}`;
+      throw new StitchError(`Stitch ${tool} returned no screens${said}`);
+    }
+    return {
+      screens,
+      notes,
+      suggestions: components.flatMap((component) => component.suggestion ?? [])
+    };
+  }
+  async send(label, timeoutMs, url, init) {
+    try {
+      const response = await this.fetchImpl(url, { ...init, signal: AbortSignal.timeout(timeoutMs) });
+      return { response, body: await response.text() };
+    } catch (error) {
+      throw asTransportError(label, error, timeoutMs);
+    }
+  }
+}
+var nodeFetch = (input, init = {}) => new Promise((resolve, reject) => {
+  if (init.body !== undefined && init.body !== null && typeof init.body !== "string") {
+    reject(new TypeError("nodeFetch sends string bodies only"));
+    return;
+  }
+  const url = new URL(input);
+  const failWith = (error) => {
+    reject(init.signal?.aborted === true ? init.signal.reason : new TypeError(`fetch failed: ${error.message}`, {
+      cause: error
+    }));
+  };
+  const request = (url.protocol === "http:" ? http : https).request(url, {
+    method: init.method ?? "GET",
+    headers: Object.fromEntries(new Headers(init.headers)),
+    signal: init.signal ?? undefined,
+    agent: false
+  }, (response) => {
+    const chunks = [];
+    response.on("data", (chunk) => chunks.push(chunk));
+    response.on("error", failWith);
+    response.on("close", () => {
+      if (!response.complete) {
+        failWith(new Error("connection closed before the response ended"));
+      }
+    });
+    response.on("end", () => {
+      const headers = new Headers;
+      for (const [name, value] of Object.entries(response.headers)) {
+        for (const entry of Array.isArray(value) ? value : [value]) {
+          if (entry !== undefined) {
+            headers.append(name, entry);
+          }
+        }
+      }
+      const body = chunks.length === 0 ? null : Buffer.concat(chunks);
+      resolve(new Response(body, { status: response.statusCode ?? 502, headers }));
+    });
+  });
+  request.on("error", failWith);
+  request.end(init.body ?? undefined);
+});
+function withId(screen) {
+  return { ...screen, id: screen.id ?? bareId(screen.name) };
+}
+function drawnScreens(screens) {
+  return screens.filter((screen) => screen.screenType !== "DOCUMENT").map(withId);
+}
+function asTransportError(label, error, timeoutMs) {
+  if (error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError")) {
+    return new StitchTransportError(`Stitch ${label} timed out after ${Math.round(timeoutMs / 1000)}s`);
+  }
+  if (error instanceof TypeError) {
+    return new StitchTransportError(`Stitch ${label} lost its connection: ${error.message}`);
+  }
+  return error;
+}
+function httpError(label, response) {
+  const wait = response.headers.get("retry-after") ?? "unset";
+  const retryAfter = response.status === 429 ? ` (Retry-After: ${wait})` : "";
+  return new StitchError(`Stitch ${label} failed with HTTP ${response.status}${retryAfter}`);
+}
+function parseJson2(label, text) {
+  try {
+    return JSON.parse(text);
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) {
+      throw error;
+    }
+    throw new StitchError(`Stitch ${label} returned a body that is not JSON`);
+  }
+}
+function messageFromStream(label, body, id) {
+  for (const event of body.split(/\r?\n\r?\n/)) {
+    const data = event.split(/\r?\n/).filter((line) => line.startsWith("data:")).map((line) => line.slice(5).trimStart()).join(`
+`);
+    if (data === "") {
+      continue;
+    }
+    const message = parseJson2(label, data);
+    if (message.id === id) {
+      return message;
+    }
+  }
+  throw new StitchError(`Stitch ${label} event stream held no response for request ${id}`);
+}
+
+// src/stitch-cli.ts
+var STATE_FILE = ".ac/design/stitch.json";
+var SCREEN_DIR = ".ac/design/stitch";
+var STEM_PATTERN = /^[a-z0-9][a-z0-9-]*$/;
+var SCREEN_ID_PATTERN = /^[A-Za-z0-9_-]+$/;
+var DEVICES = ["MOBILE", "DESKTOP", "TABLET", "AGNOSTIC"];
+var CREATIVE_RANGES = ["REFINE", "EXPLORE", "REIMAGINE"];
+var ASPECTS = ["LAYOUT", "COLOR_SCHEME", "IMAGES", "TEXT_FONT", "TEXT_CONTENT"];
+var MAX_VARIANTS = 5;
+function registerStitchCommands(program, runtime = {}) {
+  const env = runtime.env ?? process.env;
+  const out = runtime.stdout ?? ((line) => void process.stdout.write(`${line}
+`));
+  const fail = runtime.fail ?? ((message) => {
+    process.stderr.write(`${message}
+`);
+    process.exitCode = 1;
+  });
+  const newClient = () => new StitchClient({
+    apiKey: env.STITCH_API_KEY,
+    fetch: runtime.fetch
+  });
+  const open = (opts) => {
+    const root = resolve5(opts.dir);
+    return { root, client: newClient(), state: readState(root), out };
+  };
+  const guarded = (action) => async (...args) => {
+    try {
+      await action(...args);
+    } catch (error) {
+      if (!(error instanceof StitchError)) {
+        throw error;
+      }
+      fail(error.message);
+    }
+  };
+  const stitch = program.command("stitch").description("Design with Google Stitch through its API (STITCH_API_KEY): one Stitch project per repo, " + "screens saved under <project>/.ac/design/stitch/.");
+  const sub = (spec, description) => stitch.command(spec).description(description).option("--dir <path>", "Project root holding .ac/design/.", process.cwd());
+  const withGeneration = (command) => command.option("--prompt <text>", "The prompt.").option("--prompt-file <path>", "A file inside the project holding the prompt.").option("--device <type>", `Device type: ${DEVICES.join("|")}.`).option("--model <id>", "Stitch model id.");
+  sub("status", "Show whether the API key is set and works, and the project and design system on record.").action(guarded(async (opts) => {
+    const root = resolve5(opts.dir);
+    const state = readState(root);
+    const hasKey = (env.STITCH_API_KEY?.trim() ?? "") !== "";
+    out(`key: ${hasKey ? "set" : "not set"}`);
+    if (hasKey) {
+      await newClient().listProjects(1);
+      out("api: ok");
+    }
+    out(`project: ${state.projectId === undefined ? "none" : `${state.projectId} (${state.title ?? ""})`}`);
+    out(`design system: ${state.designSystem?.assetId ?? "none"}`);
+    out(`screens: ${Object.keys(state.screens).length}`);
+  }));
+  sub("project", "Find or create this repo's Stitch project and import DESIGN.md as its design system.").option("--title <value>", "Project title to find or create (defaults to the folder name).").option("--device <type>", `Device type of the DESIGN.md screen: ${DEVICES.join("|")}.`).option("--no-design-md", "Skip the DESIGN.md import.").action(guarded(async (opts) => {
+    const device = parseDevice(opts.device);
+    await resolveProject(open(opts), opts.title, opts.designMd, device);
+  }));
+  withGeneration(sub("generate <stem>", "Generate screens from a prompt and save them as <stem>.")).action(guarded(async (stem, opts) => {
+    stemOf(stem);
+    const session = open(opts);
+    const args = generationArgs(session, opts);
+    if (session.state.designSystem !== undefined) {
+      args.designSystem = `assets/${session.state.designSystem.assetId}`;
+    }
+    const generation = await session.client.generateScreens("generate_screen_from_text", args);
+    await saveGeneration(session, generation, (index) => index === 0 ? stem : `${stem}-${index + 1}`);
+  }));
+  withGeneration(sub("variants <stem>", "Generate variants of <stem> and save them as <stem>-v1, <stem>-v2...")).option("--count <n>", `Number of variants, 1 to ${MAX_VARIANTS}.`, "3").option("--range <value>", `Creative range: ${CREATIVE_RANGES.join("|")}.`, "EXPLORE").option("--aspect <value>", `Aspect to vary, repeatable: ${ASPECTS.join("|")}.`, collect2, []).action(guarded(async (stem, opts) => {
+    const session = open(opts);
+    const count = Number(opts.count);
+    if (!Number.isInteger(count) || count < 1 || count > MAX_VARIANTS) {
+      throw new StitchError(`--count must be an integer from 1 to ${MAX_VARIANTS}`);
+    }
+    const aspects = opts.aspect.map((aspect) => parseOneOf2(aspect, ASPECTS, "--aspect"));
+    const args = generationArgs(session, opts, stem);
+    args.variantOptions = {
+      variantCount: count,
+      creativeRange: parseOneOf2(opts.range, CREATIVE_RANGES, "--range"),
+      ...aspects.length === 0 ? {} : { aspects }
+    };
+    const generation = await session.client.generateScreens("generate_variants", args);
+    await saveGeneration(session, generation, (index) => `${stem}-v${index + 1}`);
+  }));
+  withGeneration(sub("edit <stem>", "Edit <stem> with a prompt; the result replaces its files and screen id.")).action(guarded(async (stem, opts) => {
+    const session = open(opts);
+    const args = generationArgs(session, opts, stem);
+    const generation = await session.client.generateScreens("edit_screens", args);
+    await saveGeneration(session, generation, (index) => index === 0 ? stem : `${stem}-${index + 1}`);
+  }));
+  sub("pull <stem>", "Fetch the current HTML and screenshot of <stem> again.").action(guarded(async (stem, opts) => {
+    const session = open(opts);
+    const record = knownScreen(session.state, stem);
+    const screen = await session.client.getScreen(screenResource(session.state, record));
+    await saveScreens(session, [screen], () => stem);
+  }));
+  sub("adopt <stem> <screenId>", "Record an existing Stitch screen (one made in the Stitch UI, or lost to a timeout) " + "as <stem> and download it.").action(guarded(async (stem, screenId, opts) => {
+    stemOf(stem);
+    if (!SCREEN_ID_PATTERN.test(screenId)) {
+      throw new StitchError(`A screen id must match ${SCREEN_ID_PATTERN.source}, got "${screenId}"`);
+    }
+    const session = open(opts);
+    const screen = await session.client.getScreen(`projects/${projectIdOf(session.state)}/screens/${screenId}`);
+    if (screen.screenType === "DOCUMENT") {
+      throw new StitchError(`Screen ${screenId} is a DESIGN.md document, not a drawn screen`);
+    }
+    await saveScreens(session, [screen], () => stem);
+  }));
+  sub("upload <stem>", "Replace the HTML (and optionally the screenshot) of <stem> in Stitch.").requiredOption("--html <path>", "HTML file inside the project.").option("--png <path>", "Screenshot PNG inside the project.").action(guarded(async (stem, opts) => {
+    const session = open(opts);
+    const record = knownScreen(session.state, stem);
+    const html = readFileSync14(projectFile2(session.root, opts.html, "--html"));
+    const png = opts.png === undefined ? undefined : readFileSync14(projectFile2(session.root, opts.png, "--png"));
+    await session.client.updateScreen({
+      name: screenResource(session.state, record),
+      htmlCodeBase64: html.toString("base64"),
+      ...png === undefined ? {} : { screenshotBase64: png.toString("base64") },
+      updateMask: png === undefined ? ["html_code"] : ["html_code", "screenshot"]
+    });
+    out(`uploaded ${stem} ${record.screenId}`);
+  }));
+}
+async function resolveProject(session, requestedTitle, importDesignMd, device) {
+  const { client, state, root, out } = session;
+  const title = requestedTitle ?? state.title ?? basename10(root);
+  let projectId = state.projectId;
+  let source = "reused";
+  let projectTitle = state.title ?? title;
+  if (projectId !== undefined) {
+    try {
+      projectTitle = (await client.getProject(projectId)).title ?? projectTitle;
+    } catch (error) {
+      if (!(error instanceof StitchToolError)) {
+        throw error;
+      }
+      projectId = undefined;
+    }
+  }
+  if (projectId === undefined) {
+    const found = await client.findProjectByTitle(title);
+    const project = found ?? await client.createProject(title);
+    source = found === undefined ? "created" : "found";
+    projectId = bareId(project.name);
+    projectTitle = project.title ?? title;
+  }
+  if (projectId !== state.projectId) {
+    delete state.designSystem;
+    state.screens = {};
+  }
+  state.projectId = projectId;
+  state.title = projectTitle;
+  writeState(root, state);
+  let designSystem = "none";
+  const designMdPath = join18(root, "DESIGN.md");
+  if (importDesignMd && statSync10(designMdPath, { throwIfNoEntry: false })?.isFile() === true) {
+    const designMd = readFileSync14(designMdPath);
+    const sha = createHash4("sha256").update(designMd).digest("hex");
+    if (state.designSystem?.designMdSha256 === sha) {
+      designSystem = "unchanged";
+    } else {
+      const instance = await client.uploadDesignMd(projectId, designMd);
+      const { assetId } = await client.createDesignSystemFromDesignMd(projectId, instance, device);
+      state.designSystem = { assetId, designMdSha256: sha };
+      writeState(root, state);
+      designSystem = "imported";
+    }
+  } else if (state.designSystem !== undefined) {
+    designSystem = "unchanged";
+  }
+  out(`project ${projectId} ${projectTitle} (${source})`);
+  out(`design system: ${designSystem}${state.designSystem === undefined ? "" : ` ${state.designSystem.assetId}`}`);
+}
+function generationArgs(session, opts, stem) {
+  const { state } = session;
+  const device = parseDevice(opts.device);
+  return {
+    projectId: projectIdOf(state),
+    prompt: readPrompt(session.root, opts),
+    ...stem === undefined ? {} : { selectedScreenIds: [knownScreen(state, stem).screenId] },
+    ...device === undefined ? {} : { deviceType: device },
+    ...opts.model === undefined ? {} : { modelId: opts.model }
+  };
+}
+function readPrompt(root, opts) {
+  if (opts.prompt === undefined === (opts.promptFile === undefined)) {
+    throw new StitchError("Pass exactly one of --prompt and --prompt-file");
+  }
+  const prompt = opts.prompt ?? readFileSync14(projectFile2(root, opts.promptFile ?? "", "--prompt-file"), "utf8");
+  if (prompt.trim() === "") {
+    throw new StitchError("The prompt is empty");
+  }
+  return prompt;
+}
+async function saveGeneration(session, generation, stemFor) {
+  await saveScreens(session, generation.screens, stemFor);
+  for (const note of generation.notes) {
+    session.out(`stitch: ${note.replace(/\s+/g, " ").trim()}`);
+  }
+  for (const suggestion of generation.suggestions) {
+    session.out(`suggestion: ${suggestion}`);
+  }
+}
+async function saveScreens(session, screens, stemFor) {
+  const { client, root, state, out } = session;
+  const saved = screens.map((screen, index) => {
+    const stem = stemOf(stemFor(index));
+    const html = `${SCREEN_DIR}/${stem}.html`;
+    const png = `${SCREEN_DIR}/${stem}.png`;
+    state.screens[stem] = { screenId: screen.id, title: screen.title ?? stem, html, png };
+    return { screen, stem, html, png };
+  });
+  writeState(root, state);
+  mkdirSync7(join18(root, SCREEN_DIR), { recursive: true });
+  for (const { screen: listed, stem, html, png } of saved) {
+    const screen = listed.htmlCode !== undefined && listed.screenshot !== undefined ? listed : await client.getScreen(listed.name);
+    if (screen.htmlCode === undefined || screen.screenshot === undefined) {
+      throw new StitchError(`Screen ${listed.id} has no HTML or screenshot yet; run \`ac stitch pull ${stem}\``);
+    }
+    const [text, bytes] = await Promise.all([
+      client.downloadHtml(screen.htmlCode),
+      client.downloadImage(screen.screenshot)
+    ]);
+    writeAtomic3(join18(root, html), text);
+    writeAtomic3(join18(root, png), bytes);
+    out(`${stem} ${listed.id} ${html} ${png}`);
+  }
+}
+function knownScreen(state, stem) {
+  const record = state.screens[stemOf(stem)];
+  if (record === undefined) {
+    throw new StitchError(`No screen "${stem}" on record in ${STATE_FILE}`);
+  }
+  return record;
+}
+function screenResource(state, record) {
+  return `projects/${projectIdOf(state)}/screens/${record.screenId}`;
+}
+function projectIdOf(state) {
+  if (state.projectId === undefined) {
+    throw new StitchError("No Stitch project on record: run `ac stitch project` first");
+  }
+  return state.projectId;
+}
+function stemOf(stem) {
+  if (!STEM_PATTERN.test(stem)) {
+    throw new StitchError(`A stem must match ${STEM_PATTERN.source}, got "${stem}"`);
+  }
+  return stem;
+}
+function parseDevice(value) {
+  return value === undefined ? undefined : parseOneOf2(value, DEVICES, "--device");
+}
+function parseOneOf2(value, allowed, flag) {
+  const match = allowed.find((candidate) => candidate === value);
+  if (match === undefined) {
+    throw new StitchError(`${flag} must be one of ${allowed.join(", ")}`);
+  }
+  return match;
+}
+function collect2(value, previous) {
+  return [...previous, value];
+}
+function projectFile2(root, path, flag) {
+  const absolute = resolve5(root, path);
+  const inside = relative6(root, absolute);
+  if (inside === "" || inside.startsWith("..") || isAbsolute2(inside)) {
+    throw new StitchError(`${flag} must name a file inside the project, got "${path}"`);
+  }
+  if (!statSync10(absolute, { throwIfNoEntry: false })?.isFile()) {
+    throw new StitchError(`${flag} file not found: ${path} (relative to ${root})`);
+  }
+  return absolute;
+}
+function readState(root) {
+  const path = join18(root, STATE_FILE);
+  if (statSync10(path, { throwIfNoEntry: false }) === undefined) {
+    return { screens: {} };
+  }
+  let raw;
+  try {
+    raw = JSON.parse(readFileSync14(path, "utf8"));
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) {
+      throw error;
+    }
+    throw new StitchError(`${STATE_FILE} is not valid JSON`);
+  }
+  return parseState(raw);
+}
+function parseState(raw) {
+  const record = asRecord(raw, STATE_FILE);
+  const screens = {};
+  for (const [stem, entry] of Object.entries(asRecord(record.screens ?? {}, "screens"))) {
+    const screen = asRecord(entry, `screens.${stem}`);
+    screens[stem] = {
+      screenId: text(screen, "screenId", `screens.${stem}`),
+      title: text(screen, "title", `screens.${stem}`),
+      html: text(screen, "html", `screens.${stem}`),
+      png: text(screen, "png", `screens.${stem}`)
+    };
+  }
+  const state = { screens };
+  if (record.projectId !== undefined) {
+    state.projectId = text(record, "projectId", STATE_FILE);
+    state.title = record.title === undefined ? state.projectId : text(record, "title", STATE_FILE);
+  }
+  if (record.designSystem !== undefined) {
+    const designSystem = asRecord(record.designSystem, "designSystem");
+    state.designSystem = {
+      assetId: text(designSystem, "assetId", "designSystem"),
+      designMdSha256: text(designSystem, "designMdSha256", "designSystem")
+    };
+  }
+  return state;
+}
+function asRecord(value, where) {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new StitchError(`${where} must be an object in ${STATE_FILE}`);
+  }
+  return Object.fromEntries(Object.entries(value));
+}
+function text(record, key, where) {
+  const value = record[key];
+  if (typeof value !== "string" || value === "") {
+    throw new StitchError(`${where}.${key} must be a non-empty string in ${STATE_FILE}`);
+  }
+  return value;
+}
+function writeState(root, state) {
+  const path = join18(root, STATE_FILE);
+  mkdirSync7(dirname5(path), { recursive: true });
+  const document2 = {
+    projectId: state.projectId,
+    title: state.title,
+    ...state.designSystem === undefined ? {} : { designSystem: state.designSystem },
+    screens: state.screens
+  };
+  writeAtomic3(path, `${JSON.stringify(document2, null, 2)}
+`);
+}
+function writeAtomic3(path, content) {
+  const temporary = `${path}.${process.pid}.tmp`;
+  const flags = constants5.O_WRONLY | constants5.O_CREAT | constants5.O_TRUNC | constants5.O_NOFOLLOW;
+  const fd = openSync5(temporary, flags, 420);
+  try {
+    writeSync4(fd, typeof content === "string" ? Buffer.from(content) : content);
+  } finally {
+    closeSync5(fd);
+  }
+  renameSync4(temporary, path);
+}
+
 // src/index.ts
 var program2 = new Command2;
 program2.name("ac").description("ac CLI. Companion runtime for the ac Claude Code plugin.").version(AC_VERSION);
@@ -42134,6 +52698,9 @@ function resolvePrWatchHead(head) {
     throw new PrWatchUsageError("cannot resolve HEAD (not a git checkout, or no commit yet); pass --head <sha>");
   }
 }
+registerReviewCommands(program2);
+registerDesignCommands(program2);
+registerStitchCommands(program2);
 await program2.parseAsync(process.argv);
 
-//# debugId=EC2A95639C257F2A64756E2164756E21
+//# debugId=8C1137CEC831648964756E2164756E21

@@ -53,6 +53,7 @@ Then describe what you want. `/ac:install` is optional and interactive: it write
 - **A QA pass.** `/ac:qa` derives cases from the requirement and the diff, runs them against the live app, and fixes critical and high findings once.
 - **Idea to roadmap.** `/ac:product` runs a feasibility pass and an interview, then writes a PRD, a roadmap and one task file per bundle.
 - **UI with a direction instead of defaults.** `ac:frontend-design` has a read-only design director commit a look and a token plan before any component is written.
+- **Design before code.** `ac:designer` settles the look in `DESIGN.md`, shows three variants wherever a new pattern starts, and draws every other screen from shared HTML components (`ac design build`, which also shoots each screen's PNG with the installed Chrome) for review in the hub; Google Stitch joins through `ac stitch` with an API key, one Stitch project per repository, only where it helps.
 - **Approval rounds in the browser.** `ac:review-hub` puts screens, flows, scripts, documents, videos, audio, PDFs and decisions on a local review page; you approve, pin a revision note on the exact spot, or pick an option, and the agent sees each answer as it is given. Status and history live in `.ac/review/`, committed with the project, beside a generated `README.md` that GitHub renders for anyone with access; `ac review export` writes a static read-only copy for everyone else.
 - **Instruction files that stay small.** `/ac:init-project` audits `CLAUDE.md`, rules and auto-memory line by line, and creates or repairs `PROJECT.md`, `ARCHITECTURE.md` and `DESIGN.md` through their writer skills; hooks hold each memory file to a size budget.
 
@@ -80,8 +81,8 @@ Plan-then-execute is a crowded category. Three things here are not common:
 
 | | Count | |
 |---|---:|---|
-| Skills | 20 | `ac:flow`, `ac:plan`, `ac:execute`, `ac:auto`, `ac:coordinate`, `ac:qa`, `ac:product`, `ac:frontend-design`, `ac:review-hub`, `ac:commit`, `ac:install`, `ac:init-project`, plus eight authoring and reference skills |
-| Agents | 13 | four advisory, four tiered workers, two reviewers, one verifier, one QA tester, one coordinator lane |
+| Skills | 21 | `ac:flow`, `ac:plan`, `ac:execute`, `ac:auto`, `ac:coordinate`, `ac:qa`, `ac:product`, `ac:frontend-design`, `ac:designer`, `ac:review-hub`, `ac:commit`, `ac:install`, `ac:init-project`, plus eight authoring and reference skills |
+| Agents | 14 | four advisory, four tiered workers, one screen drafter, two reviewers, one verifier, one QA tester, one coordinator lane |
 | Hooks | 21 | seven `PreToolUse`, four `PostToolUse`, four `Stop`, three `SessionStart`, one each of `SubagentStop`, `SessionEnd` and `UserPromptSubmit` |
 | Output styles | 1 | `ac:concise`, opt-in and never forced |
 | MCP tools | 6 | docs lookup, code search, web fetch and search (five, through the kodizm service) and a local history search |
@@ -106,6 +107,7 @@ The same workflow runs on [opencode](https://opencode.ai): eight commands, thirt
 | `/ac:qa` | QA-engineer pass over a session's or a plan's work with the project's own test tool (Tapir in a Flutter app, playwright-cli as the fallback): functional, responsive, design and security checks, critical and high findings fixed with one bounded retest, learnings kept in `.ac/qa/learnings.md`. |
 | `/ac:product` | Product-manager pass for one idea: feasibility research with agents, a full interview, then `docs/prd/<slug>.md`, `docs/ROADMAP.md` and one `.ac/tasks/` file per bundle for `/ac:plan` and `/ac:coordinate`. Writes documents only; you start it and you pick what runs next. |
 | `ac:frontend-design` | Builds web, iOS-feel, Material-feel and Flutter UI from a committed direction and a token plan, with `ac:design-director` deciding the look, an optional Google Stitch branch, and a `DESIGN.md` visual-identity contract. |
+| `ac:designer` | The design-first flow: a `DESIGN.md` direction chosen from three, the screen flow as planned hub items, three variants for every new pattern, the rest drawn once by `ac:design-drafter` from component partials and tokens (`ac design build`, with a PNG still per screen), revisions through the review hub, and `ac stitch` for Stitch generations bound to the repository's own Stitch project. |
 | `ac:review-hub` | Presents work for your judgement on a local review page served by `ac review serve`: images, live HTML with element pins, video and audio with timecode pins, markdown and plain-text scripts with quoted-passage pins, PDFs with page pins, and decisions with options, plus a Flow tab that draws the links between items. Each answer applies at once and reaches the agent through `ac review watch`; `.ac/review/` keeps every item's status and history and a generated `README.md` (groups, decisions and the flow as Mermaid, images linked in place) that GitHub renders; `ac review export` writes a static read-only copy for a zip or any static host. |
 | `ac:architecture-md-writer` | Writes or audits an ARCHITECTURE.md for agents: codemap, boundaries, invariants with verify commands, data flows and a change guide. |
 | `/ac:install` | Writes your global `CLAUDE.md`, generates the `my-coding` and `my-language` skills, merges `settings.json` parity, and offers the opt-in `ac:concise` output style. `--upgrade` re-applies it after a plugin update and asks only what is new. |
@@ -118,6 +120,7 @@ The same workflow runs on [opencode](https://opencode.ai): eight commands, thirt
 | `ac:librarian` | sonnet | External docs and OSS research with URL and permalink citations. |
 | `ac:oracle` | opus | Read-only reviewer: checks a plan, diff, report or config change against its sources, with a short advice mode. Never edits. |
 | `ac:design-director` | opus | Read-only design director: three visual directions, a committed token plan, or a screenshot critique. Returns decisions, never code. Called by `ac:frontend-design`. |
+| `ac:design-drafter` | sonnet | Draws self-contained HTML screens and component partials from `DESIGN.md` tokens, including variant sets. Called by `ac:designer`. |
 | `ac:plan-worker-quick` | haiku | Mechanical single-file steps: config edits, renames, scaffolds. |
 | `ac:plan-worker-junior` | sonnet | Standard steps: one to three files, business logic, framework idiom. |
 | `ac:plan-worker-junior-high` | sonnet | Junior's model and effort, for steps the planner marks borderline on coupling or context depth. |
