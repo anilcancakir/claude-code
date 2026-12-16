@@ -1,7 +1,7 @@
 ---
 name: prompt-writer
-description: "Write or audit a prompt another Claude will run: system prompts, subagent briefs, skill, command and agent bodies, CLAUDE.md and rules. Also Gemini prompts."
-when_to_use: "Use when authoring instruction text a model will follow, even if nobody says prompt, and before writing a generate_image, generate_video or generate_music prompt."
+description: "Write or audit a model prompt: system prompts, subagent briefs, skill, command and agent bodies, CLAUDE.md, Gemini prompts."
+when_to_use: "Use when authoring instruction text a model will follow, even if nobody says prompt, and before any generate_image, generate_video or generate_music prompt."
 disable-model-invocation: false
 ---
 
@@ -26,6 +26,7 @@ You are about to write or edit a prompt another Claude will execute. The Claude 
 | `${CLAUDE_SKILL_DIR}/references/worked-examples.md` | A complete prompt as a starting template (extraction, code review, custom agent, long-document RAG, slash command, meta-prompt). |
 | `${CLAUDE_SKILL_DIR}/references/gemini-tuning.md` | A Gemini text or agent model: delimiters, placement, thinking and sampling deltas, how Gemini CLI and Antigravity prompts are built. |
 | `${CLAUDE_SKILL_DIR}/references/gemini-media-prompts.md` | The prompt for `generate_image`, `generate_video` or `generate_music`: the chat-model hop, which options are fields and which are text, image, edit, video and music rules, worked prompts. |
+| `${CLAUDE_SKILL_DIR}/references/gemini-image-assets.md` | A `generate_image` asset with a transparent background, a sprite sheet of animation frames or an icon set: key-colour prompts, worked prompts, and the export through `${CLAUDE_SKILL_DIR}/scripts/image_assets.py`. |
 | `${CLAUDE_SKILL_DIR}/references/gemini-model-cards.md` | A specific Gemini model: the per-model matrix and cards for 3.8 Flash, Hydrogen, Carbon, Argon, older Flash and 3.1 Pro, plus a porting table. |
 | `${CLAUDE_SKILL_DIR}/references/gemini-4-neon-tuning.md` | `gemini-4-neon`, any Gemini 4 model, or Antigravity rules, skills and Orchestrator: thinking levels, pre-tool text, turn state, reported failure modes. |
 
@@ -46,9 +47,10 @@ Route by what you are about to produce. Each branch points at a reference for th
 
 ```
 Writing the prompt for generate_image, generate_video or generate_music?
-├── YES → read `${CLAUDE_SKILL_DIR}/references/gemini-media-prompts.md` and nothing
-│         else: its rules, worked prompts and checklist cover the whole call, and the
-│         rest of this body targets Claude.
+├── YES → read `${CLAUDE_SKILL_DIR}/references/gemini-media-prompts.md`, plus
+│         `${CLAUDE_SKILL_DIR}/references/gemini-image-assets.md` for a transparent
+│         asset, sprite sheet or icon set, and nothing else: they cover the whole call,
+│         and the rest of this body targets Claude.
 └── NO  → continue
         ↓
 Writing a prompt for a Gemini text or agent model?
@@ -68,9 +70,8 @@ Writing a SKILL.md body or a slash workflow (/name [args])?
 └── NO  → continue
         ↓
 Writing a custom subagent definition (.claude/agents/<name>.md)?
-├── YES → use this skill for the system-prompt body, route the agent SHAPE
-│         (tools, model, permissions, isolation) through `ac:agent-creator`.
-│         Then read `${CLAUDE_SKILL_DIR}/references/subagent-prompts.md`.
+├── YES → use this skill for the system-prompt body and read
+│         `${CLAUDE_SKILL_DIR}/references/subagent-prompts.md`.
 └── NO  → continue
         ↓
 Writing CLAUDE.md, CLAUDE.local.md, or .claude/rules/*.md?
@@ -192,7 +193,6 @@ What the host already says depends on the model's prompt shape; restate only wha
 This skill owns the prompt text; the shape around it routes through a sibling skill, and both stay loaded:
 
 - A SKILL.md body or a slash workflow body (`/name [args]`): `ac:skill-creator`.
-- A subagent definition (`.claude/agents/<name>.md`): `ac:agent-creator`.
 - `CLAUDE.md`, `CLAUDE.local.md` or `.claude/rules/<topic>.md`: `ac:claude-md-rules-creator`.
 - `PROJECT.md`, `ARCHITECTURE.md` or `DESIGN.md`: `ac:project-md-writer`, `ac:architecture-md-writer`, `ac:design-md-writer`.
 - A direct Agent tool call (no custom subagent type): no sibling; this skill covers the `prompt` field.

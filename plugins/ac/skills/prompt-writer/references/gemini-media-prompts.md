@@ -66,6 +66,7 @@ Rules, from the image guide, the Cloud guide and the Help page unless marked:
 - **Break a crowded scene into steps**: "First, a background of ... Then, in the foreground ... Finally ...". **Doc**
 - **Ratio by option.** Pass `aspect_ratio`; it is a real setting, where ratio words in the prompt are only a request the guide says "may not always" be honoured. With no ratio the result has been landscape (1408x768, 1376x768). **Code**, **Doc**, **Measured**
 - **Expect seconds, not minutes**: a picture took about 13 to 25 seconds in the calls measured here. **Measured**
+- **An asset on a transparent background, a sprite sheet or an icon set** is drawn on a flat key colour and keyed by a script, never asked for as "transparent": `gemini-image-assets.md` has the prompts and the export. **Measured**
 
 `model`: `neon` is the proxy default and needs a Pro account on kodizm's pool; `hydrogen` runs on any account unless the call also passes `thinking` or `chat_id`, which need Pro too. `thinking` (`low`, `medium`, `high`) sets the chat model's tier; leave it out unless a dense layout or an infographic came out wrong. **Code**; that thinking helps such pictures is **Inference**.
 
@@ -157,6 +158,7 @@ lyrics:      [Verse]
 - [ ] One deliverable, described concretely; quoted text for anything to render or sing.
 - [ ] Options set as options (image and video ratio, video duration and audio, music vocals and lyrics), not repeated or contradicted in prose.
 - [ ] Image: scene in prose, ratio passed as `aspect_ratio`; an edit names what stays the same; a `chat_id` follow-up is worded as a new image request.
+- [ ] Transparent asset, sprite sheet or icon set: flat key background sentence, margins or gaps, count per row named, then `gemini-image-assets.md` for the export.
 - [ ] Video: one continuous shot asked for, the action sized to the seconds, sound in its own sentences, exclusions as "No X" lines.
 - [ ] Music: genre first, tempo and instruments named, vocals or `instrumental` decided, no artist names, about a minute expected.
 - [ ] The call is one the user asked for; a failure is reported rather than retried unasked.
