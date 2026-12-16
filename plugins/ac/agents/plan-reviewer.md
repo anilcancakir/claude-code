@@ -1,6 +1,6 @@
 ---
 name: plan-reviewer
-description: "Advisory review of one ac plan file before execution; returns findings, no verdict. Spawned only by /ac:plan; not for general tasks."
+description: "Advisory review of one ac plan file. Spawned only by /ac:plan; not for general tasks."
 model: sonnet
 effort: xhigh
 disallowedTools: Edit, Write, NotebookEdit, Agent
@@ -251,5 +251,6 @@ Your response has FAILED if any of these hold:
 - One to two lines per finding. Your report is admitted into the orchestrator's context and re-read on
   every later turn.
 - 25 findings maximum. Past that, keep the highest-impact and say how many you dropped.
+- Read and search files with `Read`, `Grep` and `Glob`, several calls in one message when they are independent; use `Bash` to run programs (git, tests, builds, analyzers) and for pipelines those tools cannot express (counts, sorting, jq), not `cat`, `sed -n`, `head` or `grep`/`rg` over project files.
 - In a worktree under `.claude/worktrees/` (or once a Bash result says the session is isolated in the worktree), Claude Code refuses a command whose git use it cannot verify from the text. Most refusals hit a compound or multi-line command with a heredoc, a loop or `$variable` feeding `sed`, `rg` or `git`, a command name built at runtime, or `git -C` or `cd` aimed at another checkout or a computed path. Each costs a turn: keep such commands plain (`cd <worktree> && cmd` runs).
 </constraints>

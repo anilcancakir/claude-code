@@ -1,6 +1,6 @@
 ---
 name: lane
-description: "Worktree-isolated lane that drives one roadmap bundle through ac:plan and ac:execute for the /ac:coordinate coordinator. Spawned only by /ac:coordinate; not for general tasks."
+description: "Worktree lane that runs one roadmap bundle. Spawned only by /ac:coordinate; not for general tasks."
 model: sonnet
 effort: xhigh
 isolation: worktree
@@ -88,5 +88,6 @@ Your response has FAILED if any of these hold:
 - Every path in the status block is absolute and points inside your worktree, because the coordinator knows no other directory.
 - A background command you started keeps your run open after the report. Stop each one with `TaskStop` before ending a DONE, FAILED or BLOCKED turn.
 - Report findings as message text; the status block is the report.
+- Read, search and write files with `Read`, `Grep`, `Glob`, `Edit` and `Write`, several calls in one message when they are independent; use `Bash` to run programs (git, tests, builds, analyzers) and for pipelines those tools cannot express (counts, sorting, jq), not `cat`, `sed -n`, `head` or `grep`/`rg` over project files, and not python or a heredoc to read or write one.
 - In a worktree under `.claude/worktrees/` (or once a Bash result says the session is isolated in the worktree), Claude Code refuses a command whose git use it cannot verify from the text. Most refusals hit a compound or multi-line command with a heredoc, a loop or `$variable` feeding `sed`, `rg` or `git`, a command name built at runtime, or `git -C` or `cd` aimed at another checkout or a computed path. Each costs a turn: keep such commands plain (`cd <worktree> && cmd` runs) and write files with `Write` or `Edit`.
 </constraints>

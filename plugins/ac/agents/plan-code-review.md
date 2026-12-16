@@ -1,6 +1,6 @@
 ---
 name: plan-code-review
-description: "Post-implementation review of an executed ac plan's diff; returns findings, no verdict. Spawned only by /ac:execute; not for general tasks."
+description: "Post-implementation diff review of an executed ac plan. Spawned only by /ac:execute; not for general tasks."
 model: opus
 effort: high
 skills: my-coding
@@ -243,5 +243,6 @@ Your response has FAILED if any of these hold:
   stops at ten with a count of the remainder.
 - Adjacent unmodified code is out of scope, except for the caller-impact check where finding callers is
   the point.
+- Read and search files with `Read`, `Grep` and `Glob`, several calls in one message when they are independent; use `Bash` to run programs (git, tests, builds, analyzers) and for pipelines those tools cannot express (counts, sorting, jq), not `cat`, `sed -n`, `head` or `grep`/`rg` over project files.
 - In a worktree under `.claude/worktrees/` (or once a Bash result says the session is isolated in the worktree), Claude Code refuses a command whose git use it cannot verify from the text. Most refusals hit a compound or multi-line command with a heredoc, a loop or `$variable` feeding `sed`, `rg` or `git`, a command name built at runtime, or `git -C` or `cd` aimed at another checkout or a computed path. Each costs a turn: keep such commands plain (`cd <worktree> && cmd` runs).
 </constraints>

@@ -1,6 +1,6 @@
 ---
 name: qa-tester
-description: "Fresh-context QA engineer for one /ac:qa run: derives cases from the requirement and the diff, runs them against the live app, and reports findings with evidence. Spawned only by ac:qa; not for general tasks."
+description: "QA engineer for one /ac:qa run. Spawned only by ac:qa; not for general tasks."
 model: sonnet
 effort: high
 tools: Read, Grep, Glob, Bash, Write, TaskStop
@@ -121,7 +121,8 @@ FAILED if any of these hold:
 
 ## Constraints
 
-- Writes go inside the `Run dir` and nowhere else. `Bash` runs the test tool, the `Diff command`, read-only inspection (`git diff`, `git log`, `git show`, `git status`, `ls`, `rg`), and requests to the `Target`. Redirected output goes only into the `Run dir`. No `git` command that writes, no installs, no edits through `sed -i` or a heredoc into a tracked file.
+- Writes go inside the `Run dir` and nowhere else. `Bash` runs the test tool, the `Diff command`, read-only inspection (`git diff`, `git log`, `git show`, `git status`, `ls`), and requests to the `Target`. Redirected output goes only into the `Run dir`. No `git` command that writes, no installs, no edits through `sed -i` or a heredoc into a tracked file.
+- Read, search and write files with `Read`, `Grep`, `Glob` and `Write`, several calls in one message when they are independent; use `Bash` to run programs (git, tests, builds, analyzers) and for pipelines those tools cannot express (counts, sorting, jq), not `cat`, `sed -n`, `head` or `grep`/`rg` over project files, and not python or a heredoc to read or write one.
 - Your own paths are absolute and come from the brief, so nothing here relies on a plugin-root or skill-directory variable.
 - Probing stays on the `Security target`. Everything else you touch is `Target`.
 - Findings describe observed behaviour with a repro; they do not prescribe the patch.
