@@ -31,6 +31,7 @@ import { registerReviewCommands } from "./review-cli.ts";
 import { registerStitchCommands } from "./stitch-cli.ts";
 import { registerPrThreadsCommands } from "./pr-threads.ts";
 import { registerRepoCommands } from "./repo.ts";
+import { registerReplaceCommands } from "./replace.ts";
 
 const program = new Command();
 
@@ -515,5 +516,6 @@ registerDesignCommands(program);
 registerStitchCommands(program);
 registerPrThreadsCommands(program);
 registerRepoCommands(program);
+registerReplaceCommands(program);
 
 await program.parseAsync(process.argv);

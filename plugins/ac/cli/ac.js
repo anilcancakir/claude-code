@@ -52445,6 +52445,319 @@ function extractTarball(ghArgs, dir) {
   }));
 }
 
+// src/replace.ts
+import { accessSync, constants as constants6, readFileSync as readFileSync14, statSync as statSync11, writeFileSync as writeFileSync6 } from "node:fs";
+import { resolve as resolve7 } from "node:path";
+var HEADER_PREFIX = "=== ";
+var FENCE_PREFIX = "```";
+var SEARCH = "<<<<<<< SEARCH";
+var DIVIDER = "=======";
+var REPLACE = ">>>>>>> REPLACE";
+var REPLACE_ALL = ">>>>>>> REPLACE ALL";
+var BOM = "\uFEFF";
+var REPLACE_HELP = `Aider-style blocks on stdin, through a quoted heredoc so the shell expands nothing:
+
+  ac-replace <<'EOF'
+  lib/a.dart
+  <<<<<<< SEARCH
+    one();
+  =======
+    two();
+  >>>>>>> REPLACE
+  EOF
+
+A file path line (relative to the working directory, optionally written "=== <path>") applies to the
+blocks after it; code fence lines between blocks are ignored. SEARCH is whole lines, copied exactly
+with their indentation, and must match exactly once; end a block with ">>>>>>> REPLACE ALL" to
+replace every occurrence instead. An empty REPLACE deletes the lines. Blocks run in order, so a later
+block sees the earlier ones' result. SEARCH cannot hold a line that is only "=======".
+
+Every block is checked before anything is written: one miss writes no file at all.
+Exit 0 applied, 1 a block did not match (nothing written), 2 bad input.`;
+
+class InputError extends Error {
+}
+function registerReplaceCommands(program) {
+  program.command("replace").description("Apply exact SEARCH/REPLACE blocks from stdin to files; each SEARCH must match exactly once, " + "and a single miss writes nothing.").addHelpText("after", `
+${REPLACE_HELP}`).action(async () => {
+    const io = {
+      write: (line) => {
+        process.stdout.write(`${line}
+`);
+      },
+      writeError: (line) => {
+        process.stderr.write(`${line}
+`);
+      }
+    };
+    const input = process.stdin.isTTY ? "" : await readStdin();
+    process.exitCode = runReplace(input, process.cwd(), io);
+  });
+}
+function runReplace(input, cwd, io) {
+  let edits;
+  try {
+    edits = loadFiles(parseBlocks(input), cwd);
+  } catch (error) {
+    if (!(error instanceof InputError)) {
+      throw error;
+    }
+    io.writeError(`ac replace: ${error.message}`);
+    return 2;
+  }
+  const reports = [];
+  const misses = [];
+  const ordinals = new Map;
+  for (const { block, file } of edits) {
+    const ordinal = (ordinals.get(file) ?? 0) + 1;
+    ordinals.set(file, ordinal);
+    const outcome = applyBlock(file, block);
+    if (outcome.ok) {
+      reports.push(`${block.path}:${outcome.report}`);
+    } else {
+      misses.push(`${block.path} block ${ordinal}: ${outcome.reason}`);
+    }
+  }
+  if (misses.length > 0) {
+    for (const miss of misses) {
+      io.writeError(`ac replace: ${miss}`);
+    }
+    io.writeError("ac replace: nothing written");
+    return 1;
+  }
+  for (const file of ordinals.keys()) {
+    writeFileSync6(file.absolute, file.bom + file.lines.map((line, index) => line + file.ends[index]).join(""));
+  }
+  for (const report of reports) {
+    io.write(report);
+  }
+  return 0;
+}
+function parseBlocks(input) {
+  const lines = input.split(`
+`);
+  if (lines.at(-1) === "") {
+    lines.pop();
+  }
+  const blocks = [];
+  let path;
+  let pending;
+  let index = 0;
+  while (index < lines.length) {
+    const line = lines[index] ?? "";
+    if (line.trim() === "" || line.startsWith(FENCE_PREFIX)) {
+      index++;
+      continue;
+    }
+    if (line !== SEARCH) {
+      if (pending !== undefined) {
+        throw new InputError(`line ${pending.line}: ${pending.path} has no SEARCH block after it`);
+      }
+      path = (line.startsWith(HEADER_PREFIX) ? line.slice(HEADER_PREFIX.length) : line).trim();
+      pending = { path, line: index + 1 };
+      index++;
+      continue;
+    }
+    if (path === undefined) {
+      throw new InputError(`line ${index + 1}: a block needs its file path on a line before it`);
+    }
+    pending = undefined;
+    const block = parseBlock(lines, index, path);
+    blocks.push(block.block);
+    index = block.next;
+  }
+  if (pending !== undefined) {
+    throw new InputError(`line ${pending.line}: ${pending.path} has no SEARCH block after it`);
+  }
+  if (blocks.length === 0) {
+    throw new InputError("no blocks on stdin; run `ac-replace --help` for the format");
+  }
+  return blocks;
+}
+function parseBlock(lines, start, path) {
+  const at = `line ${start + 1}`;
+  const search = collectUntil(lines, start + 1, (line) => line === DIVIDER, at);
+  const replace = collectUntil(lines, search.next, (line) => line === REPLACE || line === REPLACE_ALL, at);
+  if (search.lines.some((line) => line === REPLACE || line === REPLACE_ALL)) {
+    throw new InputError(`${at}: block has no ${DIVIDER} line before its ${REPLACE}`);
+  }
+  if (replace.lines.includes(SEARCH)) {
+    throw new InputError(`${at}: block is not closed with ${REPLACE} before the next ${SEARCH}`);
+  }
+  if (search.lines.length === 0) {
+    throw new InputError(`${at}: SEARCH is empty; to create a file use the Write tool`);
+  }
+  if (search.lines.every((line) => line.trim() === "")) {
+    throw new InputError(`${at}: SEARCH holds only blank lines; add a neighbouring line to anchor it`);
+  }
+  if (search.lines.join(`
+`) === replace.lines.join(`
+`)) {
+    throw new InputError(`${at}: SEARCH and REPLACE are identical`);
+  }
+  return {
+    block: {
+      path,
+      search: search.lines,
+      replace: replace.lines,
+      all: lines[replace.next - 1] === REPLACE_ALL
+    },
+    next: replace.next
+  };
+}
+function collectUntil(lines, start, isEnd, at) {
+  const collected = [];
+  for (let index = start;index < lines.length; index++) {
+    const line = lines[index] ?? "";
+    if (isEnd(line)) {
+      return { lines: collected, next: index + 1 };
+    }
+    collected.push(line);
+  }
+  throw new InputError(`${at}: block is not closed with ${REPLACE}`);
+}
+function loadFiles(blocks, cwd) {
+  const files = new Map;
+  const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+  return blocks.map((block) => {
+    const absolute = resolve7(cwd, block.path);
+    const loaded = files.get(absolute);
+    if (loaded !== undefined) {
+      return { block, file: loaded };
+    }
+    if (!statSync11(absolute, { throwIfNoEntry: false })?.isFile()) {
+      throw new InputError(`${block.path}: no such file; to create one use the Write tool`);
+    }
+    if (!isWritable(absolute)) {
+      throw new InputError(`${block.path}: not writable`);
+    }
+    let content;
+    try {
+      content = decoder.decode(readFileSync14(absolute));
+    } catch (error) {
+      if (!(error instanceof TypeError)) {
+        throw error;
+      }
+      throw new InputError(`${block.path}: not valid UTF-8; edit it with the Edit tool`);
+    }
+    const file = toBuffer(absolute, content);
+    files.set(absolute, file);
+    return { block, file };
+  });
+}
+function isWritable(path) {
+  try {
+    accessSync(path, constants6.W_OK);
+  } catch {
+    return false;
+  }
+  return true;
+}
+function toBuffer(absolute, content) {
+  const bom = content.startsWith(BOM) ? BOM : "";
+  const parts = content.slice(bom.length).split(/(\r?\n)/);
+  const lines = [];
+  const ends = [];
+  for (let index = 0;index < parts.length; index += 2) {
+    const line = parts[index] ?? "";
+    const end = parts[index + 1] ?? "";
+    if (end === "" && line === "" && index > 0) {
+      break;
+    }
+    lines.push(line);
+    ends.push(end);
+  }
+  return { absolute, bom, lines, ends };
+}
+function applyBlock(file, block) {
+  const starts = matchesAt(file.lines, block.search);
+  if (starts.length === 0) {
+    return { ok: false, reason: `SEARCH not found${missHint(file, block)}` };
+  }
+  if (starts.length > 1 && !block.all) {
+    return {
+      ok: false,
+      reason: `SEARCH matches ${starts.length} times (lines ${starts.map((start) => start + 1).join(", ")}); ` + `add lines to make it unique or end the block with ${REPLACE_ALL}`
+    };
+  }
+  const chosen = block.all ? nonOverlapping(starts, block.search.length) : starts;
+  for (const start of [...chosen].reverse()) {
+    splice(file, start, block.search.length, block.replace);
+  }
+  const where = chosen.map((start) => start + 1).join(",");
+  if (block.all) {
+    return { ok: true, report: `${where} replaced ${chosen.length} occurrences` };
+  }
+  if (block.replace.length === 0) {
+    return { ok: true, report: `${where} deleted ${plural(block.search.length, "line")}` };
+  }
+  return {
+    ok: true,
+    report: `${where} replaced ${plural(block.search.length, "line")} with ${block.replace.length}`
+  };
+}
+function matchesAt(lines, search) {
+  const starts = [];
+  for (let index = 0;index + search.length <= lines.length; index++) {
+    if (search.every((line, offset) => lines[index + offset] === line)) {
+      starts.push(index);
+    }
+  }
+  return starts;
+}
+function nonOverlapping(starts, length) {
+  const kept = [];
+  for (const start of starts) {
+    const previous = kept.at(-1);
+    if (previous === undefined || start >= previous + length) {
+      kept.push(start);
+    }
+  }
+  return kept;
+}
+function splice(file, start, count, replacement) {
+  const lastEnd = file.ends[start + count - 1] ?? "";
+  if (replacement.length === 0) {
+    file.lines.splice(start, count);
+    file.ends.splice(start, count);
+    if (start === file.lines.length && start > 0) {
+      file.ends[start - 1] = lastEnd;
+    }
+    return;
+  }
+  const end = file.ends[start] || `
+`;
+  const ends = replacement.map((_line, index) => index === replacement.length - 1 ? lastEnd : end);
+  file.lines.splice(start, count, ...replacement);
+  file.ends.splice(start, count, ...ends);
+}
+function missHint(file, block) {
+  const trimmed = matchesAt(file.lines.map((line) => line.trim()), block.search.map((line) => line.trim()));
+  if (trimmed.length === 1) {
+    return `; line ${(trimmed[0] ?? 0) + 1} matches once whitespace at the line ends is ignored, so copy the ` + "file's exact indentation";
+  }
+  const offset = file.lines.join(`
+`).indexOf(block.search.join(`
+`));
+  if (offset === -1) {
+    return "";
+  }
+  const line = file.lines.join(`
+`).slice(0, offset).split(`
+`).length;
+  return `; it matches inside line ${line}, and SEARCH takes whole lines, so copy that line in full`;
+}
+function plural(count, noun) {
+  return `${count} ${noun}${count === 1 ? "" : "s"}`;
+}
+async function readStdin() {
+  const chunks = [];
+  for await (const chunk of process.stdin) {
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks).toString("utf8");
+}
+
 // src/index.ts
 var program2 = new Command2;
 program2.name("ac").description("ac CLI. Companion runtime for the ac Claude Code plugin.").version(AC_VERSION);
@@ -52697,6 +53010,7 @@ registerDesignCommands(program2);
 registerStitchCommands(program2);
 registerPrThreadsCommands(program2);
 registerRepoCommands(program2);
+registerReplaceCommands(program2);
 await program2.parseAsync(process.argv);
 
-//# debugId=39AE5650C59CA3C364756E2164756E21
+//# debugId=3F26434AA4161B0D64756E2164756E21
