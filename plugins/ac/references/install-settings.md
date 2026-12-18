@@ -334,6 +334,66 @@ A project that names sessions after its tracker keys sets `AC_SESSION_TITLE_PROM
 `AC_SESSION_TITLE_PATTERN` (for example `^[A-Z]+-[0-9]+( .+)?$`, which accepts `RYTC-123 login fix`)
 in its own `.claude/settings.json` `env`.
 
+## Group H: credential reads, opt-in, default off
+
+A `Read(<path>)` entry in `permissions.deny` keeps the model's file tools, and the `cat`-style Bash
+reads Claude Code parses, off a credential file in every permission mode, `bypassPermissions`
+included. It costs no context. It also stops the `Edit` and `Write` tools changing an existing file
+there, since both must read it first, so the agent can no longer fix up `~/.ssh/config` with them,
+which is why it is a gate. Creating a new file there, or writing through Bash, is not blocked; that
+takes an `Edit(<path>)` deny of its own. `ssh`, `git`, `gh` and the cloud CLIs
+still read their own files: the rule binds the model's tools, not the programs it runs. It does not
+stop a `grep -r` over a parent directory or a script that opens the file; only the sandbox seals
+that.
+
+Candidates are the rows whose tested path exists, checked with `test -e` and never opened.
+`~/.claude.json` always exists and holds the OAuth account and MCP configuration.
+
+| Path tested | Rules |
+|---|---|
+| `~/.ssh` | `Read(~/.ssh/**)` |
+| `~/.aws` | `Read(~/.aws/**)` |
+| `~/.gnupg` | `Read(~/.gnupg/**)` |
+| `~/.azure` | `Read(~/.azure/**)` |
+| `~/.config/gcloud` | `Read(~/.config/gcloud/**)` |
+| `~/.kube/config` | `Read(~/.kube/config)` |
+| `~/.docker/config.json` | `Read(~/.docker/config.json)` |
+| `~/.config/gh/hosts.yml` | `Read(~/.config/gh/hosts.yml)` |
+| `~/.config/stripe/config.toml` | `Read(~/.config/stripe/config.toml)` |
+| `~/.cloudflared` | `Read(~/.cloudflared/*.json)`, `Read(~/.cloudflared/*.pem)` |
+| `~/.appstoreconnect` | `Read(~/.appstoreconnect/**)` |
+| `~/.composer/auth.json` | `Read(~/.composer/auth.json)` |
+| `~/.npmrc` | `Read(~/.npmrc)` |
+| `~/.netrc` | `Read(~/.netrc)` |
+| `~/.git-credentials` | `Read(~/.git-credentials)` |
+| `~/.pgpass` | `Read(~/.pgpass)` |
+| `~/.secrets` | `Read(~/.secrets/**)` |
+| `~/.claude.json` | `Read(~/.claude.json)` |
+
+Two kinds of secret are left out on purpose. A project `.env` stays readable: a deny there also
+stops the agent adding a key, which operators routinely ask for. Tokens exported from a shell rc
+file stay too, because this command never edits a shell rc file. A key file the table cannot know
+about (a private key kept in a project folder, say) is the operator's own `Read(<path>)` line.
+
+```
+AskUserQuestion({
+  header: "Secrets?",
+  question: "Deny the model reads of the credential files found on this machine: <comma-list of the missing rules>? ssh, git, gh and the cloud CLIs still read them; the agent's Read, Edit and Write tools can no longer open them, ~/.ssh/config included.",
+  options: [
+    {label: "Deny them", description: "Appends the listed Read rules to permissions.deny. Removing a line by hand undoes it."},
+    {label: "Leave readable", description: "Nothing is written."}
+  ]
+})
+```
+
+| Answer | Keys written |
+|---|---|
+| Deny them | Append every candidate rule not already in `permissions.deny` |
+| Leave readable | nothing |
+
+Skip the question when every candidate rule is already present. Under `--dry-run`, list the
+candidate rules and say none would be written.
+
 ## Report-only checks
 
 Three things cost context or duplicate work but live where this command does not write, or were
@@ -434,6 +494,7 @@ and `"declined"` means the operator chose Skip for a missing one. Group F record
 | `D.auto-mode-classifier-off` | Auto-mode classifier off |
 | `E.output-style` | Output style |
 | `G.session-title` | Session titles (`env.AC_SESSION_TITLE`) |
+| `H.credential-reads` | Credential reads; its keys are the Group H rules for the paths found on this machine, so a credential directory that appears later leaves an `"applied"` record unanswered |
 | `S.my-coding` | The `my-coding` skill, under `--upgrade` only |
 | `S.my-language` | The `my-language` skill, under `--upgrade` only |
 | `W.wrapper` | The working-rules line in a shell `claude` wrapper (`/ac:install` 3d); `"applied"` when the wrapper passes the append file, `"declined"` when the operator chose Skip |
