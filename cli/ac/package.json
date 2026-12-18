@@ -10,7 +10,8 @@
         "build": "bun run build.ts",
         "typecheck": "tsc --noEmit",
         "test": "bun test",
-        "test:node": "node --experimental-strip-types --test src/*.node-check.ts"
+        "test:node": "node --experimental-strip-types --test src/*.node-check.ts",
+        "verify": "bun run typecheck && bun test && bun run test:node && sh ../../.claude/hooks/cli-verify-gate.sh record"
     },
     "dependencies": {
         "@modelcontextprotocol/sdk": "^1.29.0",

@@ -18,3 +18,11 @@ plugins/ac/evals/results/
 
 # Project instructions are local notes here too, same as CLAUDE.md above.
 .claude/rules/
+
+# Per-user Claude Code state; .claude/settings.json and .claude/hooks/ are shared and tracked.
+.claude/settings.local.json
+.claude/worktrees/
+.claude/.cc-writes/
+
+# playwright-cli page snapshots; untracked files under cli/ac would also void the verify gate's record.
+.playwright-cli/
