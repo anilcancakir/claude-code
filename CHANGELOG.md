@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.52.0] - 2026-12-19
+
 ### Added
 
 - `/ac:install` Group H, credential reads, opt-in and default off: one question offers a `Read(<path>)` deny for each known credential location that exists on the machine (`~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.azure`, `~/.config/gcloud`, `~/.kube/config`, `~/.docker/config.json`, `~/.config/gh/hosts.yml`, `~/.netrc`, `~/.git-credentials`, `~/.npmrc`, `~/.claude.json` and others), tested with `test -e` and never opened. The rules hold in `bypassPermissions` too and cost no context; `ssh`, `git`, `gh` and the cloud CLIs still read their own files, while the agent's Read, Edit and Write tools can no longer open them, `~/.ssh/config` included (a new file there, or a write through Bash, needs an `Edit` deny of its own). A project `.env` and shell rc exports stay readable. `--upgrade` asks again only when a new credential location appears. Recorded as `H.credential-reads`.
