@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.51.0] - 2026-12-19
+
 ### Added
 
 - `ac-replace`, a plugin `bin/` command (Claude Code puts it on the Bash tool's `PATH`) that applies Aider-style SEARCH/REPLACE blocks from stdin through `ac replace`. Each SEARCH is whole lines and must match exactly once (or every time under `>>>>>>> REPLACE ALL`), every block is checked in memory before any file is written, and a miss names the line it nearly hit (wrong indent, part of a line). From 2026-11-18 to 2026-12-18, 3,423 python heredoc edits ran across all projects: 55% had no guard, so a miss silently changed nothing, and 21% checked only `in`, so `replace()` changed every occurrence. The working rules and the four plan workers now name it as the alternative to a python replace, never to the Edit tool. Files that are not UTF-8 or not writable are refused untouched.
