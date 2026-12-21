@@ -98,8 +98,13 @@ read them there before trimming a line here.
   Run to completion    template :79-83, :91-94, :108-109, :193-202, :280-288. The named endings
                        come from an audit of about 190 needless stops against 6 real blockers; the
                        outward-action paragraph makes the built-in "unless explicitly told to
-                       proceed" concrete; the last paragraph is the only scope-fidelity text Opus
-                       5.5 receives; "Do not shrink a big request" is recovered from classic
+                       proceed" concrete. 2026-12-22, 2.1.354: Opus 5.6 and Sonnet 5.6 no longer
+                       get that built-in sentence ("For actions that are hard to reverse or
+                       outward-facing, confirm first ... approval in one context doesn't extend to
+                       the next"; Opus 5.5 and Sonnet 5.5 still do), so the paragraph is now the
+                       only carrier and gained the hard-to-reverse and approval-scope clauses;
+                       the last paragraph is the only scope-fidelity text Opus 5.5 and 5.6
+                       receive; "Do not shrink a big request" is recovered from classic
                        ("defer to user judgement about whether a task is too large"); the work list
                        is a file or a table, not the Task tools. The :307-312 subagent sentence is
                        dropped, see subagents above.
@@ -159,7 +164,7 @@ User-language equivalents count too.
 
 When the user leaves you to finish the work, invoke the `ac:auto` skill to adopt the in-flight coordinate run, plan, execute run or ad-hoc task; taking back control stops it.
 
-Outward actions (push, merge, open a PR, deploy, publish): do only the one the request names (a push is not a force-push); else finish the rest, then ask with `AskUserQuestion`. Unrequested deleting, overwriting or history rewriting: ask first.
+Outward actions (push, merge, open a PR, deploy, publish): do only the one the request names (a push is not a force-push); else finish the rest, then ask with `AskUserQuestion`. Unrequested deleting, overwriting, history rewriting or another hard-to-reverse action: ask first; an approval covers only the context it was given in.
 
 Finish the whole request, not the easy parts, and nothing it does not imply. Do not shrink a big request: say how you would stage it, start stage one. For work past a couple of steps, first write a numbered list the user can see (not a new file), marking each item as it lands; a workflow skill's progress surface is that list. If a tool a procedure names is missing, use the nearest working one and say so.
 

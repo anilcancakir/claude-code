@@ -19,7 +19,9 @@ Claude Code builds the main-thread system prompt in one of two shapes, chosen pe
            `lean_prompt`. On 2.1.296 that is claude-opus-4-8, claude-opus-5,
            claude-opus-5-5, claude-sonnet-5-5, claude-haiku-5-5, claude-fable-5,
            claude-fable-5-1, claude-mythos-5-1, plus claude-mythos-5 by an explicit name
-           check (its capability list is empty).
+           check (its capability list is empty). 2.1.354 adds claude-opus-5-6 and
+           claude-sonnet-5-6: captured 2026-12-22, both receive the LEAN block and tool
+           schemas byte for byte as Opus 5.5 and Sonnet 5.5 do.
   CLASSIC  six blocks: `# System`, `# Doing tasks`, `# Executing actions with care`,
            `# Using your tools`, `# Tone and style`, plus a longer preamble. Sonnet 5 and
            earlier, Haiku 4.5, and Opus 4.0 to 4.7; a model missing from the registry, and any
@@ -28,7 +30,7 @@ Claude Code builds the main-thread system prompt in one of two shapes, chosen pe
 
 Lean is not one fixed text either. Model-specific sections ride on per-model prompt bundles:
 Opus 5's bundle adds `# Delivering work`, `# Corrections` and the delegation clause quoted
-further down; Opus 5.5's bundle adds none of them, and Sonnet 5.5 carries no bundle at all (whether Haiku 5.5 carries one is not verified). Read a real session's `prompt_snapshot`
+further down; Opus 5.5's bundle adds none of them, and Sonnet 5.5 carries no bundle at all (whether Haiku 5.5 carries one is not verified). On 2.1.354 Opus 5.6's `opus_5_6_prompt_bundle` adds none of them either and Sonnet 5.6 has no bundle; both 5.6 models differ from 5.5 only in the second built-in block, most visibly the dropped confirm-first sentence noted under action caution; the full list is in `skills/prompt-writer/references/claude-code-builtin-prompts.md` section 2. Read a real session's `prompt_snapshot`
 attachment in its jsonl before claiming a section reaches a given model.
 
 This file ships to users on BOTH. Write it to be correct under LEAN, which is the smaller set,
@@ -76,6 +78,9 @@ DELIBERATELY ABSENT because LEAN already carries it, verified 2026-09-04 against
   action caution  "For actions that are hard to reverse or outward-facing, confirm first unless
                durably authorized" and "Report outcomes faithfully: if tests fail, say so with
                the output". Lean-only; the classic shape says the same thing at more length.
+               2.1.354: Opus 5.6 and Sonnet 5.6 lose the confirm-first sentence (the
+               faithful-report one stays), so working-rules.md's outward paragraph now
+               carries hard-to-reverse actions and approval scope for them.
   `# Memory`   duplicate-checking, path-verifying, and the do-not-save list.
   `# Context management`  "the summary ... is provided in the next context window so work can
                continue, you don't need to wrap up early or hand off mid-task."
@@ -107,7 +112,7 @@ separate builders carry it and a lean model gets neither.
                       reads like the surrounding code: match its comment density, naming,
                       and idiom.", and nothing about length or shape at all.
 
-So an Opus 5 or 5.5 session with no output style selected receives NO response-length guidance from
+So an Opus 5, 5.5 or 5.6 session with no output style selected receives NO response-length guidance from
 any built-in block, and that is this plugin's default state rather than an edge case. The two
 `Core principles` bullets on answer shape and on written-artifact length are here for that
 reason. Both pass the keep test: condition 2 is satisfied by the default install rather than by
