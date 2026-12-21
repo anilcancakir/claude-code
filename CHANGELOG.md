@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- The Kiro port's `ac-rule-read-gate` hook (`kiro/hooks/rule-read-gate.py`, PreToolUse on `execute_bash`): a `sed`, `cat`, `head` or `tail` read of a file a path-scoped project rule covers is turned back to `read_file` once per rule and session, naming the rule. Kiro attaches a `fileMatch` steering file only when a matching file goes through its file tools, and the auto model read almost everything through the shell, so the rules `ac kiro-sync` mirrors never loaded. Edits, searches, reads no new rule covers and a repeated read pass; a failure in the gate gives no opinion. `kiro/install.sh` also stops copying the Claude Code side `kiro-agents` skill into Kiro.
+
 ### Fixed
 
 - `ac kiro-sync` carries the project's local-scope MCP servers too (`claude mcp add` without `--scope`, kept in `~/.claude.json` under the project's path, or `CLAUDE_CONFIG_DIR`). A worktree takes the main repository's entry, as Claude Code does, and a local server wins a name clash with `.mcp.json`. These servers often carry a token in the URL, so they go only into a `.kiro/settings/mcp.json` git ignores (the one kiro-sync creates is excluded), the file is set to mode 0600, and a tracked or unignored file gets none of them, with a warning naming them. A `~/.claude.json` that does not parse skips them with a warning instead of stopping the Kiro launch.

@@ -93,9 +93,14 @@ for name in sorted(os.listdir(os.path.join(src, "skills"))):
 # references and scripts load from there, `name` added when missing and `when_to_use` folded into the
 # description (Kiro requires name and description and ignores when_to_use).
 # The plugin's prompt-writer rides along as ac-prompt-writer: the ac media tools point at it for their Gemini
-# prompt guidance.
+# prompt guidance. kiro-agents drives Kiro from Claude Code, so a Kiro agent has no use for it.
+CLAUDE_CODE_ONLY = {"kiro-agents"}
 skills_dir = os.path.join(claude, "skills")
-copied = [(name, os.path.join(skills_dir, name)) for name in sorted(os.listdir(skills_dir))]
+copied = [
+    (name, os.path.join(skills_dir, name))
+    for name in sorted(os.listdir(skills_dir))
+    if name not in CLAUDE_CODE_ONLY
+]
 copied.append(("ac-prompt-writer", os.path.join(ac_root, "skills", "prompt-writer")))
 for name, path in copied:
     source = os.path.realpath(path)
@@ -155,6 +160,8 @@ write("hooks/ac.json", json.dumps({
         hook("ac-auto-close-gate", "PreToolUse", "auto-close-gate.sh", matcher="^execute_bash$"),
         # Permission globs cannot see which branch a force push lands on; this asks only for protected ones.
         hook("ac-force-push-gate", "PreToolUse", "force-push-gate.py", runner="python3 -I", matcher="^execute_bash$"),
+        # fileMatch steering attaches only through read_file; auto read rule-covered files with sed and cat.
+        hook("ac-rule-read-gate", "PreToolUse", "rule-read-gate.py", runner="python3 -I", matcher="^execute_bash$"),
     ],
 }, indent=2) + "\n")
 
