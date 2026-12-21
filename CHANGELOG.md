@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.53.1] - 2026-12-21
+
 ### Added
 
 - The Kiro port's `ac-rule-read-gate` hook (`kiro/hooks/rule-read-gate.py`, PreToolUse on `execute_bash`): a `sed`, `cat`, `head` or `tail` read of a file a path-scoped project rule covers is turned back to `read_file` once per rule and session, naming the rule. Kiro attaches a `fileMatch` steering file only when a matching file goes through its file tools, and the auto model read almost everything through the shell, so the rules `ac kiro-sync` mirrors never loaded. Edits, searches, reads no new rule covers and a repeated read pass; a failure in the gate gives no opinion. `kiro/install.sh` also stops copying the Claude Code side `kiro-agents` skill into Kiro.
