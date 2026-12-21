@@ -43,6 +43,7 @@ function makeContentRow(overrides: Partial<ContentHitRow> = {}): ContentHitRow {
         is_sub: 0,
         agent_type: null,
         snippet: makeSnippet("ZRQPHX-TOKEN"),
+        source: "claude-code",
         ...overrides,
     };
 }
@@ -108,6 +109,44 @@ test("renderContent labels a subagent hit with its agentType and leaves a main-t
     expect(mainThreadLine).not.toContain("ac:librarian");
 });
 
+// (3b) source: a hit from another tool says so; a Claude Code hit renders exactly as it always has.
+
+test("renderContent tags a non-Claude Code hit with its source and leaves a Claude Code hit as before", () => {
+    const rendered = renderContent([
+        makeContentRow({ session_id: "sess-claude", snippet: "claude body" }),
+        makeContentRow({ session_id: "sess-kiro", snippet: "kiro body", source: "kiro" }),
+    ], { headLimit: 2, totalMatches: 2, now: NOW });
+
+    expect(rendered).toBe(
+        "#1 | 1h ago | proj-a | session:sess-claude | prose\nclaude body\n\n"
+        + "#2 | 1h ago | proj-a | [kiro] | session:sess-kiro | prose\nkiro body",
+    );
+});
+
+test("renderSessions tags a non-Claude Code session with its source", () => {
+    const row: SessionHitRow = {
+        session_id: "sess-opencode",
+        project_path: "/tmp/proj-a",
+        hits: 2,
+        first_ts: NOW - ONE_HOUR_MS,
+        last_ts: NOW - ONE_HOUR_MS,
+        score: -1,
+        title: "ZRQPHX",
+        source: "opencode",
+    };
+
+    const rendered = renderSessions([row, { ...row, session_id: "sess-claude", source: "claude-code" }], {
+        headLimit: 2,
+        totalSessions: 2,
+        now: NOW,
+    });
+
+    expect(rendered).toBe(
+        "ZRQPHX | 2 hit(s) | proj-a | [opencode] | session:sess-opencode | 1h ago .. 1h ago\n\n"
+        + "ZRQPHX | 2 hit(s) | proj-a | session:sess-claude | 1h ago .. 1h ago",
+    );
+});
+
 // (4) content: a cut list states how many hits were withheld, never silently.
 
 test("renderContent emits an explicit withheld-count notice when totalMatches exceeds head_limit", () => {
@@ -135,6 +174,7 @@ test("renderSessions renders a resolved title, hit count, project path and times
         last_ts: NOW - ONE_HOUR_MS,
         score: -3.5,
         title: "ZRQPHX session title",
+        source: "claude-code",
     };
 
     const rendered = renderSessions([row], { headLimit: 10, totalSessions: 1, now: NOW });
@@ -154,6 +194,7 @@ test("renderSessions falls back to a readable placeholder when the title is abse
         last_ts: NOW,
         score: -1,
         title: undefined,
+        source: "claude-code",
     };
 
     const rendered = renderSessions([row], { headLimit: 10, totalSessions: 1, now: NOW });
@@ -370,6 +411,7 @@ test("renderSessions counts sessions in its notice, not hits", () => {
         last_ts: NOW,
         score: -1,
         title: "ZRQPHX",
+        source: "claude-code",
     };
 
     const rendered = renderSessions([row], { headLimit: 1, totalSessions: 9, now: NOW });

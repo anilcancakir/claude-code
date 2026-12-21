@@ -1,4 +1,5 @@
 import { basename } from "node:path";
+import type { HistorySource } from "./history-store.ts";
 
 /**
  * Renders already-fetched rows from the local history archive into the plain text an MCP caller
@@ -27,6 +28,7 @@ export interface ContentHitRow {
     readonly is_sub: number;
     readonly agent_type: string | null;
     readonly snippet: string;
+    readonly source: HistorySource;
 }
 
 /**
@@ -45,6 +47,7 @@ export interface SessionHitRow {
     readonly last_ts: number | null;
     readonly score: number;
     readonly title?: string;
+    readonly source: HistorySource;
 }
 
 /** A row of `history-query.ts`'s `projects` mode. */
@@ -192,6 +195,7 @@ function renderContentHit(row: ContentHitRow, position: number, now: number): st
         `#${position}`,
         formatRelativeAge(row.ts, now),
         basename(row.project_path),
+        ...sourceTag(row.source),
         `session:${row.session_id}`,
         row.kind,
     ];
@@ -228,9 +232,18 @@ function renderSessionLine(row: SessionHitRow, now: number): string {
         title,
         `${row.hits} hit(s)`,
         basename(row.project_path),
+        ...sourceTag(row.source),
         `session:${row.session_id}`,
         range,
     ].join(" | ");
+}
+
+/**
+ * The `[opencode]` or `[kiro]` field a hit from another tool carries. Claude Code hits get none, so
+ * their lines stay exactly what they were before the archive held more than one tool.
+ */
+function sourceTag(source: HistorySource): readonly string[] {
+    return source === "claude-code" ? [] : [`[${source}]`];
 }
 
 /** Renders the `count` mode's single compact line. */

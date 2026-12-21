@@ -125,6 +125,7 @@ const EXPECTED_PARAM_NAMES = [
     "include_subagents",
     "agent_type",
     "session_id",
+    "source",
 ];
 
 test("the schema declares every parameter named in the description", () => {
@@ -132,6 +133,26 @@ test("the schema declares every parameter named in the description", () => {
     for (const name of EXPECTED_PARAM_NAMES) {
         expect(name in schema.properties).toBe(true);
     }
+});
+
+test("the source filter is an optional enum over the three hosts the archive indexes", () => {
+    const schema = HISTORY_TOOL_DEFINITION.inputSchema as {
+        properties: Record<string, { enum?: readonly string[] }>;
+        required?: readonly string[];
+    };
+
+    expect(schema.properties["source"]?.enum).toEqual([
+        "claude-code",
+        "opencode",
+        "kiro",
+    ]);
+    expect(schema.required ?? []).not.toContain("source");
+});
+
+test("the description names every host whose conversations the archive holds", () => {
+    const description = HISTORY_TOOL_DEFINITION.description ?? "";
+
+    expect(description).toContain("past Claude Code, opencode and Kiro conversations");
 });
 
 test("the description disambiguates the borrowed pattern name from a regex", () => {

@@ -21,6 +21,7 @@ import type { LeaseAddInput } from "./lease.ts";
 import {
     HISTORY_HEAD_LIMIT_DEFAULT,
     HISTORY_HEAD_LIMIT_MAX,
+    otherSourceSyncs,
     resolveProjectsRoot,
     runSearch,
 } from "./history-search.ts";
@@ -351,6 +352,7 @@ interface HistorySearchOpts {
     readonly kind?: string;
     readonly includeSubagents: boolean;
     readonly agentType?: string;
+    readonly source?: string;
     readonly sessionId?: string;
 }
 
@@ -380,6 +382,7 @@ history
     .option("--kind <value>", "prose|tool_use|tool_error|any", "any")
     .option("--no-include-subagents", "Exclude subagent turns (included by default).")
     .option("--agent-type <value>", "Filter to one subagent agent type, e.g. ac:librarian.")
+    .option("--source <value>", "claude-code|opencode|kiro; all three when omitted.")
     .option(
         "--session-id <value>",
         "Session to open a window on; required (and pattern is ignored) when --output-mode is read.",
@@ -401,9 +404,10 @@ history
                 kind: opts.kind,
                 include_subagents: opts.includeSubagents,
                 agent_type: opts.agentType,
+                source: opts.source,
                 session_id: opts.sessionId,
             };
-            const text = await runSearch(args, { store });
+            const text = await runSearch(args, { store, otherSources: otherSourceSyncs() });
             process.stdout.write(text + "\n");
         } finally {
             store.close();

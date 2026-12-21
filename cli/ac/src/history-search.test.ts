@@ -134,6 +134,7 @@ function createFakeStore(options: FakeStoreOptions = {}): { store: HistoryStore;
                     mtime: 1_750_000_000_000,
                     isSubagent: false,
                     agentType: undefined,
+                    source: "claude-code",
                 });
             }
 
@@ -258,6 +259,37 @@ test("a sync that failed to read a transcript names the first failure in the not
         + "/tmp/ac-history-search-projects/-proj/sess-1.jsonl: EACCES: permission denied; "
         + "results may be incomplete.",
     );
+});
+
+test("the other tools' passes run after Claude Code's, and their failures become notices", async () => {
+    const { store } = createFakeStore({ readRows: [], readTotal: 0 });
+    const spy = createSyncSpy();
+    const ran: string[] = [];
+
+    const text = await runSearch({ pattern: "checkpoint" }, depsFor(store, {
+        sync: spy.sync,
+        otherSources: [
+            {
+                source: "kiro",
+                run: async () => {
+                    ran.push("kiro");
+                    return { ...emptyReport(), filesFailed: 1 };
+                },
+            },
+            {
+                source: "opencode",
+                run: async () => {
+                    ran.push("opencode");
+                    throw new Error("no such table: session_v2");
+                },
+            },
+        ],
+    }));
+
+    expect(spy.calls.length).toBe(1);
+    expect(ran).toEqual(["kiro", "opencode"]);
+    expect(text).toContain("Note: 1 kiro session file(s) could not be read this pass.");
+    expect(text).toContain("Note: opencode sessions could not be synced (no such table: session_v2); results may miss them.");
 });
 
 test("a session_id holding a path separator is rejected rather than normalized", async () => {
@@ -436,6 +468,52 @@ test("an empty result names every applied filter", async () => {
     expect(text).toContain("kind=prose");
     expect(text).toContain("subagent turns excluded");
     expect(text).toContain("agent_type=ac:librarian");
+});
+
+test("the empty-result headline names no single host, since the archive holds several", async () => {
+    const { store } = createFakeStore({ readRows: [], readTotal: 0 });
+    const spy = createSyncSpy();
+    const deps = depsFor(store, { sync: spy.sync });
+
+    const search = await runSearch({ pattern: "ZRQPHX-ABSENT", source: "kiro" }, deps);
+    const read = await runSearch({ output_mode: "read", session_id: "sess-1" }, deps);
+
+    expect(search).toContain("No matches in the local history archive.");
+    expect(search).toContain("source=kiro");
+    expect(read).toContain("No turns found for that session in the local history archive.");
+    expect(search).not.toContain("Claude Code");
+    expect(read).not.toContain("Claude Code");
+});
+
+test("a source filter reaches the statement as a bound parameter", async () => {
+    const { store, state } = createFakeStore({
+        contentRows: [contentRow({ source: "opencode" })],
+        countRow: { matches: 1, sessions: 1, projects: 1 },
+    });
+    const spy = createSyncSpy();
+
+    const text = await runSearch({ pattern: "ZRQPHX", source: "opencode" }, depsFor(store, { sync: spy.sync }));
+
+    const content = state.statements.find((statement) => statement.sql.includes("snippet("));
+    expect(content?.sql).toContain("t.source = ?");
+    expect(content?.params).toEqual([
+        "\"ZRQPHX\"*",
+        "opencode",
+        20,
+        0,
+    ]);
+    expect(text).toContain("[opencode]");
+});
+
+test("a source outside the enum is a caller error", async () => {
+    const { store } = createFakeStore();
+    const spy = createSyncSpy();
+
+    await expectInvalidParams(
+        runSearch({ pattern: "ZRQPHX", source: "cursor" }, depsFor(store, { sync: spy.sync })),
+        "source must be one of claude-code|opencode|kiro",
+    );
+    expect(spy.calls.length).toBe(0);
 });
 
 test("count mode states its zero totals and the filters behind them", async () => {

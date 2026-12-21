@@ -1,3 +1,5 @@
+import type { HistorySource } from "./history-store.ts";
+
 /**
  * FTS5 query construction for the local history archive.
  *
@@ -43,6 +45,7 @@ export interface HistoryQueryFilters {
     readonly kind?: "prose" | "tool_use" | "tool_error";
     readonly includeSubagents?: boolean;
     readonly agentType?: string;
+    readonly source?: HistorySource;
 }
 
 /** A text search with no window, which is all the `count` mode needs. */
@@ -124,6 +127,7 @@ const TURN_COLUMNS = [
     "t.kind AS kind",
     "t.is_sub AS is_sub",
     "t.agent_type AS agent_type",
+    "t.source AS source",
 ] as const;
 
 interface FilterFragments {
@@ -319,11 +323,15 @@ export function buildSessionsQuery(query: HistorySearchQuery): SqlStatement {
         "t.session_id AS session_id",
         "t.project_path AS project_path",
         "t.ts AS ts",
+        "t.source AS source",
         `${RANK_EXPRESSION} AS score`,
     ];
+    // `source` is aggregated like `project_path` only because SQL demands an aggregate here: every
+    // turn of one session comes from one tool's transcript, so the MAX is that tool.
     const columns = [
         "hit.session_id AS session_id",
         "MAX(hit.project_path) AS project_path",
+        "MAX(hit.source) AS source",
         "COUNT(*) AS hits",
         "MIN(hit.ts) AS first_ts",
         "MAX(hit.ts) AS last_ts",
@@ -594,6 +602,10 @@ function buildFilterFragments(filters: HistoryQueryFilters): FilterFragments {
     if (filters.agentType !== undefined) {
         clauses.push("t.agent_type = ?");
         params.push(filters.agentType);
+    }
+    if (filters.source !== undefined) {
+        clauses.push("t.source = ?");
+        params.push(filters.source);
     }
 
     return {

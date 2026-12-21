@@ -3,18 +3,19 @@ import { readFile as readFileAsync } from "node:fs/promises";
 import { basename, dirname, join, relative } from "node:path";
 import { decideRead, fingerprint, splitDelta } from "./history-cursor.ts";
 import { distillLine, resolveSessionMeta } from "./history-distill.ts";
-import type { DistillContext, DistillRow } from "./history-distill.ts";
+import type { DistillContext, DistillOutcome, DistillRow } from "./history-distill.ts";
 import type {
     HistoryIngestRequest,
     HistoryQuarantineEntry,
     HistorySessionRecord,
+    HistorySource,
     HistoryStore,
 } from "./history-store.ts";
 
 /**
  * The walk-plus-freshness-plus-incremental-ingest driver: `syncArchive` composes Step 4's read
  * decisions, Step 5's distiller and Step 7's store writes into one loop over every `*.jsonl`
- * transcript under a projects root.
+ * transcript under a root, for whichever tool's on-disk format {@link HistoryTranscriptFormat} names.
  *
  * Both the filesystem and the store arrive injected through {@link HistorySyncOptions}, and this
  * module holds only an `import type` of `HistoryStore`, never a value import, so the `bun test`
@@ -50,10 +51,61 @@ export interface HistorySyncDeps {
     readonly readSubagentMeta?: ReadSubagentMetaFn;
 }
 
+/** One transcript file's identity, worked out from its path shape alone, with no content read required. */
+export interface ClassifiedTranscript {
+    readonly isSubagent: boolean;
+    /** The manifest key: unique per FILE across every format sharing one archive. */
+    readonly transcriptKey: string;
+    /** A subagent transcript carries its PARENT session's id. */
+    readonly sessionId: string;
+}
+
+/** The resolved collaborators a format's metadata resolver may read through. */
+export interface HistoryTranscriptIo {
+    readonly statFile: StatFileFn;
+    readonly readFileRange: ReadFileRangeFn;
+    readonly readSubagentMeta: ReadSubagentMetaFn;
+}
+
+/** What a format's metadata resolver is handed for one transcript that is about to be ingested. */
+export interface TranscriptMetaRequest {
+    readonly path: string;
+    readonly transcript: ClassifiedTranscript;
+    readonly size: number;
+    /** The storage-time head window: bytes `[0, min(headWindowBytes, newCursor))`, all complete lines' worth. */
+    readonly head: Buffer;
+    readonly tailWindowBytes: number;
+    readonly io: HistoryTranscriptIo;
+}
+
+/** Session metadata plus the subagent label, as one format resolves them. */
+export interface TranscriptMeta {
+    readonly projectPath: string | undefined;
+    readonly title: string | undefined;
+    readonly firstPrompt: string;
+    readonly agentType: string | undefined;
+}
+
+/**
+ * The per-format parts of a sync pass; the cursor, fingerprint and ingest loop around them is shared.
+ *
+ * `classify` returns `undefined` for a `*.jsonl` file that is not a transcript of this format, and such
+ * a file is dropped before it is stat-ed or counted. `distillLine` gets the classification because a
+ * format whose lines do not name their own session (Kiro) has to take it from the path.
+ */
+export interface HistoryTranscriptFormat {
+    readonly source: HistorySource;
+    classify(path: string, root: string): ClassifiedTranscript | undefined;
+    resolveMeta(request: TranscriptMetaRequest): Promise<TranscriptMeta>;
+    distillLine(line: string, ctx: DistillContext, transcript: ClassifiedTranscript): DistillOutcome;
+}
+
 /** What one `syncArchive` call needs: where to walk, which store to write to, and optional tuning. */
 export interface HistorySyncOptions {
     readonly root: string;
     readonly store: HistoryStore;
+    /** The on-disk format under `root`. Defaults to {@link claudeCodeTranscriptFormat}. */
+    readonly format?: HistoryTranscriptFormat;
     readonly fs?: HistorySyncDeps;
     /**
      * Bounds how many of the discovered files this pass processes, applied AFTER the mtime-
@@ -123,7 +175,7 @@ function errnoCode(err: unknown): string | undefined {
     return typeof code === "string" && /^E[A-Z0-9]+$/.test(code) ? code : undefined;
 }
 
-function isEnoentError(err: unknown): boolean {
+export function isEnoentError(err: unknown): boolean {
     return errnoCode(err) === "ENOENT";
 }
 
@@ -215,15 +267,6 @@ async function defaultReadSubagentMeta(metaPath: string): Promise<HistorySubagen
     };
 }
 
-/** One file's identity, worked out from its path shape alone, with no content read required. */
-interface ClassifiedTranscript {
-    readonly path: string;
-    readonly isSubagent: boolean;
-    readonly transcriptKey: string;
-    readonly sessionId: string;
-    readonly metaPath: string | undefined;
-}
-
 /**
  * Classifies a `*.jsonl` path as a main transcript or a nested subagent transcript, and derives
  * the manifest key and the session id purely from the path shape.
@@ -258,45 +301,74 @@ interface ClassifiedTranscript {
  * deletion, and it would force `HistoryFileStat` to grow two fields that every injected `statFile`
  * fake in the suite would have to supply.
  */
-function classifyTranscript(path: string, root: string): ClassifiedTranscript {
+function classifyClaudeCodeTranscript(path: string, root: string): ClassifiedTranscript {
     const parentDir = dirname(path);
-    const fileBase = basename(path, ".jsonl");
     const transcriptKey = relative(root, path);
 
     if (basename(parentDir) === "subagents") {
         return {
-            path,
             isSubagent: true,
             transcriptKey,
             sessionId: basename(dirname(parentDir)),
-            metaPath: join(parentDir, `${fileBase}.meta.json`),
         };
     }
 
     return {
-        path,
         isSubagent: false,
         transcriptKey,
-        sessionId: fileBase,
-        metaPath: undefined,
+        sessionId: basename(path, ".jsonl"),
     };
 }
 
-/** One file that stat succeeded on, paired with its stat, awaiting the mtime sort. */
+/**
+ * Resolves title, first prompt and project path from the head and tail windows, and a subagent's label
+ * from its sibling `.meta.json` (`agent-<id>.jsonl` beside `agent-<id>.meta.json`), never a per-row field.
+ */
+async function resolveClaudeCodeMeta(request: TranscriptMetaRequest): Promise<TranscriptMeta> {
+    const tailLength = Math.min(request.tailWindowBytes, request.size);
+    const tailStart = Math.max(0, request.size - tailLength);
+    const tailBuffer = await request.io.readFileRange(request.path, tailStart, request.size);
+    const meta = resolveSessionMeta(request.head.toString("utf8"), tailBuffer.toString("utf8"));
+
+    const subagentMeta = request.transcript.isSubagent
+        ? await request.io.readSubagentMeta(
+            join(dirname(request.path), `${basename(request.path, ".jsonl")}.meta.json`),
+        )
+        : undefined;
+
+    return {
+        projectPath: meta.projectPath,
+        title: meta.title,
+        firstPrompt: meta.firstPrompt,
+        agentType: subagentMeta?.agentType,
+    };
+}
+
+/** Claude Code's `~/.claude/projects` layout: every `*.jsonl` under the root is a transcript. */
+export const claudeCodeTranscriptFormat: HistoryTranscriptFormat = {
+    source: "claude-code",
+    classify: classifyClaudeCodeTranscript,
+    resolveMeta: resolveClaudeCodeMeta,
+    distillLine: (line: string, ctx: DistillContext): DistillOutcome => distillLine(line, ctx),
+};
+
+/** One transcript that stat succeeded on, paired with its stat, awaiting the mtime sort. */
 interface StatedFile {
     readonly path: string;
+    readonly transcript: ClassifiedTranscript;
     readonly stat: HistoryFileStat;
 }
 
 /**
- * Walks `root`, stats every discovered `*.jsonl` file, and returns them sorted by mtime
- * descending. A file that vanishes between the walk and its stat (a genuine race: a
- * `cleanupPeriodDays` sweep, a `relocated` move) is counted rather than treated as fatal; any
- * other stat failure propagates, because a narrow catch here must re-throw what it does not
- * recognize.
+ * Walks `root`, stats every discovered `*.jsonl` file the format classifies as a transcript, and
+ * returns them sorted by mtime descending. A file that vanishes between the walk and its stat (a
+ * genuine race: a `cleanupPeriodDays` sweep, a `relocated` move) is counted rather than treated as
+ * fatal; any other stat failure propagates, because a narrow catch here must re-throw what it does
+ * not recognize.
  */
 async function walkAndStat(
     root: string,
+    format: HistoryTranscriptFormat,
     listSessionFiles: ListSessionFilesFn,
     statFile: StatFileFn,
 ): Promise<{ readonly files: readonly StatedFile[]; readonly vanished: number }> {
@@ -305,9 +377,14 @@ async function walkAndStat(
     let vanished = 0;
 
     for (const path of candidates) {
+        const transcript = format.classify(path, root);
+        if (transcript === undefined) {
+            continue;
+        }
+
         try {
             const stat = await statFile(path);
-            files.push({ path, stat });
+            files.push({ path, transcript, stat });
         } catch (err) {
             if (isEnoentError(err)) {
                 vanished += 1;
@@ -358,14 +435,13 @@ async function processFile(
     file: StatedFile,
     store: HistoryStore,
     deps: {
-        readonly root: string;
-        readonly readFileRange: ReadFileRangeFn;
-        readonly readSubagentMeta: ReadSubagentMetaFn;
+        readonly format: HistoryTranscriptFormat;
+        readonly io: HistoryTranscriptIo;
         readonly headWindowBytes: number;
         readonly tailWindowBytes: number;
     },
 ): Promise<ProcessedFile> {
-    const classified = classifyTranscript(file.path, deps.root);
+    const classified = file.transcript;
     const manifestEntry = store.getManifestEntry(classified.transcriptKey);
     const priorCursor = manifestEntry?.cursor ?? 0;
 
@@ -376,7 +452,7 @@ async function processFile(
         deps.headWindowBytes,
         manifestEntry === undefined ? file.stat.size : priorCursor,
     );
-    const decisionHeadBuffer = await deps.readFileRange(file.path, 0, decisionHeadLength);
+    const decisionHeadBuffer = await deps.io.readFileRange(file.path, 0, decisionHeadLength);
     const decisionHeadFingerprint = fingerprint(decisionHeadBuffer);
 
     const decision = decideRead(manifestEntry, {
@@ -391,7 +467,7 @@ async function processFile(
     // 2. Read only what is needed: the delta from the cursor when appending, the whole file on
     //    a full re-read.
     const readStart = decision === "append-from-cursor" ? priorCursor : 0;
-    const bodyBuffer = await deps.readFileRange(file.path, readStart, file.stat.size);
+    const bodyBuffer = await deps.io.readFileRange(file.path, readStart, file.stat.size);
     const { lines, advanceBy } = splitDelta(bodyBuffer, false);
     const newCursor = readStart + advanceBy;
 
@@ -407,32 +483,32 @@ async function processFile(
     const storageHeadLength = Math.min(deps.headWindowBytes, newCursor);
     const storageHeadBuffer = storageHeadLength === decisionHeadLength
         ? decisionHeadBuffer
-        : await deps.readFileRange(file.path, 0, storageHeadLength);
+        : await deps.io.readFileRange(file.path, 0, storageHeadLength);
     const storageHeadFingerprint = fingerprint(storageHeadBuffer);
 
-    // 5. Resolve session metadata (title, first prompt, project path) from head and tail
-    //    windows, reusing the head buffer already in hand for a small file.
-    const tailLength = Math.min(deps.tailWindowBytes, file.stat.size);
-    const tailStart = Math.max(0, file.stat.size - tailLength);
-    const tailBuffer = await deps.readFileRange(file.path, tailStart, file.stat.size);
-    const meta = resolveSessionMeta(storageHeadBuffer.toString("utf8"), tailBuffer.toString("utf8"));
+    // 5. Resolve session metadata and the subagent label the way this format stores them,
+    //    reusing the head buffer already in hand.
+    const meta = await deps.format.resolveMeta({
+        path: file.path,
+        transcript: classified,
+        size: file.stat.size,
+        head: storageHeadBuffer,
+        tailWindowBytes: deps.tailWindowBytes,
+        io: deps.io,
+    });
 
-    // 6. The subagent label comes from the sibling `.meta.json`, never from a per-row field.
-    const subagentMeta = classified.isSubagent && classified.metaPath !== undefined
-        ? await deps.readSubagentMeta(classified.metaPath)
-        : undefined;
-
+    // 6. Distill every complete new line into rows, skipped lines and quarantine entries.
     const ctx: DistillContext = {
         projectPath: meta.projectPath ?? "",
         isSubagent: classified.isSubagent,
-        agentType: subagentMeta?.agentType,
+        agentType: meta.agentType,
     };
 
     const rows: DistillRow[] = [];
     const quarantined: HistoryQuarantineEntry[] = [];
     let skippedLines = 0;
     for (const line of lines) {
-        const outcome = distillLine(line, ctx);
+        const outcome = deps.format.distillLine(line, ctx, classified);
         if (outcome.outcome === "rows") {
             rows.push(...outcome.rows);
         } else if (outcome.outcome === "skipped") {
@@ -463,11 +539,13 @@ async function processFile(
             mtime: file.stat.mtimeMs,
             isSubagent: false,
             agentType: undefined,
+            source: deps.format.source,
         };
 
     const request: HistoryIngestRequest = {
         transcriptKey: classified.transcriptKey,
         sessionId: classified.sessionId,
+        source: deps.format.source,
         priorCursor,
         cursor: newCursor,
         headFingerprint: storageHeadFingerprint,
@@ -487,7 +565,7 @@ async function processFile(
 }
 
 /**
- * Walks a Claude Code projects root, decides which files need reading, distills their new lines
+ * Walks one tool's transcript root, decides which files need reading, distills their new lines
  * and hands them to the store, all inside one pass.
  *
  * @param opts The root to walk, the store to write into, and optional filesystem injection plus
@@ -496,14 +574,17 @@ async function processFile(
  */
 export async function syncArchive(opts: HistorySyncOptions): Promise<HistorySyncReport> {
     const startedAt = Date.now();
+    const format = opts.format ?? claudeCodeTranscriptFormat;
     const listSessionFiles = opts.fs?.listSessionFiles ?? defaultListSessionFiles;
-    const statFile = opts.fs?.statFile ?? defaultStatFile;
-    const readFileRange = opts.fs?.readFileRange ?? defaultReadFileRange;
-    const readSubagentMeta = opts.fs?.readSubagentMeta ?? defaultReadSubagentMeta;
+    const io: HistoryTranscriptIo = {
+        statFile: opts.fs?.statFile ?? defaultStatFile,
+        readFileRange: opts.fs?.readFileRange ?? defaultReadFileRange,
+        readSubagentMeta: opts.fs?.readSubagentMeta ?? defaultReadSubagentMeta,
+    };
     const headWindowBytes = opts.headWindowBytes ?? HEAD_WINDOW_BYTES;
     const tailWindowBytes = opts.tailWindowBytes ?? TAIL_WINDOW_BYTES;
 
-    const { files, vanished } = await walkAndStat(opts.root, listSessionFiles, statFile);
+    const { files, vanished } = await walkAndStat(opts.root, format, listSessionFiles, io.statFile);
     const selected = opts.maxFiles === undefined ? files : files.slice(0, opts.maxFiles);
 
     let rowsAdded = 0;
@@ -519,9 +600,8 @@ export async function syncArchive(opts: HistorySyncOptions): Promise<HistorySync
         let outcome: ProcessedFile;
         try {
             outcome = await processFile(file, opts.store, {
-                root: opts.root,
-                readFileRange,
-                readSubagentMeta,
+                format,
+                io,
                 headWindowBytes,
                 tailWindowBytes,
             });

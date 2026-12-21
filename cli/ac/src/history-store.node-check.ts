@@ -10,7 +10,7 @@ import {
     openHistoryStore,
     resolveArchivePaths,
 } from "./history-store.ts";
-import type { HistoryIngestResult, HistoryResultRow, HistoryStore } from "./history-store.ts";
+import type { HistoryIngestResult, HistoryResultRow, HistorySource, HistoryStore } from "./history-store.ts";
 import type { DistillRow } from "./history-distill.ts";
 import type { HistoryQueryFilters } from "./history-query.ts";
 import {
@@ -81,10 +81,12 @@ function ingestOnce(
     store: HistoryStore,
     rows: readonly DistillRow[],
     cursor = 100,
+    source: HistorySource = "claude-code",
 ): HistoryIngestResult {
     return store.ingest({
         transcriptKey: `key-${cursor}-${rows.length}-${rowSeed}`,
         sessionId: rows[0]?.sessionId ?? "session-a",
+        source,
         priorCursor: 0,
         cursor,
         headFingerprint: "fingerprint-a",
@@ -282,13 +284,154 @@ test("refuses to write when the archive's user_version is newer than this build 
     assert.equal(count(newer, "SELECT count(*) AS c FROM turns"), 1);
 });
 
+// The schema exactly as the version-1 build created it, before `source` existed. Kept literal so the
+// migration test keeps exercising a real v1 file after `SCHEMA_STATEMENTS` moves on.
+const VERSION_1_SCHEMA: readonly string[] = [
+    `CREATE TABLE turns (
+        id INTEGER PRIMARY KEY,
+        uuid TEXT UNIQUE NOT NULL,
+        session_id TEXT NOT NULL,
+        project_path TEXT,
+        ts INTEGER,
+        role TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        is_sub INTEGER NOT NULL DEFAULT 0,
+        agent_type TEXT,
+        body TEXT NOT NULL
+    )`,
+    "CREATE VIRTUAL TABLE turns_fts USING fts5(body, content=turns, content_rowid=id, tokenize='unicode61')",
+    "CREATE INDEX turns_session_ts ON turns(session_id, ts)",
+    "CREATE INDEX turns_project_ts ON turns(project_path, ts DESC)",
+    "CREATE INDEX turns_kind_ts ON turns(kind, ts DESC)",
+    "CREATE INDEX turns_ts ON turns(ts DESC)",
+    `CREATE TABLE sessions (
+        session_id TEXT PRIMARY KEY,
+        project_path TEXT,
+        title TEXT,
+        first_prompt TEXT,
+        mtime INTEGER,
+        is_sub INTEGER NOT NULL DEFAULT 0,
+        agent_type TEXT
+    )`,
+    `CREATE TABLE manifest (
+        transcript_key TEXT PRIMARY KEY,
+        session_id TEXT NOT NULL,
+        cursor INTEGER NOT NULL,
+        head_fingerprint TEXT NOT NULL,
+        updated_at INTEGER NOT NULL
+    )`,
+    `CREATE TABLE quarantine (
+        id INTEGER PRIMARY KEY,
+        session_id TEXT,
+        project_path TEXT,
+        source_path TEXT NOT NULL,
+        seen_at INTEGER NOT NULL,
+        raw TEXT NOT NULL,
+        UNIQUE(source_path, raw)
+    )`,
+];
+
+test("migrates a version-1 archive in place, keeping its rows as claude-code", async () => {
+    const dir = tempArchiveDir();
+    mkdirSync(dir, { recursive: true });
+    const databasePath = join(dir, "history.db");
+
+    // 1. A v1 file holding one indexed turn and one session, exactly as the previous build left it.
+    const legacy = new DatabaseSync(databasePath);
+    for (const statement of VERSION_1_SCHEMA) {
+        legacy.exec(statement);
+    }
+    const inserted = legacy
+        .prepare(
+            "INSERT INTO turns (uuid, session_id, project_path, ts, role, kind, is_sub, agent_type, body) "
+            + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        )
+        .run(
+            "uuid-legacy",
+            "session-legacy",
+            "/tmp/proj-a",
+            1_750_000_000_000,
+            "user",
+            "prose",
+            0,
+            null,
+            "MGRV-LEGACY-TURN body",
+        );
+    legacy.prepare("INSERT INTO turns_fts(rowid, body) VALUES (?, ?)")
+        .run(Number(inserted.lastInsertRowid), "MGRV-LEGACY-TURN body");
+    legacy.prepare("INSERT INTO sessions (session_id, title, first_prompt) VALUES (?, ?, ?)")
+        .run("session-legacy", "legacy title", "first");
+    // The earlier Kiro ingester's shape: `sess_` session ids and uuids, relabelled by the migration.
+    legacy
+        .prepare(
+            "INSERT INTO turns (uuid, session_id, project_path, ts, role, kind, is_sub, agent_type, body) "
+            + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        )
+        .run("sess_k1:line-1:prose", "sess_k1", "/tmp/proj-k", 1_750_000_000_000, "user", "prose", 0, null, "kiro");
+    legacy.prepare("INSERT INTO sessions (session_id, title, first_prompt) VALUES (?, ?, ?)")
+        .run("sess_k1", "kiro title", "first");
+    legacy.exec("PRAGMA user_version = 1");
+    legacy.close();
+
+    // 2. Reopened by this build: migrated, not rebuilt.
+    const store = await openTempStore({ dir });
+    assert.equal(store.writable, true);
+    assert.equal(store.schemaVersion, 2);
+    assert.equal(firstRow(store.select({ sql: "PRAGMA user_version", params: [] }))["user_version"], 2);
+    assert.equal(
+        firstRow(store.select({ sql: "SELECT source FROM turns WHERE uuid = ?", params: ["uuid-legacy"] }))["source"],
+        "claude-code",
+    );
+    assert.equal(store.lookupSessions(["session-legacy"]).get("session-legacy")?.source, "claude-code");
+    assert.equal(
+        firstRow(store.select({ sql: "SELECT source FROM turns WHERE uuid = ?", params: ["sess_k1:line-1:prose"] }))[
+            "source"
+        ],
+        "kiro",
+    );
+    assert.equal(store.lookupSessions(["sess_k1"]).get("sess_k1")?.source, "kiro");
+
+    // 3. A new turn from another tool lands beside it and each source filter finds only its own.
+    ingestOnce(store, [makeRow("MGRV-OPENCODE-TURN body", { sessionId: "session-opencode" })], 100, "opencode");
+    const search = (pattern: string, source: HistorySource): readonly HistoryResultRow[] => store.select(
+        buildContentQuery({
+            match: toMatchExpression(pattern, { prefix: true }),
+            filters: { source },
+            limit: 10,
+            offset: 0,
+        }),
+    );
+
+    const opencode = search("MGRV", "opencode");
+    assert.equal(opencode.length, 1);
+    assert.equal(firstRow(opencode)["session_id"], "session-opencode");
+    assert.equal(firstRow(opencode)["source"], "opencode");
+    const claude = search("MGRV", "claude-code");
+    assert.equal(claude.length, 1);
+    assert.equal(firstRow(claude)["session_id"], "session-legacy");
+    assert.equal(search("MGRV", "kiro").length, 0);
+});
+
+test("a version-2 archive reopens without migrating twice", async () => {
+    const dir = tempArchiveDir();
+    const first = await openTempStore({ dir });
+    ingestOnce(first, [makeRow("RPNX-SECOND-OPEN body")], 100, "kiro");
+    first.close();
+
+    const second = await openTempStore({ dir });
+
+    assert.equal(second.schemaVersion, 2);
+    assert.equal(count(second, "SELECT count(*) AS c FROM turns WHERE source = ?", "kiro"), 1);
+});
+
 test("re-reads the manifest cursor inside the transaction and skips a delta another sync already took", async () => {
     const store = await openTempStore();
 
     const first = store.ingest({
         transcriptKey: "session-a",
         sessionId: "session-a",
-        priorCursor: 0,
+        source: "claude-code",
+        priorCursor:0,
         cursor: 100,
         headFingerprint: "fingerprint-a",
         rows: [makeRow("QLMT-FIRST-PASS body")],
@@ -305,7 +448,8 @@ test("re-reads the manifest cursor inside the transaction and skips a delta anot
     const second = store.ingest({
         transcriptKey: "session-a",
         sessionId: "session-a",
-        priorCursor: 100,
+        source: "claude-code",
+        priorCursor:100,
         cursor: 300,
         headFingerprint: "fingerprint-a",
         rows: [makeRow("QLMT-STALE-PASS body")],
@@ -323,7 +467,8 @@ test("a full re-read after a head-fingerprint change resets the cursor rather th
     store.ingest({
         transcriptKey: "session-a",
         sessionId: "session-a",
-        priorCursor: 0,
+        source: "claude-code",
+        priorCursor:0,
         cursor: 900,
         headFingerprint: "fingerprint-a",
         rows: [makeRow("YBNC-BEFORE-REWRITE body")],
@@ -332,7 +477,8 @@ test("a full re-read after a head-fingerprint change resets the cursor rather th
     const rewritten = store.ingest({
         transcriptKey: "session-a",
         sessionId: "session-a",
-        priorCursor: 0,
+        source: "claude-code",
+        priorCursor:0,
         cursor: 120,
         headFingerprint: "fingerprint-b",
         rows: [makeRow("YBNC-AFTER-REWRITE body")],
@@ -353,6 +499,7 @@ test("upserts a session row and looks its title up by id", async () => {
         mtime: 1_750_000_000_000,
         isSubagent: false,
         agentType: undefined,
+        source: "claude-code",
     });
     store.upsertSession({
         sessionId: "session-a",
@@ -362,6 +509,7 @@ test("upserts a session row and looks its title up by id", async () => {
         mtime: 1_750_000_001_000,
         isSubagent: false,
         agentType: undefined,
+        source: "claude-code",
     });
     store.upsertSession({
         sessionId: "session-sub",
@@ -371,12 +519,15 @@ test("upserts a session row and looks its title up by id", async () => {
         mtime: 1_750_000_002_000,
         isSubagent: true,
         agentType: "ac:librarian",
+        source: "kiro",
     });
 
     const found = store.lookupSessions(["session-a", "session-sub", "session-missing"]);
 
     assert.equal(found.size, 2);
     assert.equal(found.get("session-a")?.title, "GHTP-SESSION-TITLE-RENAMED");
+    assert.equal(found.get("session-a")?.source, "claude-code");
+    assert.equal(found.get("session-sub")?.source, "kiro");
     assert.equal(found.get("session-sub")?.title, undefined);
     assert.equal(found.get("session-sub")?.isSubagent, true);
     assert.equal(found.get("session-sub")?.agentType, "ac:librarian");
@@ -396,7 +547,8 @@ test("quarantines a raw line once per source, redacted", async () => {
     const first = store.ingest({
         transcriptKey: "session-a",
         sessionId: "session-a",
-        priorCursor: 0,
+        source: "claude-code",
+        priorCursor:0,
         cursor: 100,
         headFingerprint: "fingerprint-a",
         rows: [],
@@ -405,7 +557,8 @@ test("quarantines a raw line once per source, redacted", async () => {
     const second = store.ingest({
         transcriptKey: "session-a",
         sessionId: "session-a",
-        priorCursor: 0,
+        source: "claude-code",
+        priorCursor:0,
         cursor: 200,
         headFingerprint: "fingerprint-a",
         rows: [],
@@ -651,9 +804,10 @@ const PLAN_FILTER_VALUES: Required<HistoryQueryFilters> = {
     kind: "tool_use",
     includeSubagents: false,
     agentType: "ac:oracle",
+    source: "opencode",
 };
 
-/** Every subset of {@link PLAN_FILTER_VALUES}, the empty one included: 128 filter sets. */
+/** Every subset of {@link PLAN_FILTER_VALUES}, the empty one included: 256 filter sets. */
 function everyFilterSubset(): HistoryQueryFilters[] {
     const keys = Object.keys(PLAN_FILTER_VALUES) as (keyof HistoryQueryFilters)[];
     const subsets: HistoryQueryFilters[] = [];
@@ -687,5 +841,34 @@ test("content and sessions search start their plan at the FTS table for every fi
 
             assert.match(firstLoop ?? "", /^SCAN turns_fts /, `${build.name} ${JSON.stringify(filters)}`);
         }
+    }
+});
+
+test("a source-filtered search reaches turns through an index, never a full table scan", async () => {
+    // content and sessions keep FTS as the outer loop and reach `turns` by rowid. count may instead
+    // drive from `turns_source_ts`, the same shape it already takes from `turns_kind_ts` for `kind`;
+    // what this pins is that no shape falls back to scanning the whole `turns` table.
+    const store = await openTempStore();
+    const match = toMatchExpression("alpha", { prefix: true });
+    const filters: HistoryQueryFilters = { source: "kiro" };
+
+    const statements = [
+        buildContentQuery({ match, filters, limit: 20, offset: 0 }),
+        buildSessionsQuery({ match, filters, limit: 20, offset: 0 }),
+        buildCountQuery({ match, filters }),
+    ];
+    for (const statement of statements) {
+        const details = store
+            .select({ sql: `EXPLAIN QUERY PLAN ${statement.sql}`, params: statement.params })
+            .map((row) => String(row["detail"]));
+
+        assert.ok(
+            details.some((detail) => /^SEARCH t USING (INTEGER PRIMARY KEY|INDEX)/.test(detail)),
+            `expected an indexed lookup on turns: ${details.join(" / ")}`,
+        );
+        assert.ok(
+            !details.some((detail) => /^SCAN t\b/.test(detail)),
+            `expected no full scan of turns: ${details.join(" / ")}`,
+        );
     }
 });

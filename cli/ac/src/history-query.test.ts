@@ -36,6 +36,7 @@ const ALL_FILTERS: HistoryQueryFilters = {
     kind: "tool_error",
     includeSubagents: false,
     agentType: HOSTILE_AGENT_TYPE,
+    source: "opencode",
 };
 
 interface NamedStatement {
@@ -335,6 +336,7 @@ test("buildReadQuery binds every metadata filter, so read is not the one mode th
     expect(statement.sql).toContain("t.kind = ?");
     expect(statement.sql).toContain("t.is_sub = 0");
     expect(statement.sql).toContain("t.agent_type = ?");
+    expect(statement.sql).toContain("t.source = ?");
     expect(statement.params).toEqual([
         "0f2c-1d",
         `%${HOSTILE_PATH}%`,
@@ -343,6 +345,7 @@ test("buildReadQuery binds every metadata filter, so read is not the one mode th
         "assistant",
         "tool_error",
         HOSTILE_AGENT_TYPE,
+        "opencode",
         50,
         100,
     ]);
@@ -586,9 +589,35 @@ test("content mode binds every filter positionally, in the order the clauses app
         "assistant",
         "tool_error",
         HOSTILE_AGENT_TYPE,
+        "opencode",
         20,
         40,
     ]);
+});
+
+test("a source filter binds the tool name rather than interpolating it", () => {
+    const statement = buildCountQuery({
+        match: "\"alpha\"*",
+        filters: {
+            source: "kiro",
+        },
+    });
+
+    expect(statement.sql).toContain("t.source = ?");
+    expect(statement.sql).not.toContain("kiro");
+    expect(statement.params).toEqual([
+        "\"alpha\"*",
+        "kiro",
+    ]);
+});
+
+test("content and sessions rows carry their source, so the renderer can label a non-Claude Code hit", () => {
+    const content = buildContentQuery({ match: "\"alpha\"*", filters: {}, limit: 20, offset: 0 });
+    const sessions = buildSessionsQuery({ match: "\"alpha\"*", filters: {}, limit: 20, offset: 0 });
+
+    expect(content.sql).toContain("t.source AS source");
+    expect(sessions.sql).toContain("t.source AS source");
+    expect(sessions.sql).toContain("MAX(hit.source) AS source");
 });
 
 test("an omitted filter emits no clause at all", () => {
@@ -608,6 +637,7 @@ test("an omitted filter emits no clause at all", () => {
     expect(statement.sql).not.toContain("t.kind =");
     expect(statement.sql).not.toContain("t.agent_type =");
     expect(statement.sql).not.toContain("t.is_sub =");
+    expect(statement.sql).not.toContain("t.source =");
     expect(statement.sql).not.toContain("AND");
     expect(statement.params).toEqual([
         "\"alpha\"*",

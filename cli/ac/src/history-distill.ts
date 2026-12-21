@@ -191,7 +191,22 @@ const SEARCH_TOOL_NAME = "search-history";
  * record of what the user did rather than of what they looked for.
  */
 function isSelfReferentialToolCall(name: string): boolean {
-    return name === SEARCH_TOOL_NAME || name.endsWith(`__${SEARCH_TOOL_NAME}`);
+    // Claude Code prefixes MCP tools `mcp__<server>__`, opencode `<server>_`; Kiro passes the bare name.
+    return name === SEARCH_TOOL_NAME || name.endsWith(`_${SEARCH_TOOL_NAME}`);
+}
+
+/**
+ * The `tool_use` row body every source shares: the tool name, then its input as `key=value` pairs.
+ * Undefined for a call to this archive's own search, which is never indexed.
+ */
+export function toolUseBody(name: string, input: unknown): string | undefined {
+    if (isSelfReferentialToolCall(name)) {
+        return undefined;
+    }
+
+    const rendered = renderToolUseInput(input);
+
+    return rendered.length > 0 ? `${name} ${rendered}` : name;
 }
 
 /**
@@ -255,12 +270,10 @@ function buildRows(
     //    `thinking`, `image`, and successful `tool_result` blocks contribute nothing.
     blocks.forEach((block, index) => {
         if (block.type === "tool_use") {
-            const name = typeof block.name === "string" ? block.name : "";
-            if (isSelfReferentialToolCall(name)) {
+            const body = toolUseBody(typeof block.name === "string" ? block.name : "", block.input);
+            if (body === undefined) {
                 return;
             }
-            const rendered = renderToolUseInput(block.input);
-            const body = rendered.length > 0 ? `${name} ${rendered}` : name;
             rows.push(makeRow(`${uuid}:tool_use:${index}`, sessionId, ts, role, "tool_use", ctx, body));
             return;
         }

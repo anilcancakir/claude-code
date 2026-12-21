@@ -1,6 +1,11 @@
 import { ErrorCode, McpError } from "@modelcontextprotocol/sdk/types.js";
 import type { CallToolResult, Tool } from "@modelcontextprotocol/sdk/types.js";
-import { HISTORY_HEAD_LIMIT_DEFAULT, HISTORY_HEAD_LIMIT_MAX, runSearch } from "./history-search.ts";
+import {
+    HISTORY_HEAD_LIMIT_DEFAULT,
+    HISTORY_HEAD_LIMIT_MAX,
+    otherSourceSyncs,
+    runSearch,
+} from "./history-search.ts";
 import type { HistorySearchArgs, HistorySearchDeps } from "./history-search.ts";
 import { createHistoryStoreHandle } from "./history-store.ts";
 import type { HistoryStoreHandle } from "./history-store.ts";
@@ -34,7 +39,8 @@ export const HISTORY_TOOL_NAME = "search-history" as const;
 export const HISTORY_TOOL_DEFINITION: Tool = {
     name: HISTORY_TOOL_NAME,
     description:
-        "Search the user's past Claude Code conversations across every local project. `pattern` is "
+        "Search the user's past Claude Code, opencode and Kiro conversations across every local project. "
+        + "`pattern` is "
         + "TOKENIZED FULL-TEXT search with prefix matching, NOT a regular expression: tokens are ANDed "
         + "and punctuation is DROPPED, so write plain words. Case-insensitive, and folds Turkish letters "
         + "both ways, so `calisiyor` finds `\u00e7al\u0131\u015f\u0131yor`. `output_mode` \"read\" opens one "
@@ -108,6 +114,11 @@ export const HISTORY_TOOL_DEFINITION: Tool = {
                 type: "string",
                 description: "Session key from an earlier hit; required when output_mode is \"read\".",
             },
+            source: {
+                type: "string",
+                enum: ["claude-code", "opencode", "kiro"],
+                description: "Only turns from this tool's sessions.",
+            },
         },
         required: [],
     },
@@ -164,7 +175,12 @@ export async function runHistoryTool(
     try {
         const request = toSearchArgs(args);
         const store = overrides.store ?? await getProductionStoreHandle().ensureOpen();
-        const deps: HistorySearchDeps = { ...overrides, store };
+        // The production archive syncs every tool's sessions; an injected store keeps a test's sync to what it set.
+        const deps: HistorySearchDeps = {
+            ...(overrides.store === undefined ? { otherSources: otherSourceSyncs() } : {}),
+            ...overrides,
+            store,
+        };
 
         const text = await runSearch(request, deps);
 

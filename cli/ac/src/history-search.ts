@@ -27,6 +27,8 @@ import type {
     ReadHitRow,
     SessionHitRow,
 } from "./history-format.ts";
+import { resolveKiroSessionsRoot, kiroTranscriptFormat } from "./history-kiro.ts";
+import { syncOpencode } from "./history-opencode.ts";
 import { syncArchive } from "./history-sync.ts";
 import type { HistorySyncDeps, HistorySyncOptions, HistorySyncReport } from "./history-sync.ts";
 import type {
@@ -35,6 +37,7 @@ import type {
     HistoryIngestResult,
     HistoryResultRow,
     HistorySessionRecord,
+    HistorySource,
     HistoryStore,
 } from "./history-store.ts";
 import type { HistoryManifestEntry } from "./history-cursor.ts";
@@ -114,6 +117,7 @@ export interface HistorySearchArgs {
     readonly include_subagents?: boolean;
     readonly agent_type?: string;
     readonly session_id?: string;
+    readonly source?: string;
 }
 
 /** The sync entrypoint, injectable so the bun suite can prove the ordering without walking a tree. */
@@ -132,6 +136,11 @@ export interface HistorySearchDeps {
     readonly fs?: HistorySyncDeps;
     /** Sync implementation. Defaults to `syncArchive`. */
     readonly sync?: SyncArchiveFn;
+    /**
+     * Syncs for the other tools' sessions (Kiro, opencode), run after the Claude Code pass. Absent
+     * means Claude Code only; the production callers pass {@link otherSourceSyncs}.
+     */
+    readonly otherSources?: readonly OtherSourceSync[];
     /** Clock for the renderers' relative ages. Defaults to `Date.now()`. */
     readonly now?: number;
 }
@@ -165,6 +174,33 @@ export function resolveProjectsRoot(options: {
     const base = configured === "" ? join(options.home ?? homedir(), ".claude") : configured;
 
     return join(base, "projects");
+}
+
+/** One other tool's sync pass into the shared archive, labelled for the failure notice. */
+export interface OtherSourceSync {
+    readonly source: HistorySource;
+    readonly run: (store: HistoryStore) => Promise<HistorySyncReport>;
+}
+
+/**
+ * The Kiro and opencode passes the production callers add to every search, so one archive answers
+ * for all three tools whichever of them the `ac` MCP server runs under. A tool that is not installed
+ * has no session root or database and costs one missing-path check.
+ */
+export function otherSourceSyncs(options: {
+    readonly env?: Record<string, string | undefined>;
+    readonly home?: string;
+} = {}): readonly OtherSourceSync[] {
+    return [
+        {
+            source: "kiro",
+            run: (store) => syncArchive({ root: resolveKiroSessionsRoot(options), store, format: kiroTranscriptFormat }),
+        },
+        {
+            source: "opencode",
+            run: (store) => syncOpencode({ store, ...options }),
+        },
+    ];
 }
 
 /**
@@ -225,7 +261,22 @@ async function syncBeforeSearch(deps: HistorySearchDeps): Promise<string[]> {
     };
     const report = await sync(options);
 
+    // Another tool's storage format can change under a release this build has not seen (an opencode
+    // schema migration, a Kiro layout change). That degrades its own sessions, named in a notice,
+    // and never takes the Claude Code search down with it.
     const notices: string[] = [];
+    for (const other of deps.otherSources ?? []) {
+        try {
+            const otherReport = await other.run(observed.store);
+            if (otherReport.filesFailed > 0) {
+                notices.push(`Note: ${otherReport.filesFailed} ${other.source} session file(s) could not be read this pass.`);
+            }
+        } catch (err) {
+            const message = err instanceof Error ? err.message : String(err);
+            notices.push(`Note: ${other.source} sessions could not be synced (${message}); results may miss them.`);
+        }
+    }
+
     if (observed.wasBusy()) {
         notices.push(BUSY_NOTICE);
     }
@@ -539,8 +590,8 @@ function withTitle(row: SessionHitRow, title: string | undefined): SessionHitRow
 /** The headline plus the explanation, for a mode whose row set came back empty. */
 function emptyResultText(request: SearchRequest): string {
     const headline = request.mode === "read"
-        ? "No turns found for that session in the local Claude Code history archive."
-        : "No matches in the local Claude Code history archive.";
+        ? "No turns found for that session in the local history archive."
+        : "No matches in the local history archive.";
 
     return `${headline}\n\n${emptyExplanation(request)}`;
 }
@@ -739,6 +790,7 @@ function validateFilters(args: HistorySearchArgs, applied: string[]): HistoryQue
         kind?: "prose" | "tool_use" | "tool_error";
         includeSubagents?: boolean;
         agentType?: string;
+        source?: HistorySource;
     } = {};
 
     const path = optionalText(args.path, "path");
@@ -788,6 +840,15 @@ function validateFilters(args: HistorySearchArgs, applied: string[]): HistoryQue
     if (agentType !== undefined) {
         filters.agentType = agentType;
         applied.push(`agent_type=${agentType}`);
+    }
+
+    const source = args.source;
+    if (source !== undefined) {
+        if (source !== "claude-code" && source !== "opencode" && source !== "kiro") {
+            throw invalidParams("source must be one of claude-code|opencode|kiro");
+        }
+        filters.source = source;
+        applied.push(`source=${source}`);
     }
 
     return filters;
@@ -890,6 +951,14 @@ function asKind(value: HistoryCellValue | undefined): "prose" | "tool_use" | "to
     return "prose";
 }
 
+function asSource(value: HistoryCellValue | undefined): HistorySource {
+    if (value === "opencode" || value === "kiro") {
+        return value;
+    }
+
+    return "claude-code";
+}
+
 function toContentHitRow(row: HistoryResultRow): ContentHitRow {
     return {
         id: asNumber(row["id"]),
@@ -902,6 +971,7 @@ function toContentHitRow(row: HistoryResultRow): ContentHitRow {
         is_sub: asNumber(row["is_sub"]),
         agent_type: asNullableText(row["agent_type"]),
         snippet: asText(row["snippet"]),
+        source: asSource(row["source"]),
     };
 }
 
@@ -913,6 +983,7 @@ function toSessionHitRow(row: HistoryResultRow): SessionHitRow {
         first_ts: asNullableNumber(row["first_ts"]),
         last_ts: asNullableNumber(row["last_ts"]),
         score: asNumber(row["score"]),
+        source: asSource(row["source"]),
     };
 }
 

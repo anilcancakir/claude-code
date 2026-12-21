@@ -39,8 +39,14 @@ import type { SqlStatement } from "./history-query.ts";
  * Bump it only alongside a migration. A file reporting a HIGHER version was written by a newer `ac`
  * whose schema this build does not know, so writing to it could silently corrupt a permanent archive
  * that has no other copy; {@link openHistoryStore} keeps such a file readable and refuses to write.
+ *
+ * Version 2 added the `source` column to `turns` and `sessions`; {@link createSchema} migrates a
+ * version-1 file in place, never by rebuilding it.
  */
-export const HISTORY_SCHEMA_VERSION = 1;
+export const HISTORY_SCHEMA_VERSION = 2;
+
+/** The tool whose transcript a row came from. Rows written before version 2 are all `claude-code`. */
+export type HistorySource = "claude-code" | "opencode" | "kiro";
 
 /**
  * Milliseconds a writer waits for a competing writer's lock before giving up.
@@ -66,6 +72,9 @@ const DATABASE_FILE_NAME = "history.db";
 // indistinguishable from one written in 1970 and would let it satisfy every `until` filter. NULL
 // fails both comparisons instead, and the ranking expression in `history-query.ts` already guards
 // the arithmetic with COALESCE.
+//
+// `source` sits LAST in both tables on purpose: that is where `ALTER TABLE ... ADD COLUMN` puts it in
+// a migrated version-1 file, so a fresh file and a migrated one end up with the same column order.
 const SCHEMA_STATEMENTS: readonly string[] = [
     `CREATE TABLE IF NOT EXISTS turns (
         id INTEGER PRIMARY KEY,
@@ -77,7 +86,8 @@ const SCHEMA_STATEMENTS: readonly string[] = [
         kind TEXT NOT NULL,
         is_sub INTEGER NOT NULL DEFAULT 0,
         agent_type TEXT,
-        body TEXT NOT NULL
+        body TEXT NOT NULL,
+        source TEXT NOT NULL DEFAULT 'claude-code'
     )`,
     // External content, never contentless: `snippet()` cannot read a contentless table, and the
     // excerpt is the whole reason a caller can act on a hit.
@@ -91,6 +101,7 @@ const SCHEMA_STATEMENTS: readonly string[] = [
     "CREATE INDEX IF NOT EXISTS turns_project_ts ON turns(project_path, ts DESC)",
     "CREATE INDEX IF NOT EXISTS turns_kind_ts ON turns(kind, ts DESC)",
     "CREATE INDEX IF NOT EXISTS turns_ts ON turns(ts DESC)",
+    "CREATE INDEX IF NOT EXISTS turns_source_ts ON turns(source, ts DESC)",
     `CREATE TABLE IF NOT EXISTS sessions (
         session_id TEXT PRIMARY KEY,
         project_path TEXT,
@@ -98,7 +109,8 @@ const SCHEMA_STATEMENTS: readonly string[] = [
         first_prompt TEXT,
         mtime INTEGER,
         is_sub INTEGER NOT NULL DEFAULT 0,
-        agent_type TEXT
+        agent_type TEXT,
+        source TEXT NOT NULL DEFAULT 'claude-code'
     )`,
     // Keyed on `transcript_key`, not on `session_id`, because a byte cursor belongs to one FILE and a
     // session id names several. A subagent transcript's lines carry their PARENT session id, and a
@@ -129,6 +141,19 @@ const SCHEMA_STATEMENTS: readonly string[] = [
     )`,
 ];
 
+// Version 1 to 2. Runs BEFORE `SCHEMA_STATEMENTS`, whose `turns_source_ts` index needs the column,
+// and whose `CREATE TABLE IF NOT EXISTS` would leave an existing v1 table without it. A constant
+// default lets sqlite add the column without rewriting a single row. Nearly every v1 row came from
+// Claude Code; the exception is an earlier Kiro ingester (2026-12-11 to 12-15, since removed) that
+// wrote Kiro turns under `sess_<uuid>:` uuids and `sess_<uuid>` session ids, a prefix Claude Code's
+// bare uuids never carry. Those are relabelled, and the range form keeps the uuid index in play.
+const MIGRATE_V1_TO_V2_STATEMENTS: readonly string[] = [
+    "ALTER TABLE turns ADD COLUMN source TEXT NOT NULL DEFAULT 'claude-code'",
+    "ALTER TABLE sessions ADD COLUMN source TEXT NOT NULL DEFAULT 'claude-code'",
+    "UPDATE turns SET source = 'kiro' WHERE uuid >= 'sess_' AND uuid < 'sess`'",
+    "UPDATE sessions SET source = 'kiro' WHERE session_id >= 'sess_' AND session_id < 'sess`'",
+];
+
 // ---------------------------------------------------------------------------
 // Structural stand-ins for the sqlite binding
 // ---------------------------------------------------------------------------
@@ -152,7 +177,7 @@ interface SqliteDatabase {
 }
 
 interface SqliteModule {
-    DatabaseSync: new (path: string) => SqliteDatabase;
+    DatabaseSync: new (path: string, options?: { readOnly?: boolean }) => SqliteDatabase;
 }
 
 // ---------------------------------------------------------------------------
@@ -199,6 +224,7 @@ export interface HistorySessionRecord {
     readonly mtime: number | undefined;
     readonly isSubagent: boolean;
     readonly agentType: string | undefined;
+    readonly source: HistorySource;
 }
 
 /** A line the distiller could not turn into rows, preserved for a later parser fix. */
@@ -216,10 +242,12 @@ export interface HistoryQuarantineEntry {
  * `priorCursor` is what the caller's `decideRead` was based on; `cursor` is where it wants the
  * manifest left. The store re-reads the stored cursor inside its own transaction rather than
  * trusting `priorCursor`, because a concurrent sync may have advanced past this delta already.
+ * `source` stamps every row in `rows`: one transcript file belongs to exactly one tool.
  */
 export interface HistoryIngestRequest {
     readonly transcriptKey: string;
     readonly sessionId: string;
+    readonly source: HistorySource;
     readonly priorCursor: number;
     readonly cursor: number;
     readonly headFingerprint: string;
@@ -322,13 +350,12 @@ export async function openHistoryStore(options: HistoryStoreOptions = {}): Promi
 
     // 4. The version gate before the schema: a file from a newer build must not be touched by this
     //    one's CREATE statements either, since a renamed table would silently be recreated empty.
-    const schemaVersion = readUserVersion(db);
-    const writable = schemaVersion <= HISTORY_SCHEMA_VERSION;
-    if (writable) {
-        createSchema(db, schemaVersion);
-    }
+    //    The version that counts is the one `createSchema` settles on under its write lock, since a
+    //    second process may have migrated, or a newer build written, between this read and that one.
+    const observedVersion = readUserVersion(db);
+    const schemaVersion = observedVersion <= HISTORY_SCHEMA_VERSION ? createSchema(db) : observedVersion;
 
-    return createStore(db, paths.databasePath, schemaVersion, writable);
+    return createStore(db, paths.databasePath, schemaVersion, schemaVersion <= HISTORY_SCHEMA_VERSION);
 }
 
 /** Wraps {@link openHistoryStore} in the open-once memoization described on {@link HistoryStoreHandle}. */
@@ -377,7 +404,7 @@ export function createHistoryStoreHandle(options: HistoryStoreOptions = {}): His
  * A Node without `node:sqlite` loses this one tool; a top-level import would take the whole MCP
  * server down with it, because the server module is reachable from the CLI entrypoint.
  */
-async function loadSqlite(): Promise<SqliteModule> {
+export async function loadSqlite(): Promise<SqliteModule> {
     try {
         const loaded: SqliteModule = await import("node:sqlite");
 
@@ -426,13 +453,35 @@ function readUserVersion(db: SqliteDatabase): number {
 }
 
 /**
- * Creates the schema and stamps the version, both inside one transaction so two processes opening
- * the same fresh file cannot each get half of it.
+ * Creates or migrates the schema and stamps the version, all inside one transaction so two processes
+ * opening the same file cannot each get half of it, nor both migrate it.
+ *
+ * @returns The version the file holds once the transaction commits. It exceeds
+ *          {@link HISTORY_SCHEMA_VERSION} only when a newer build wrote the file after the caller's
+ *          own unlocked read, in which case nothing here touched it.
  */
-function createSchema(db: SqliteDatabase, currentVersion: number): void {
+function createSchema(db: SqliteDatabase): number {
     db.exec("BEGIN IMMEDIATE");
     let open = true;
     try {
+        // 1. Re-read the version under the write lock. The caller's read happened before any lock,
+        //    so a competing `ac` process may have migrated this file in between; trusting the stale
+        //    value would run the ALTERs a second time and fail on a duplicate column.
+        const currentVersion = readUserVersion(db);
+        if (currentVersion > HISTORY_SCHEMA_VERSION) {
+            // A newer build got here first: touch nothing, and let `finally` end the empty transaction.
+            return currentVersion;
+        }
+
+        // 2. Migrate an existing version-1 file in place. A version-0 file is new and gets the full
+        //    current schema from step 3 alone.
+        if (currentVersion === 1) {
+            for (const statement of MIGRATE_V1_TO_V2_STATEMENTS) {
+                db.exec(statement);
+            }
+        }
+
+        // 3. Every statement is IF NOT EXISTS, so on a migrated file only the new `source` index runs.
         for (const statement of SCHEMA_STATEMENTS) {
             db.exec(statement);
         }
@@ -444,6 +493,8 @@ function createSchema(db: SqliteDatabase, currentVersion: number): void {
         // transaction OPEN (measured under contention), and clearing the flag first would skip the
         // rollback below and hand the caller a connection stuck inside a transaction for good.
         open = false;
+
+        return HISTORY_SCHEMA_VERSION;
     } finally {
         if (open) {
             rollbackQuietly(db);
@@ -477,8 +528,8 @@ function rollbackQuietly(db: SqliteDatabase): void {
 // ---------------------------------------------------------------------------
 
 const INSERT_TURN_SQL = `INSERT OR IGNORE INTO turns
-    (uuid, session_id, project_path, ts, role, kind, is_sub, agent_type, body)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`;
+    (uuid, session_id, project_path, ts, role, kind, is_sub, agent_type, body, source)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
 
 const INSERT_TURN_INDEX_SQL = "INSERT INTO turns_fts(rowid, body) VALUES (?, ?)";
 
@@ -487,15 +538,16 @@ const INSERT_QUARANTINE_SQL = `INSERT OR IGNORE INTO quarantine
     VALUES (?, ?, ?, ?, ?)`;
 
 const UPSERT_SESSION_SQL = `INSERT INTO sessions
-    (session_id, project_path, title, first_prompt, mtime, is_sub, agent_type)
-    VALUES (?, ?, ?, ?, ?, ?, ?)
+    (session_id, project_path, title, first_prompt, mtime, is_sub, agent_type, source)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(session_id) DO UPDATE SET
         project_path = excluded.project_path,
         title = excluded.title,
         first_prompt = excluded.first_prompt,
         mtime = excluded.mtime,
         is_sub = excluded.is_sub,
-        agent_type = excluded.agent_type`;
+        agent_type = excluded.agent_type,
+        source = excluded.source`;
 
 const UPSERT_MANIFEST_SQL = `INSERT INTO manifest
     (transcript_key, session_id, cursor, head_fingerprint, updated_at)
@@ -589,6 +641,7 @@ function createStore(
             record.mtime ?? null,
             record.isSubagent ? 1 : 0,
             record.agentType ?? null,
+            record.source,
         );
     }
 
@@ -679,6 +732,7 @@ function createStore(
                 row.isSubagent ? 1 : 0,
                 row.agentType ?? null,
                 body,
+                request.source,
             );
 
             if (Number(outcome.changes) === 0) {
@@ -745,7 +799,7 @@ function createStore(
                 const placeholders = chunk.map(() => "?").join(", ");
                 const rows = db
                     .prepare(
-                        "SELECT session_id, project_path, title, first_prompt, mtime, is_sub, agent_type "
+                        "SELECT session_id, project_path, title, first_prompt, mtime, is_sub, agent_type, source "
                         + `FROM sessions WHERE session_id IN (${placeholders})`,
                     )
                     .all(...chunk);
@@ -823,7 +877,20 @@ function toSessionRecord(row: Record<string, HistoryCellValue>): HistorySessionR
         mtime: asNumber(row["mtime"]),
         isSubagent: Number(row["is_sub"]) === 1,
         agentType: asText(row["agent_type"]),
+        source: asSource(row["source"]),
     };
+}
+
+/**
+ * Narrows a stored `source` cell. Only this module's own writes put a value there, so anything
+ * outside the union means a damaged row, read as the `claude-code` its column default would have been.
+ */
+function asSource(value: HistoryCellValue | undefined): HistorySource {
+    if (value === "opencode" || value === "kiro") {
+        return value;
+    }
+
+    return "claude-code";
 }
 
 function asText(value: HistoryCellValue | undefined): string | undefined {
