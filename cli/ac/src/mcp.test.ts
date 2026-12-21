@@ -6,6 +6,7 @@ import { test, expect } from "bun:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { StreamableHTTPError } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { ElicitRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import type { Tool } from "@modelcontextprotocol/sdk/types.js";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -15,6 +16,8 @@ import {
     applyAlwaysLoad,
     applyRemoteText,
     buildCatalogue,
+    KIRO_SERVER_INSTRUCTIONS,
+    OPENCODE_SERVER_INSTRUCTIONS,
     SERVER_INSTRUCTIONS,
     toIsErrorResult,
 } from "./mcp.ts";
@@ -154,6 +157,41 @@ test("buildCatalogue (token-less branch) serves the local web-fetch and search-h
     expect(tools[0]?.description).toBe(LOCAL_WEB_FETCH_TOOL_DEFINITION.description);
 });
 
+test("buildCatalogue serves ask only to the kiro client, before the history tool", () => {
+    expect(buildCatalogue(null).map((t) => t.name)).not.toContain("ask");
+    expect(buildCatalogue(null, "claude-code").map((t) => t.name)).not.toContain("ask");
+    expect(buildCatalogue(REMOTE_SURFACE, "claude-code").map((t) => t.name)).not.toContain("ask");
+
+    expect(buildCatalogue(null, "kiro").map((t) => t.name)).toEqual(["web-fetch", "ask", "search-history"]);
+    expect(buildCatalogue(REMOTE_SURFACE, "kiro").map((t) => t.name)).toContain("ask");
+});
+
+test("buildCatalogue words the kiro web tools as fallbacks without naming Claude Code built-ins", () => {
+    const tools = buildCatalogue(REMOTE_SURFACE, "kiro");
+
+    for (const name of ["web-fetch", "web-search"]) {
+        const description = tools.find((tool) => tool.name === name)?.description ?? "";
+        expect(description).toContain("Fallback for the host's own");
+        expect(description).not.toContain("WebFetch");
+        expect(description).not.toContain("WebSearch");
+    }
+    expect(KIRO_SERVER_INSTRUCTIONS.length).toBeLessThan(2048);
+    expect(KIRO_SERVER_INSTRUCTIONS).toContain("call ask");
+});
+
+test("buildCatalogue gives the opencode client the host-neutral text and no ask tool", () => {
+    const tools = buildCatalogue(REMOTE_SURFACE, "opencode");
+
+    expect(tools.map((t) => t.name)).not.toContain("ask");
+    for (const name of ["web-fetch", "web-search"]) {
+        const description = tools.find((tool) => tool.name === name)?.description ?? "";
+        expect(description).toContain("Fallback for the host's own");
+        expect(description).not.toContain("WebFetch");
+    }
+    expect(OPENCODE_SERVER_INSTRUCTIONS).not.toContain("ask");
+    expect(OPENCODE_SERVER_INSTRUCTIONS).toContain("question tool");
+});
+
 test("buildCatalogue passes kodizm's image tool through with the proxy's own text and no alwaysLoad", () => {
     const tools = buildCatalogue([...REMOTE_SURFACE, makeTool("generate_image")]);
     const image = tools.find((tool) => tool.name === "generate_image");
@@ -236,6 +274,19 @@ test("buildCatalogue passes kodizm's video, music and collection tools through w
         expect(byName.get(name)?.description).toContain("ac:prompt-writer");
     }
     expect(tools.at(-1)?.name).toBe("search-history");
+});
+
+test("buildCatalogue points the kiro and opencode media tools at their ported ac-prompt-writer skill", () => {
+    const remote = ["generate_image", "generate_video", "generate_music"].map((name) => makeTool(name));
+
+    for (const client of ["kiro", "opencode"] as const) {
+        const tools = buildCatalogue([...REMOTE_SURFACE, ...remote], client);
+        for (const name of ["generate_image", "generate_video", "generate_music"]) {
+            const description = tools.find((tool) => tool.name === name)?.description ?? "";
+            expect(description).toContain("the ac-prompt-writer skill");
+            expect(description).not.toContain("ac:prompt-writer");
+        }
+    }
 });
 
 const CLI_DIR = path.resolve(import.meta.dir, "..");
@@ -375,6 +426,77 @@ test("mcp proxy dispatches search-history and serves the Claude Code instruction
         await client.close();
         rmSync(configDir, { recursive: true, force: true });
     }
+}, 30_000);
+
+test("mcp proxy --client kiro serves ask and the kiro instructions, and asks through the elicitation form", async () => {
+    const env = Object.fromEntries(
+        Object.entries(process.env)
+            .filter((e): e is [string, string] => e[1] !== undefined)
+            .filter(([k]) => k !== "KODIZM_MCP_TOKEN"),
+    );
+    const transport = new StdioClientTransport(
+        {
+            command: "bun",
+            args: ["run", "src/index.ts", "mcp", "--client", "kiro"],
+            cwd: CLI_DIR,
+            env,
+        },
+    );
+    const client = new Client(
+        { name: "kiro", version: "0.0.0" },
+        { capabilities: { elicitation: { form: {} } } },
+    );
+    let seenMessage = "";
+    client.setRequestHandler(ElicitRequestSchema, async (request) => {
+        seenMessage = request.params.message;
+
+        return { action: "accept", content: { q1: "Beta" } };
+    });
+
+    try {
+        await client.connect(transport);
+
+        const { tools } = await client.listTools();
+        expect(tools.map((t) => t.name)).toEqual(["web-fetch", "ask", "search-history"]);
+        expect(client.getInstructions()).toBe(KIRO_SERVER_INSTRUCTIONS);
+
+        const result = await client.callTool({
+            name: "ask",
+            arguments: {
+                questions: [
+                    {
+                        question: "Which letter?",
+                        options: [
+                            { label: "Alpha (Recommended)", description: "The first letter." },
+                            { label: "Beta" },
+                        ],
+                    },
+                ],
+            },
+        });
+        expect(seenMessage).toContain("   - Alpha (Recommended): The first letter.");
+        expect(JSON.stringify(result.content)).toContain("1. Which letter? -> \\\"Beta\\\"");
+    } finally {
+        await client.close();
+    }
+}, 30_000);
+
+test("mcp proxy rejects an unknown --client value and lists the option in --help", async () => {
+    const help = Bun.spawn(["bun", "run", "src/index.ts", "mcp", "--help"], {
+        cwd: CLI_DIR,
+        stdout: "pipe",
+    });
+    expect(await new Response(help.stdout).text()).toContain("--client <name>");
+    await help.exited;
+
+    const proc = Bun.spawn(["bun", "run", "src/index.ts", "mcp", "--client", "emacs"], {
+        cwd: CLI_DIR,
+        stderr: "pipe",
+    });
+    const stderr = await new Response(proc.stderr).text();
+
+    expect(await proc.exited).not.toBe(0);
+    expect(stderr).toContain("emacs");
 }, 30_000);
 
 test("mcp proxy normalizes a remote connection failure to isError, not a thrown McpError", async () => {

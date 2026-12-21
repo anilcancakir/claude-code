@@ -9,6 +9,7 @@ import {
     McpError,
 } from "@modelcontextprotocol/sdk/types.js";
 import type { CallToolResult, Tool } from "@modelcontextprotocol/sdk/types.js";
+import { ASK_TOOL_DEFINITION, ASK_TOOL_NAME, runAsk } from "./ask-tool.ts";
 import { HISTORY_TOOL_DEFINITION, HISTORY_TOOL_NAME, runHistoryTool } from "./history-tool.ts";
 import {
     declaresModel,
@@ -37,6 +38,7 @@ import {
     asksForReference,
     declaresInlineReference,
     inlineReference,
+    REFERENCE_TOOL_TEXT,
     ReferenceImageError,
     referenceErrorResult,
     withLocalReference,
@@ -308,6 +310,58 @@ export const SERVER_INSTRUCTIONS =
     + "search-history instead of guessing.";
 
 /**
+ * Which host the server speaks to. `kiro` and `opencode` get tool descriptions and instructions that name no
+ * Claude Code built-in or skill; `kiro` has no AskUserQuestion, so it also gets the `ask` tool, while opencode
+ * asks through its own `question` tool.
+ */
+export type McpClient = "claude-code" | "kiro" | "opencode";
+
+export const MCP_CLIENTS: readonly McpClient[] = [
+    "claude-code",
+    "kiro",
+    "opencode",
+];
+
+export const KIRO_SERVER_INSTRUCTIONS =
+    "For library docs call resolve-library, then search-docs; for real usage of an API call "
+    + "web-code-search. For decisions only the user can make, call ask once with up to four questions, "
+    + "recommendation first. web-search "
+    + "and web-fetch are fallbacks: use them after the host's own web search and fetch come back thin, "
+    + "blocked or empty. For the user's own past work or Claude Code conversations, call search-history "
+    + "instead of guessing.";
+
+export const OPENCODE_SERVER_INSTRUCTIONS =
+    "For library docs call resolve-library, then search-docs; for real usage of an API call "
+    + "web-code-search. Put decisions only the user can make to them with the host's question tool, "
+    + "recommendation first. web-search and web-fetch are fallbacks: use them after the host's own web search "
+    + "and fetch come back thin, blocked or empty. For the user's own past work or Claude Code conversations, "
+    + "call search-history instead of guessing.";
+
+const SERVER_INSTRUCTIONS_BY_CLIENT: Readonly<Record<McpClient, string>> = {
+    "claude-code": SERVER_INSTRUCTIONS,
+    kiro: KIRO_SERVER_INSTRUCTIONS,
+    opencode: OPENCODE_SERVER_INSTRUCTIONS,
+};
+
+/**
+ * The Claude Code descriptions of the web tools name built-ins by their Claude Code names, and the media
+ * tools point at `ac:prompt-writer`, which the Kiro and opencode installs ship as `ac-prompt-writer`, so those
+ * clients get this text instead.
+ */
+const PORT_PROMPT_GUIDE_TEXT = "For the prompt, use the Gemini media guidance in the ac-prompt-writer skill.";
+
+const HOST_NEUTRAL_TOOL_DESCRIPTIONS: Readonly<Record<string, string>> = {
+    "web-fetch": "Fetch a page and return its content as markdown. Fallback for the host's own web fetch: "
+        + "use it when that errors, times out, is blocked (403/429) or returns an empty, auth-walled or "
+        + "unrendered page, and when you need the page text itself rather than a summary.",
+    "web-search": "Search the web across several engines and return deduplicated results. Fallback for the "
+        + "host's own web search: use it when that errors, is unavailable or rate-limited, or returns too little.",
+    [IMAGE_TOOL_NAME]: `${IMAGE_TOOL_TEXT} ${PORT_PROMPT_GUIDE_TEXT}`,
+    [VIDEO_TOOL_NAME]: `${VIDEO_TOOL_TEXT} ${PORT_PROMPT_GUIDE_TEXT}`,
+    [MUSIC_TOOL_NAME]: `${MUSIC_TOOL_TEXT} ${PORT_PROMPT_GUIDE_TEXT}`,
+};
+
+/**
  * The sentence added to the image description only when the remote declares `chat_id`, so a remote without
  * conversations never tells the model a follow-up can skip its reference.
  */
@@ -324,17 +378,29 @@ function withChatText(tool: Tool): Tool {
     return { ...tool, description: `${tool.description ?? ""} ${CHAT_TOOL_TEXT}`.trim() };
 }
 
+function forClient(tool: Tool, client: McpClient): Tool {
+    const description = client === "claude-code" ? undefined : HOST_NEUTRAL_TOOL_DESCRIPTIONS[tool.name];
+    if (description === undefined) {
+        return tool;
+    }
+
+    // The reference and chat sentences are added only for a remote that takes them, and are kept here.
+    const kept = [REFERENCE_TOOL_TEXT, CHAT_TOOL_TEXT].filter((text) => tool.description?.includes(text) === true);
+
+    return { ...tool, description: [description, ...kept].join(" ") };
+}
+
 /**
  * Assemble the tools/list catalogue. `remoteTools` is the upstream list when a bearer is
- * configured and `null` when token-less (web-fetch is then local-only). The local history tool
- * is appended last.
+ * configured and `null` when token-less (web-fetch is then local-only). The kiro client's `ask`
+ * tool and then the local history tool are appended last.
  */
-export function buildCatalogue(remoteTools: readonly Tool[] | null): Tool[] {
+export function buildCatalogue(remoteTools: readonly Tool[] | null, client: McpClient = "claude-code"): Tool[] {
     const catalogue: Tool[] = [];
 
     // 1. Token-less: no upstream surface, so the local web-fetch is the whole remote-shaped part.
     if (remoteTools === null) {
-        catalogue.push(LOCAL_WEB_FETCH_TOOL_DEFINITION);
+        catalogue.push(forClient(LOCAL_WEB_FETCH_TOOL_DEFINITION, client));
     } else {
         // 2. Bearer: the allowlisted upstream surface, which carries remote's own web-fetch.
         //    Never add the local web-fetch definition here, or web-fetch duplicates.
@@ -344,9 +410,13 @@ export function buildCatalogue(remoteTools: readonly Tool[] | null): Tool[] {
                     ? withChatText(withLocalReference(applyRemoteText(tool)))
                     : applyRemoteText(tool);
 
-                catalogue.push(applyAlwaysLoad(shaped));
+                catalogue.push(applyAlwaysLoad(forClient(shaped, client)));
             }
         }
+    }
+
+    if (client === "kiro") {
+        catalogue.push(ASK_TOOL_DEFINITION);
     }
 
     catalogue.push(applyAlwaysLoad(HISTORY_TOOL_DEFINITION));
@@ -367,8 +437,9 @@ interface RemoteHandle {
 }
 
 export async function runMcpProxy(
-    options: { token?: string; url?: string },
+    options: { token?: string; url?: string; client?: McpClient },
 ): Promise<void> {
+    const clientMode = options.client ?? "claude-code";
     const token = (options.token ?? process.env["KODIZM_MCP_TOKEN"] ?? "").trim();
     const url = (options.url ?? process.env["KODIZM_MCP_URL"] ?? DEFAULT_REMOTE_URL).trim();
 
@@ -383,7 +454,7 @@ export async function runMcpProxy(
         { name: "ac", version: AC_VERSION },
         {
             capabilities: { tools: {} },
-            instructions: SERVER_INSTRUCTIONS,
+            instructions: SERVER_INSTRUCTIONS_BY_CLIENT[clientMode],
         },
     );
 
@@ -393,7 +464,7 @@ export async function runMcpProxy(
         }
 
         if (remote === null) {
-            cachedTools = buildCatalogue(null);
+            cachedTools = buildCatalogue(null, clientMode);
             return { tools: cachedTools };
         }
 
@@ -405,13 +476,13 @@ export async function runMcpProxy(
 
             remoteTakesReference = declaresInlineReference(upstream);
             remoteTakesModel = declaresModel(upstream);
-            cachedTools = buildCatalogue(upstream);
+            cachedTools = buildCatalogue(upstream, clientMode);
 
             return { tools: cachedTools };
         } catch (err) {
             const reason = err instanceof Error ? err.message : String(err);
             process.stderr.write(`ac mcp: upstream tool list failed, serving the local tools only: ${reason}\n`);
-            return { tools: buildCatalogue(null) };
+            return { tools: buildCatalogue(null, clientMode) };
         }
     });
 
@@ -420,6 +491,12 @@ export async function runMcpProxy(
 
         if (requestedName === HISTORY_TOOL_NAME) {
             return runHistoryTool(request.params.arguments);
+        }
+
+        if (requestedName === ASK_TOOL_NAME && clientMode === "kiro") {
+            return runAsk(request.params.arguments, (form, timeoutMs) => server.elicitInput(form, {
+                timeout: timeoutMs,
+            }));
         }
 
         if (requestedName === "web-fetch") {

@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - `search-history` covers opencode and Kiro CLI conversations next to Claude Code. The archive moves to schema v2 in place, with a `source` column (`claude-code`, `opencode`, `kiro`) on every turn and session; each search also reads Kiro's session logs under `~/.kiro/sessions` and opencode's database (`~/.local/share/opencode/opencode.db`, read-only), each from its own cursor. The tool and `ac history search` take a `source` filter and search all three when it is omitted. Kiro rows written by an earlier ingester under bare `sess_` ids are relabelled as Kiro during the migration. An `ac mcp` process started before the upgrade sees the new schema and goes read-only until the session restarts.
+- `ac mcp --client kiro|opencode` serves the same MCP surface to Kiro CLI and opencode: tool descriptions and server instructions name no Claude Code built-ins, and the media tools point at `ac-prompt-writer` instead of `ac:prompt-writer`. The `kiro` client adds `ask`, Kiro's missing AskUserQuestion: one MCP elicitation form with one to four questions, recommendation first, answered in a single model turn; it waits up to 25 minutes, and a cancelled or unanswered form tells the model to go on with the recommended options. opencode keeps its own `question` tool, so it gets no `ask`.
 
 ## [0.52.0] - 2026-12-19
 
