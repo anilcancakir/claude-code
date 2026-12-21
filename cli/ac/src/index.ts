@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { resolve } from "node:path";
 import { Command, Option } from "commander";
 import { MCP_CLIENTS, runMcpProxy } from "./mcp.ts";
 import type { McpClient } from "./mcp.ts";
@@ -28,6 +29,7 @@ import {
 } from "./history-search.ts";
 import type { HistorySearchArgs } from "./history-search.ts";
 import { openHistoryStore } from "./history-store.ts";
+import { syncKiro } from "./kiro-sync.ts";
 import { registerDesignCommands } from "./design-cli.ts";
 import { registerReviewCommands } from "./review-cli.ts";
 import { registerStitchCommands } from "./stitch-cli.ts";
@@ -524,6 +526,20 @@ function resolvePrWatchHead(head: string | undefined): string {
         throw new PrWatchUsageError("cannot resolve HEAD (not a git checkout, or no commit yet); pass --head <sha>");
     }
 }
+
+program
+    .command("kiro-sync [dir]")
+    .description(
+        "Mirror a Claude Code project for Kiro CLI: .claude/rules, nested CLAUDE.md files and @imports become "
+            + ".kiro/steering files, nameless skills get a named copy, and .mcp.json servers merge into "
+            + ".kiro/settings/mcp.json. Prints a line only when something changed.",
+    )
+    .action((dir: string | undefined): void => {
+        const result = syncKiro(resolve(dir ?? process.cwd()));
+        if (result.written + result.removed > 0) {
+            process.stdout.write(`kiro-sync: ${result.written} written, ${result.removed} removed (${result.root})\n`);
+        }
+    });
 
 registerReviewCommands(program);
 registerDesignCommands(program);
