@@ -17,6 +17,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `opencode/`, the same light port for opencode 2.5, installed by `opencode/install.sh` into `~/.config/opencode`: six agents on ChatGPT subscription models, the `ac-flow`, `ac-commit` and `ac-github-cli` skills, `ac mcp --client opencode`, and the `opencode-claude.js` plugin. It replaces the earlier TypeScript plugin port and its API gateway provider.
 - `ac:prompt-writer` covers Kiro CLI (`references/kiro-tuning.md`): the server-side `# KIRO - System Prompt` head that Kiro 3.10.1 puts ahead of every agent, custom and Haiku-pinned ones included, verbatim; the order of the ten layers a request carries; the head defaults a port has to override by name; and Kiro's tool names.
 
+### Fixed
+
+- `ac:design-drafter` serves its screenshot check on a port the OS picks (`http.server 0`, read from the task output) and stops it only through `TaskStop`. Parallel drafters and the review hub (8766 to 8799) collided on fixed ports, and a kill by port or pattern ended the hub or another drafter's server.
+
 ## [0.52.0] - 2026-12-19
 
 ### Added
