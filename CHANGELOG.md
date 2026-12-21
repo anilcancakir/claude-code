@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.53.0] - 2026-12-21
+
 ### Added
 
 - `search-history` covers opencode and Kiro CLI conversations next to Claude Code. The archive moves to schema v2 in place, with a `source` column (`claude-code`, `opencode`, `kiro`) on every turn and session; each search also reads Kiro's session logs under `~/.kiro/sessions` and opencode's database (`~/.local/share/opencode/opencode.db`, read-only), each from its own cursor. The tool and `ac history search` take a `source` filter and search all three when it is omitted. Kiro rows written by an earlier ingester under bare `sess_` ids are relabelled as Kiro during the migration. An `ac mcp` process started before the upgrade sees the new schema and goes read-only until the session restarts.
