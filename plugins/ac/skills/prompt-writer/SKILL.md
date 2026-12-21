@@ -19,6 +19,7 @@ You are about to write or edit a prompt another Claude will execute. The Claude 
 | `${CLAUDE_SKILL_DIR}/references/haiku-5-5-tuning.md` | Target `claude-haiku-5-5`: early stopping in long agent prompts, the verify paragraph, search with the date, JSON with your own tools, chatbot rules. |
 | `${CLAUDE_SKILL_DIR}/references/claude-code-builtin-prompts.md` | Anything that runs inside Claude Code: verbatim built-in prompt text per shape and model, CLAUDE.md wrapper, subagent defaults, Agent tool text, patterns worth copying. |
 | `${CLAUDE_SKILL_DIR}/references/claude-code-conventions.md` | Prompts for the Claude Code harness: agents, slash commands, hooks, harness rules. |
+| `${CLAUDE_SKILL_DIR}/references/kiro-tuning.md` | Anything that runs in Kiro CLI (agent body, steering, Kiro skill, `invoke_sub_agent` brief): the server head verbatim, the layer order, the head defaults to override, Kiro tool names. |
 | `${CLAUDE_SKILL_DIR}/references/subagent-prompts.md` | Briefing a fresh subagent, designing a `subagent_type`, lookup vs investigation, length caps. |
 | `${CLAUDE_SKILL_DIR}/references/architecture.md` | Message structure, XML tag names, long-context layout, example design. |
 | `${CLAUDE_SKILL_DIR}/references/snippets.md` | A copy-paste building block (verbosity, parallel tools, hallucination control, output format, scope). |
@@ -61,6 +62,12 @@ Writing a prompt for a Gemini text or agent model?
 │         Carbon, Argon, older Flash, 3.1 Pro); for Neon, any Gemini 4 model and for
 │         Antigravity work, also `${CLAUDE_SKILL_DIR}/references/gemini-4-neon-tuning.md`.
 │         Both win where they differ from the generic file.
+└── NO  → continue
+        ↓
+Writing a prompt that runs in Kiro (agent body, steering, skill, sub-agent brief)?
+├── YES → read `${CLAUDE_SKILL_DIR}/references/kiro-tuning.md` first: Kiro's server
+│         head precedes your text, so write against it, then continue below for the
+│         shape. It wins where it differs from the Claude Code references.
 └── NO  → continue
         ↓
 Writing a SKILL.md body or a slash workflow (/name [args])?
