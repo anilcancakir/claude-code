@@ -8,6 +8,8 @@ const OUT_DIR: string = join(REPO_ROOT, "plugins", "ac", "cli");
 const OUT_FILE: string = join(OUT_DIR, "ac.js");
 const OUT_MANIFEST: string = join(OUT_DIR, "package.json");
 const ENTRY: string = join(SCRIPT_DIR, "src", "index.ts");
+const OPENCODE_OUT_FILE: string = join(OUT_DIR, "opencode-claude.js");
+const OPENCODE_ENTRY: string = join(SCRIPT_DIR, "src", "opencode-claude-plugin.ts");
 const SHEBANG: string = "#!/usr/bin/env node\n";
 const PROXY_OUT_DIR: string = join(REPO_ROOT, "plugins", "ac-lsp", "bin");
 const PROXY_OUT_FILE: string = join(PROXY_OUT_DIR, "lsp-proxy.js");
@@ -67,6 +69,30 @@ await writeFile(OUT_MANIFEST, OUT_MANIFEST_BODY);
 
 console.log(`Built ${OUT_FILE}`);
 console.log(`Wrote ${OUT_MANIFEST}`);
+
+// The opencode plugin lands beside ac.js and relies on the same `type: module` manifest. opencode loads
+// it by file path, so it has no shebang and needs no executable bit.
+const opencodeResult = await Bun.build({
+    entrypoints: [
+        OPENCODE_ENTRY,
+    ],
+    outdir: OUT_DIR,
+    naming: {
+        entry: "opencode-claude.js",
+    },
+    target: "node",
+    format: "esm",
+    minify: false,
+});
+
+if (!opencodeResult.success) {
+    for (const log of opencodeResult.logs) {
+        console.error(log);
+    }
+    process.exit(1);
+}
+
+console.log(`Built ${OPENCODE_OUT_FILE}`);
 
 // The ac-lsp plugin ships its own copy of the LSP proxy: a plugin cannot reach into another plugin's
 // directory at runtime, and the proxy needs nothing the ac bundle carries.
