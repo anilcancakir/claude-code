@@ -86,7 +86,7 @@ The W3C Design Tokens format (2025.10, not a W3C standard) uses `$value`, `$type
 
 ## Sources
 
-- Opus 5.5 prompting guide, frontend: https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/prompting-claude-opus-5-5
+- Opus 5.6 prompting guide, visual quality: https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/prompting-claude-opus-5-6#visual-quality
 - Sonnet 5 prompting guide, four directions: https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/prompting-claude-sonnet-5
 - Anthropic frontend-design skill, pinned: https://github.com/anthropics/skills/blob/41bbe19d1a1a7eaab5e7bb9050a417e5c6cffc8f/skills/frontend-design/SKILL.md
 - Show HN scan: https://adriankrebs.ch/blog/design-slop/; Design Theater: https://arxiv.org/abs/2607.22928

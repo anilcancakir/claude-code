@@ -102,7 +102,7 @@ Not every task warrants a subagent. Spawning has a cost: the agent must rebuild 
 - Sequential work that needs to maintain main-context state.
 - The total cost of context-building plus run plus result-summarization exceeds doing it directly.
 
-Some models delegate readily. Say when not to spawn in the prompt that holds the Agent tool; Anthropic's damping paragraph and the Claude Code caps are in `opus-5-5-tuning.md`. The Claude Code Agent tool description is cautionary ("When in doubt, don't spawn"), see `claude-code-builtin-prompts.md`, section 6.
+Some models delegate readily. Say when not to spawn in the prompt that holds the Agent tool; Anthropic's damping paragraph and the Claude Code caps are in `opus-5-6-tuning.md`. The Claude Code Agent tool description is cautionary ("When in doubt, don't spawn"), see `claude-code-builtin-prompts.md`, section 6.
 
 ## Foreground vs background
 

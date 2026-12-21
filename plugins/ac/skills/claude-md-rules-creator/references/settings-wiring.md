@@ -48,7 +48,7 @@ Write the space form with `*` after the subcommand, `Bash(pnpm test *)`. Never a
 - A person's choice: `model`, `modelSettings`, `effortLevel`, `fallbackModel`, `fastMode`, `advisorModel` (a project value overrides each person's `/model` and `/effort`); `env`; `sandbox.*`; `permissions.defaultMode` (`auto` and `bypassPermissions` are ignored in project and local files since 2.1.257); `attribution`; `autoMemoryEnabled`, `autoCompactWindow`, `cleanupPeriodDays` and the other cost trade-offs; UI keys such as `statusLine` and `outputStyle`.
 - Runs repository-supplied code or widens the supply chain: `extraKnownMarketplaces`, `apiKeyHelper` and the other auth helpers, `disableAllHooks`, `disableSkillShellExecution`, `autoMemoryDirectory` from a project file.
 - Ignored in a repository file: `modelPicker`, `autoMode`, `skipAutoPermissionPrompt`, `useAutoModeDuringPlan`, `pluginConfigs`, managed-only keys. Each entry's Scope line in the settings reference says so.
-- No gain: `alwaysThinkingEnabled` (no effect on Opus 5.5 or Sonnet 5.5), `includeGitInstructions` (the saving is unmeasured), the skill-listing budget keys.
+- No gain: `alwaysThinkingEnabled` (no effect on Opus 5.6 or Sonnet 5.6, whose thinking is always on: https://platform.claude.com/docs/en/build-with-claude/effort), `includeGitInstructions` (the saving is unmeasured), the skill-listing budget keys.
 - MCP server configuration is out of scope for a setup command.
 
 ## Hook limits

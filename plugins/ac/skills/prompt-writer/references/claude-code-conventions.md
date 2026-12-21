@@ -33,7 +33,7 @@ The live system prompt already carries these; mention one in a custom prompt onl
 
 - **Terminal markdown.** User-facing text renders as GitHub-flavored markdown in a terminal; keep formatting light.
 - **Permission denials are signal.** A denied call means the user declined; adjust, do not retry verbatim.
-- **Mid-conversation system turns are harness.** They are system-controlled, unlike function results. The 5.5 models do not get the `<system-reminder>` sentence; only models without mid-conversation system support do.
+- **Mid-conversation system turns are harness.** They are system-controlled, unlike function results. The 5.5 and 5.6 models do not get the `<system-reminder>` sentence; only models without mid-conversation system support do.
 - **Hooks are user feedback.** If a hook blocks an edit, address the concern instead of retrying the same edit.
 - **Compaction is automatic** (`# Context management`: "you don't need to wrap up early or hand off mid-task"). Invoked skills carry forward in part (see "Skill mechanics"); state worth keeping can go to a file such as `progress.txt`.
 - **Independent tool calls run in parallel** in one response; dedicated file and search tools are preferred over shell.
@@ -41,25 +41,25 @@ The live system prompt already carries these; mention one in a custom prompt onl
 
 ## What the main-thread prompt actually carries (lean vs classic)
 
-As of Claude Code 2.1.318 the three 5.5 models (`claude-opus-5-5`, `claude-sonnet-5-5`, `claude-haiku-5-5`) get the LEAN main-thread shape. Models without the `lean_prompt` capability (Sonnet 5, Haiku 4.5, Opus 4.0 to 4.7) get the CLASSIC shape (six blocks: `# System`, `# Doing tasks`, `# Executing actions with care`, `# Using your tools`, `# Tone and style`, and a longer preamble); they are outside this skill's scope. Which model an alias resolves to per provider: `claude-models.md`, "Claude Code".
+As of Claude Code 2.1.318 the three 5.5 models (`claude-opus-5-5`, `claude-sonnet-5-5`, `claude-haiku-5-5`) get the LEAN main-thread shape, and 2.1.354 captures (2026-12-22) show `claude-opus-5-6` and `claude-sonnet-5-6`, the current `opus` and `sonnet` aliases, getting the same system block 1. Models without the `lean_prompt` capability (Sonnet 5, Haiku 4.5, Opus 4.0 to 4.7) get the CLASSIC shape (six blocks: `# System`, `# Doing tasks`, `# Executing actions with care`, `# Using your tools`, `# Tone and style`, and a longer preamble); they are outside this skill's scope. Which model an alias resolves to per provider: `claude-models.md`, "Claude Code".
 
 LEAN carries only this, besides environment, memory and session blocks:
 
 - a persona line and the dual-use security policy;
 - `# Harness`: markdown rendering, permission denials, mid-conversation system turns, hooks as user feedback, the `<pasted_content>` note, dedicated tools over shell, parallel independent calls, `file_path:line_number`;
 - they/them for unstated pronouns;
-- confirm hard-to-reverse or outward-facing actions, look before deleting or overwriting, report outcomes faithfully;
+- on the 5.5 models, confirm hard-to-reverse or outward-facing actions; on all of them, look before deleting or overwriting, report outcomes faithfully (the 2.1.354 captures show Opus 5.6 and Sonnet 5.6 without the confirm-first sentence, so a body that needs it states it; verbatim in `claude-code-builtin-prompts.md`, section 2);
 - "When you have enough information to act, act. Do not re-derive facts already established in the conversation, re-litigate a decision the user has already made, or narrate options you will not pursue."
 
 Everything in the next two sections is CLASSIC only. So:
 
-- A skill or command body running on a 5.5 model does not inherit the code-style rules or the communication contract below. If the task needs one, state it in the body in one line.
+- A skill or command body running on a 5.5 or 5.6 model does not inherit the code-style rules or the communication contract below. If the task needs one, state it in the body in one line.
 - A custom subagent gets neither shape: its system prompt is its own body plus environment notes. Everything the agent must follow goes in the body.
 - Capabilities can be served remotely, so before relying on a section reaching a model, read the `prompt_snapshot` attachment in a real session's jsonl.
 
 ## CC code-style defaults (CLASSIC shape only)
 
-The CLASSIC prompt carries the rules below; the 5.5 models and every custom subagent do not receive them, so restate the ones a prompt needs. Verbatim: `claude-code-builtin-prompts.md`, section 3. (The 2.1.314 lean text also had "Write code that reads like the surrounding code"; the 2.1.318 captures do not, so the match-existing-style rule below needs stating too.)
+The CLASSIC prompt carries the rules below; the 5.5 and 5.6 models and every custom subagent do not receive them, so restate the ones a prompt needs. Verbatim: `claude-code-builtin-prompts.md`, section 3. (The 2.1.314 lean text also had "Write code that reads like the surrounding code"; the 2.1.318 and 2.1.354 captures do not, so the match-existing-style rule below needs stating too.)
 
 **Software-engineering frame.** "When given an unclear or generic instruction, consider it in the context of these software engineering tasks and the current working directory": "change methodName to snake case" means edit the code, not reply with the new name.
 
@@ -89,7 +89,7 @@ These rules come from the "Doing tasks" section of the CLASSIC prompt. The close
 
 ## Communication during tool use
 
-Users see the text written between tool calls, not the tool calls themselves. This contract is CLASSIC-only; the 5.5 models instead get a host reminder after five silent turns, so state the update cadence you want rather than assuming it. The rule in short: one sentence before the first tool call, one-sentence updates at a find, a change of direction or a blocker (brief is good, silent is not), no narration of internal deliberation, a one or two sentence end-of-turn summary, and complete sentences a reader joining mid-task can follow.
+Users see the text written between tool calls, not the tool calls themselves. This contract is CLASSIC-only; the 5.5 models instead get a host reminder after five silent turns (read on 2.1.318; not re-checked on the 5.6 models, and Anthropic's 5.6 pages say both can make many tool calls before saying anything), so state the update cadence you want rather than assuming it. The rule in short: one sentence before the first tool call, one-sentence updates at a find, a change of direction or a blocker (brief is good, silent is not), no narration of internal deliberation, a one or two sentence end-of-turn summary, and complete sentences a reader joining mid-task can follow.
 
 Verbatim: `claude-code-builtin-prompts.md`, section 3.
 
@@ -124,7 +124,7 @@ Source: published guidance is the "Executing actions with care" framing in Claud
 
 ## Sub-agent guidance
 
-On the LEAN shape the guidance on when to delegate lives in the Agent tool description, the same text on all three 5.5 models (verbatim: `claude-code-builtin-prompts.md`, section 6). It argues against casual delegation:
+On the LEAN shape the guidance on when to delegate lives in the Agent tool description, the same text on all three 5.5 models as of 2.1.318 (verbatim: `claude-code-builtin-prompts.md`, section 6; the 2.1.354 captures show identical tool schemas on Opus 5.5, Opus 5.6, Sonnet 5.5 and Sonnet 5.6). It argues against casual delegation:
 
 - A fresh agent costs more than it looks: it knows only the prompt, and both handoffs drop detail.
 - Delegate independent parallel work, side quests, and reading across several files; do a handful of tool calls or a known lookup yourself.

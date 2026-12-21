@@ -490,7 +490,7 @@ Record each rung as it fires, as a wisdom line for the current wave: `[RETRY] St
 cause>`, with the tier that failed, and nothing when no rung fired. `[RETRY]` lines do not count toward the five
 wisdom items in 2f; `ac plan-stats` reads them to measure what each tier costs in quality.
 
-`senior` has no rung 1, because Opus 5.5 scores best at medium, and no rung 2, because nothing sits above it: a
+`senior` has no rung 1, because Opus 5.5 scored best at medium (not re-measured on Opus 5.6), and no rung 2, because nothing sits above it: a
 senior step's first failure is terminal. A failure after rung 2 is terminal too. Record a terminal failure the same
 way, `[RETRY] Step <N> <tier>: terminal, <one-line cause>`.
 

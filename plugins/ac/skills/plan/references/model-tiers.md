@@ -8,9 +8,9 @@ curves and cost measurements behind these rules are in `model-tiers-evidence.md`
 | Tier | Worker subagent | Model | Effort | Typical work | Relative cost per step |
 |---|---|---|---|---|---|
 | `quick` | `ac:plan-worker-quick` | `haiku` (Haiku 5.5; Haiku 4.5 on Bedrock, Vertex, Foundry) | medium | mechanical single-file edits: config, rename, scaffold | about a tenth of junior |
-| `junior` | `ac:plan-worker-junior` | `sonnet` (Sonnet 5.5) | high | one to three files applying a known pattern | 1x |
-| `junior-high` | `ac:plan-worker-junior-high` | `sonnet` (Sonnet 5.5) | high | junior-shaped work at borderline coupling or context depth, and `rule-none` | about 2x |
-| `senior` | `ac:plan-worker-senior` | `opus` (Opus 5.5) | medium | cross-layer, architecture, migration, and every rule-5 escalation | about 4x junior, 2x junior-high |
+| `junior` | `ac:plan-worker-junior` | `sonnet` (Sonnet 5.6) | high | one to three files applying a known pattern | 1x |
+| `junior-high` | `ac:plan-worker-junior-high` | `sonnet` (Sonnet 5.6) | high | junior-shaped work at borderline coupling or context depth, and `rule-none` | about 2x |
+| `senior` | `ac:plan-worker-senior` | `opus` (Opus 5.6) | medium | cross-layer, architecture, migration, and every rule-5 escalation | about 4x junior, 2x junior-high |
 
 The senior ratio is the price of every unnecessary escalation, so plan around it. Effort moves a model a few points;
 the Opus-to-Sonnet gap is larger, which is why effort cannot stand in for the escalation rule 5 asks for.
@@ -21,7 +21,7 @@ Apply to every step, not just the first.
 
 1. How many files, and how coupled? 1 isolated file is a quick candidate. A handful of files applying a known pattern is junior. A genuinely cross-layer or long-horizon change (many coupled modules, architecture, migration) is senior. Coupling drives this, not raw file count.
 2. Mechanical or contextual? Mechanical (literal edit, no surrounding-code understanding) is quick. Contextual (apply pattern, follow conventions) is junior. Cross-layer or architectural is senior.
-3. Is the surrounding codebase disciplined? If chaotic or legacy, escalate quick to junior. Haiku cannot reliably navigate inconsistent style, and Haiku 5.5 trails Sonnet 5.5 on FrontierCode 1.1 Main (46.4% against 52.1%) and on Terminal-Bench 4.0 (39.2% against 70.6%). The reason is that capability gap; Haiku 5.5 does have an effort parameter.
+3. Is the surrounding codebase disciplined? If chaotic or legacy, escalate quick to junior. Haiku cannot reliably navigate inconsistent style, and Haiku 5.5 trailed Sonnet 5.5 on FrontierCode 1.1 Main (46.4% against 52.1%) and on Terminal-Bench 4.0 (39.2% against 70.6%), both measured on the 5.5 models. The reason is that capability gap; Haiku 5.5 does have an effort parameter.
 4. Detail check: can the step be described in 2-3 sentences with an outcome and a reference? If yes, the tier is well-matched. If the description balloons into line-by-line prescription, either the tier is too low or you are doing the work in the plan.
 5. Criticality check: does the step DECIDE security-relevant behaviour? **The list is closed.** The six surfaces:
    - Authentication / authorization (login, password reset, session, token issuance, RBAC, RLS, Policy / Gate, OAuth flow).
@@ -50,7 +50,7 @@ a family that keeps recurring under `rule-none` is the signal to add a rule.
 
 ## Routing notes (used by /ac:execute)
 
-`junior-high` is sourced from rules 1 through 3: borderline coupling, borderline contextual work, and codebase-state escalation. It is where "this is heavier than junior but not cross-layer" goes, and it was what made the effort-before-model guidance actionable. With both junior tiers at `high` on Sonnet 5.5 it no longer adds effort; it stays as the borderline signal until a re-measure decides its level.
+`junior-high` is sourced from rules 1 through 3: borderline coupling, borderline contextual work, and codebase-state escalation. It is where "this is heavier than junior but not cross-layer" goes, and it was what made the effort-before-model guidance actionable. With both junior tiers at `high` on Sonnet 5.6 it no longer adds effort; it stays as the borderline signal until a re-measure decides its level.
 
 The criticality rule (rule 5) does not route here. It escalates `junior` to `senior`, never to `junior-high`.
 

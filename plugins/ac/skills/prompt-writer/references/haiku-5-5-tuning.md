@@ -1,6 +1,6 @@
 # Haiku 5.5 Tuning
 
-The card for `claude-haiku-5-5` (released 2026-10-07). Read `claude-models.md` first for what all three 5.5 models share; this file holds what is Haiku-specific. Labels: Doc, Carried, Host, Measured, Inference, as defined there. Anthropic describes it as built for "high-volume, latency-sensitive tasks such as classification, extraction, and routing". Its prompting page still says to start at `medium` "for most work, including agentic coding", and to compare against Sonnet 5.5 before running `xhigh` or `max`.
+The card for `claude-haiku-5-5` (released 2026-10-07). Read `claude-models.md` first for what the three current models share; this file holds what is Haiku-specific. Labels: Doc, Carried, Host, Measured, Inference, as defined there. Anthropic describes it as built for "high-volume, latency-sensitive tasks such as classification, extraction, and routing". Its prompting page still says to start at `medium` "for most work, including agentic coding", and to compare against Sonnet 5.5 before running `xhigh` or `max`; the effort page now names Sonnet 5.6 for that comparison.
 
 Start here:
 
@@ -21,7 +21,7 @@ Primary sources, fetched 2026-11-23:
 | Knob | Haiku 5.5 | Prompt author action |
 |---|---|---|
 | ID | `claude-haiku-5-5`, no dated snapshot | Pin by ID only where a measured behaviour must not drift. |
-| Effort | `low`, `medium` (default), `high`, `xhigh`, `max` | Set it explicitly. Use `xhigh` and `max` only on a measured gain, and compare against Sonnet 5.5 there. |
+| Effort | `low`, `medium` (default), `high`, `xhigh`, `max` | Set it explicitly. Use `xhigh` and `max` only on a measured gain, and compare against Sonnet 5.6 there. |
 | Thinking | Adaptive by default; `disabled` at `high` or below, 400 at `xhigh` and `max`; manual `budget_tokens` and `between_tools` return 400; empty `thinking` blocks by default | Omit `thinking`. Set `display: "summarized"` to read a summary. |
 | Sampling, prefill | Omit `temperature`, `top_p`, `top_k`; prefill is rejected, even with thinking off | End `messages` with a user turn. |
 | Forced `tool_choice` | Accepted, but the response starts with the tool call and has no `thinking` block | |

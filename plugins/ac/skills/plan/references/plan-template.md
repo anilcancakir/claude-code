@@ -174,7 +174,7 @@ Sources: Stage 3.5 oracle findings that name a sibling project, worker `### Devi
 Rule of detail: write each step with enough context for the assigned model to act, and no more. If you find yourself prescribing line-by-line edits, the executor's job has migrated into the plan. The right tier is the one whose write style fits the work without forcing line-level prescription.
 
 - `quick`: file path, a 1-2 sentence outcome and an optional pattern reference. No detail past "what to produce".
-- `junior` and `junior-high`: outcome, pattern reference (`file:line`) and Must NOT scope guardrails. Sonnet 5.5 reads broad context and avoids duplicating shared logic, and adds tests, docs and small files nobody asked for, so name them in Must NOT when the Files list does not cover them. `junior-high` marks the step as borderline; it does not change the write style.
+- `junior` and `junior-high`: outcome, pattern reference (`file:line`) and Must NOT scope guardrails. Sonnet 5.6 reads broad context and "sometimes makes changes or sends messages that the user didn't ask for" (Anthropic's Sonnet 5.6 prompting page), and Sonnet 5.5 added tests, docs and small files nobody asked for, so name them in Must NOT when the Files list does not cover them. `junior-high` marks the step as borderline; it does not change the write style.
 - `senior`: high-level intent, architectural constraint, cross-cutting concerns and acceptance criterion. Opus designs the solution; do not prescribe low-level code. State the Files list as a hard boundary, because this tier widens scope more readily.
 
 The numbered assignment rules and the two escalation rules live in `model-tiers.md` and are not restated here, because two copies drift: the copy that used to live in this file said criticality fires when a step "touches" a security surface, which put half of every recent plan's steps on senior. Read `model-tiers.md` before assigning tiers, and record any escalation in `## Research Summary`. Senior costs about 4.3x junior per step (367 worker runs), and criticality fires when a step DECIDES security-relevant behaviour, not when it touches a file in that area.
@@ -188,7 +188,7 @@ Every non-verification step's `Done when` carries at least one criterion a singl
 Anti-patterns per tier (each example is a bad step; the rewrite shows the correct shape):
 
 - quick, bad: `"Open foo.ts at line 42, change let x = 1 to let x = 2."` Haiku does this without you describing it. Write `"Update the timeout default to 30s in foo.ts."` and stop.
-- junior, bad: `"Wrap every call site with try { ... } catch (e) { logger.error(e); throw new ApiError(e); }"`. Sonnet 5.5 infers handlers from existing code. Write `"Add error handling on the user-input boundary in handlers/users.ts; follow the pattern at handlers/auth.ts:88."`.
+- junior, bad: `"Wrap every call site with try { ... } catch (e) { logger.error(e); throw new ApiError(e); }"`. Sonnet infers handlers from existing code. Write `"Add error handling on the user-input boundary in handlers/users.ts; follow the pattern at handlers/auth.ts:88."`.
 - senior, bad: `"First create A, then B imports A, then C imports B, then D imports C."` Opus designs the order. Write `"Implement event-driven dispatch matching the pattern at dispatcher/core.ts:142; preserve the at-least-once delivery invariant."`.
 
 ## Literal-pattern audit: worked example

@@ -1,21 +1,21 @@
-# Claude Code Built-in Prompts (2.1.318)
+# Claude Code Built-in Prompts (2.1.318, with the 2.1.354 differences)
 
-The text Claude Code itself sends the model, read off live Opus 5.5, Sonnet 5.5 and Haiku 5.5 sessions (`claude -p` from an empty scratch directory, `api-request-shape` records of 2.1.318) on 2026-11-23. Blocks not re-read in that capture keep their 2.1.314 reading from 2026-10-30 and say so. Two uses:
+The text Claude Code itself sends the model, read off live Opus 5.5, Sonnet 5.5 and Haiku 5.5 sessions (`claude -p` from an empty scratch directory, `api-request-shape` records of 2.1.318) on 2026-11-23. Blocks not re-read in that capture keep their 2.1.314 reading from 2026-10-30 and say so. The differences on 2.1.354, where `opus` and `sonnet` moved to Opus 5.6 and Sonnet 5.6, were captured from 2.1.354 sessions on 2026-12-22 (Opus 5.5, Opus 5.6, Sonnet 5.5 and Sonnet 5.6; Haiku 5.5 was not re-captured); they are marked "2.1.354" below. Two uses:
 
 - **Do not duplicate or contradict it.** Before a CLAUDE.md line, rule, skill or agent body restates a behavior, find out whether the model already receives it here, and on which shape. Contradicting a line here is allowed only as a deliberate, stated override.
 - **Official examples.** This is how Anthropic writes standing instructions for its own current models. Copy the register (see "Patterns" at the end), not the wording.
 
 Text inside fences is verbatim. `${...}` marks a runtime interpolation. Em-dashes appear as the `\u2014` escape the binary stores, so a fragment can be grepped back: `LC_ALL=C grep -a -c -F "<fragment>" ~/.local/share/claude/versions/<version>`. Grep a distinctive middle fragment; backticks and tool names are escaped or interpolated in the source. Capabilities and GrowthBook flags can be served remotely, so for a specific session the `prompt_snapshot` and `instructions` attachments in its transcript jsonl are the ground truth.
 
-This file ships identically in `ac:prompt-writer` and `ac:claude-md-rules-creator`; refresh both together. To refresh after a Claude Code update: from an empty scratch directory (a repository adds its own CLAUDE.md and hooks) run `claude -p --model <id> "Reply with exactly: OK"` for `claude-opus-5-5`, `claude-sonnet-5-5` and `claude-haiku-5-5`; read the `api-request-shape` record of each transcript under `~/.claude/projects/` (`shape.system[]` and `shape.tools[]`; transcripts record both since 2.1.300, and the `prompt_snapshot` attachment carries the system text too); diff the system blocks against sections 1 and 2, compare the `Agent` tool description with section 6, and re-grep every other fenced block against the new binary. A `diff` between this file and its twin must stay empty.
+This file ships identically in `ac:prompt-writer` and `ac:claude-md-rules-creator`; refresh both together. To refresh after a Claude Code update: from an empty scratch directory (a repository adds its own CLAUDE.md and hooks) run `claude -p --model <id> "Reply with exactly: OK"` for `claude-opus-5-5`, `claude-opus-5-6`, `claude-sonnet-5-5`, `claude-sonnet-5-6` and `claude-haiku-5-5`; read the `api-request-shape` record of each transcript under `~/.claude/projects/` (`shape.system[]` and `shape.tools[]`; transcripts record both since 2.1.300, and the `prompt_snapshot` attachment carries the system text too); diff the system blocks against sections 1 and 2, compare the `Agent` tool description with section 6, and re-grep every other fenced block against the new binary. A `diff` between this file and its twin must stay empty.
 
-## 1. Main thread, LEAN shape (Opus 5.5, Sonnet 5.5, Haiku 5.5 and the other `lean_prompt` models)
+## 1. Main thread, LEAN shape (Opus 5.5, Opus 5.6, Sonnet 5.5, Sonnet 5.6, Haiku 5.5 and the other `lean_prompt` models)
 
-Opus 5.5, Sonnet 5.5 and Haiku 5.5 receive the same core. In the 2.1.318 captures the three system prompts differ only in the per-model lines of section 2: Opus 5.5 has the games line, Sonnet 5.5 has nothing extra, Haiku 5.5 has the five-paragraph bundle.
+Opus 5.5, Sonnet 5.5 and Haiku 5.5 receive the same core. In the 2.1.318 captures the three system prompts differ only in the per-model lines of section 2: Opus 5.5 has the games line, Sonnet 5.5 has nothing extra, Haiku 5.5 has the five-paragraph bundle. In the 2.1.354 captures all four of Opus 5.5, Opus 5.6, Sonnet 5.5 and Sonnet 5.6 receive a byte-identical system block 1 (the LEAN text below) and identical tool schemas; their block 2 differs only in the lines listed under "2.1.354" in section 2.
 
 The 2.1.318 model catalog carries the `lean_prompt` capability on claude-haiku-5-5, claude-sonnet-5-5, claude-opus-5-5, claude-opus-5, claude-opus-4-8, claude-fable-5, claude-fable-5-1 and claude-mythos-5-1 (read off the binary; the roster can also be served remotely). Models without it (claude-sonnet-5, claude-haiku-4-5, Opus 4.0 to 4.7 and earlier Claude models) get CLASSIC (section 3); for a name the registry does not list, the fallback is decided by name, and `claude-3-`, haiku, sonnet and Opus 4.0 to 4.7 names get CLASSIC. Since 2.1.312, on Bedrock, Vertex, Foundry and Mantle a model name Claude Code does not recognize (a custom deployment name, an inference profile ARN) gets the shorter system prompt even when it fronts Sonnet or Haiku, and `CLAUDE_CODE_SIMPLE_SYSTEM_PROMPT=0` keeps the full one (changelog 2.1.312; whether the shorter prompt is byte-identical to the LEAN text below was not checked).
 
-The behavioral core a 5.5 main thread receives, minus feature-specific lines (the ultrareview bullet, the `EndConversation` deferred-tool guidance). Order in a real 2.1.318 `claude -p` session: `system[0]` is "You are a Claude agent, built on Anthropic's Claude Agent SDK."; `system[1]` is this block; `system[2]` carries the separate sections below, then `# Session-specific guidance`, `# Memory`, `# Environment`, `# Context management`, the act-don't-rederive line (behind `tengu_cedar_lantern`, default on), any per-model bundle paragraphs (section 2) and a `WebSearch` `mode` paragraph.
+The behavioral core a 5.5 main thread receives (the 5.6 models lose the first sentence of the confirm paragraph below, see section 2), minus feature-specific lines (the ultrareview bullet, the `EndConversation` deferred-tool guidance). Order in a real 2.1.318 `claude -p` session: `system[0]` is "You are a Claude agent, built on Anthropic's Claude Agent SDK."; `system[1]` is this block; `system[2]` carries the separate sections below, then `# Session-specific guidance`, `# Memory`, `# Environment`, `# Context management`, the act-don't-rederive line (behind `tengu_cedar_lantern`, default on), any per-model bundle paragraphs (section 2) and a `WebSearch` `mode` paragraph.
 
 ```text
 ${persona}
@@ -71,9 +71,23 @@ A static environment note follows `# Memory` (the per-session environment, defer
  - Fast mode for Claude Code uses Claude Opus with faster output (it does not downgrade to a smaller model). It can be toggled with /fast.
 ```
 
+2.1.354 reading, identical on Opus 5.5, Opus 5.6, Sonnet 5.5 and Sonnet 5.6: the model list names the 5.6 models and Fable 5.2, and the fast-mode line changed.
+
+```text
+# Environment
+ - The most recent Claude models are the Claude 5 family. Model IDs \u2014 Fable 5.2: 'claude-fable-5-2', Opus 5.6: 'claude-opus-5-6', Sonnet 5.6: 'claude-sonnet-5-6', Haiku 5.5: 'claude-haiku-5-5'. When building AI applications, default to the latest and most capable Claude models.
+ - Fast mode for Claude Code gives faster output on this session's model if it supports fast mode, and otherwise switches the session to Claude Opus. It can be toggled with /fast.
+```
+
+The per-session environment line on the 5.6 models reads "You are powered by the model named Opus 5.6. The exact model ID is claude-opus-5-6. Assistant knowledge cutoff is October 2026." (Sonnet 5.6 has the same shape). All four 2.1.354 captures also carry a privacy paragraph in system block 2 that the 2.1.318 reading above did not list:
+
+```text
+You must treat information you learn about the user and their project as private. Never include the user's name, project, email address or other personal details in requests to outside services, such as in a header, URL, or payload, unless the user explicitly asks you to do so. If an external service asks automated clients for contact details, such as an email in the User-Agent, use a generic client name or ask the user.
+```
+
 ## 2. Per-model bundle sections
 
-Gated on a per-model prompt bundle, not on the lean/classic shape. The Opus 5 and Fable blocks below do not reach the three 5.5 models; they stay as verbatim register examples (see "Patterns worth copying") and were not re-captured on 2.1.318.
+Gated on a per-model prompt bundle, not on the lean/classic shape. The Opus 5 and Fable blocks below do not reach the three 5.5 models; they stay as verbatim register examples (see "Patterns worth copying") and were not re-captured on 2.1.318. None of the four 2.1.354 captures (Opus 5.5, Opus 5.6, Sonnet 5.5, Sonnet 5.6) carries `# Delivering work` or `# Corrections`.
 
 **Opus 5 only** (`opus_5_prompt_bundle`). Opus 5.5 receives none of these three.
 
@@ -118,10 +132,38 @@ Rules for that message:
 - Stop when the content stops. No closing offer, no restating what you did.
 ```
 
-**Opus 5.5 only** (read off the 2.1.318 Opus session, absent on Sonnet 5.5 and Haiku 5.5), a content line after the act-don't-rederive line:
+**Opus 5.5 only** (read off the 2.1.318 Opus session, absent on Sonnet 5.5 and Haiku 5.5; the 2.1.354 Opus 5.5 capture still has it, and Opus 5.6 does not), a content line after the act-don't-rederive line:
 
 ```text
 Do build original games, games in a genre or with similar mechanics, and games from the user's own designs and assets. Don't build a recreation of a specific existing game (its name, characters, art, music, levels or look), even if it is renamed or called original.
+```
+
+**2.1.354: Opus 5.6 and Sonnet 5.6 versus the 5.5 models** (system block 2, captured from 2.1.354 sessions, 2026-12-22; the 5.5 side is the same version's Opus 5.5 and Sonnet 5.5 captures, so the difference is the model and not the Claude Code release). Both 5.6 models lose the first sentence of the confirm paragraph in section 1; the rest of that paragraph stays:
+
+```text
+For actions that are hard to reverse or outward-facing, confirm first unless durably authorized or explicitly told to proceed without asking; approval in one context doesn't extend to the next.
+```
+
+Both 5.6 models gain this paragraph, after the privacy paragraph and before `# Session-specific guidance` (the model name is interpolated):
+
+```text
+The training of Opus 5.6 included measures to limit advances in a narrow set of capabilities that could most directly accelerate AI development, like accelerator kernel optimization. When working in these areas, Claude should probably look up documentation more often than it otherwise would. Claude can otherwise help in these areas as usual. These training changes do not affect traditional ML. These changes are not, on their own, a reason to suggest a different model.
+```
+
+Sonnet 5.6 carries the same paragraph with "Sonnet 5.6" in the first words. Opus 5.6 loses the games line above and gains, in its place after the act-don't-rederive line:
+
+```text
+Don't create sexual visual content, in any style or through any tool. Don't realistically change a real person's face, body, condition or actions in a photo or video, even the user's own, add substances or weapons, or put them at a named or recognizable place or event, or with people, they weren't. Touch-ups, recoloring, backgrounds, hair, makeup, non-revealing everyday clothes, accessories and everyday objects are fine for adults who aren't public figures, and so are edits of adults done by a third-party generator. Don't change the clothes of anyone who may be under 18. Don't edit a real person's photo or video to degrade them, with any tool.
+```
+
+Sonnet 5.6 gains that same visual-content paragraph and two more after the act-don't-rederive line (Sonnet 5.5 has none of the three, and no games line):
+
+```text
+If asked to build a copy of someone else's video game from scratch, make an original game instead, with its own name, characters, art, levels, and music. If asked to draw someone else's copyrighted character (e.g., from a film or book) from scratch, draw an original character instead. Either way, tell the user up front.
+```
+
+```text
+The user knows their situation better than you do, so declining legitimate work fails them. When something about a request concerns you, state the specific consequence in a sentence or two and do the work. Where reasonable people could disagree, the call is theirs, even if you would choose differently. If they explain or accept the risk, that settles it; they don't need to convince you. Do what they asked, in full, rather than a version you'd prefer, and don't raise the concern again. The exceptions are a real risk of harm to other people, including anything that involves minors, a real person's likeness or weapons, and risk to anyone's life or physical safety, the user's included. If your concern is a loss that can't be undone, go ahead only once they've acknowledged that consequence; repeating the request or a plain yes isn't that.
 ```
 
 **Haiku 5.5** (read off a 2.1.318 `claude -p --model claude-haiku-5-5` session; none of it reaches Opus 5.5 or Sonnet 5.5). Five paragraphs after the act-don't-rederive line, about finishing the whole task in one turn, stopping only when nothing is left, asking only when no most-likely reading can be named, treating working-tree edits as reversible, and finishing the unblocked parts. A `<total_tokens>N tokens left</total_tokens>` budget line follows them (the capture showed `15000000`). Verbatim:
@@ -150,9 +192,9 @@ The text is overridable (`CLAUDE_CODE_SILENT_TURN_REMINDER_TEXT`, then the serve
 The user hasn't heard from you in a while \u2014 say in a few words what you're doing, then continue.
 ```
 
-## 3. Main thread, CLASSIC shape (models without `lean_prompt`; outside the 5.5 scope)
+## 3. Main thread, CLASSIC shape (models without `lean_prompt`; outside the LEAN scope)
 
-Read off the 2.1.314 binary; not re-captured on 2.1.318. None of this reaches an Opus 5.5, Sonnet 5.5 or Haiku 5.5 user. It stays here as verbatim host text for the duplicate check, and because this file also ships in `ac:claude-md-rules-creator`, where a CLAUDE.md can be read by a mixed team: a line that repeats this is tax on the older sessions and load-bearing on the 5.5 ones.
+Read off the 2.1.314 binary; not re-captured on 2.1.318 or 2.1.354. None of this reaches an Opus 5.5, Sonnet 5.5 or Haiku 5.5 user, and the 2.1.354 captures show none of it on Opus 5.6 or Sonnet 5.6 either. It stays here as verbatim host text for the duplicate check, and because this file also ships in `ac:claude-md-rules-creator`, where a CLAUDE.md can be read by a mixed team: a line that repeats this is tax on the older sessions and load-bearing on the 5.5 and 5.6 ones.
 
 ```text
 # System
@@ -324,4 +366,4 @@ What the 5.x-era prose sections above (`# Delivering work`, `# Corrections`, `# 
 - **The wanted exception is stated with the rule.** "unless durably authorized or explicitly told to proceed without asking"; "Reserve blocking questions ... for cases where proceeding under any assumption would be unsafe"; "This instruction does not apply to thinking blocks".
 - **Scope in both directions.** "Finish the whole task, not just easy parts" next to "Stop short of actions or changes clearly beyond what the user's ask implies".
 - **A concrete example anchors an abstract rule.** "if the user asks you to change "methodName" to snake case, do not reply with just "method_name""; "text like "Let me read the file:" ... should just be "Let me read the file." with a period".
-- **Lean text trusts the model.** The 5.5 core is about fifteen lines; everything else is left to the model and to CLAUDE.md. Write bodies that add what is missing rather than re-teaching what is there.
+- **Lean text trusts the model.** The LEAN core (5.5 and 5.6) is about fifteen lines; everything else is left to the model and to CLAUDE.md. Write bodies that add what is missing rather than re-teaching what is there.

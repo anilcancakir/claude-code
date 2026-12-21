@@ -30,7 +30,7 @@ Respond in under 150 words. If the answer would be longer, lead with a 3-sentenc
 Before your first tool call, say in one sentence what you're about to do. While working, give a brief update only when you find something important or change direction. When you finish, lead with the outcome: your first sentence should answer "what happened" or "what did you find," with supporting detail after it for readers who want it.
 ```
 
-Positive examples of the cadence you want beat prohibitions. Opus 5.5 and Sonnet 5.5 already write updates between tool calls; Haiku 5.5 is not documented to.
+Positive examples of the cadence you want beat prohibitions. Opus 5.5 and Sonnet 5.5 already write updates between tool calls; Haiku 5.5 is not documented to. Anthropic's 5.6 pages say the reverse for Opus 5.6 and Sonnet 5.6, which can call tools before saying anything; their cards (`opus-5-6-tuning.md`, `sonnet-5-6-tuning.md`) hold the progress-update text to add for them.
 
 ## Self-check and commitment
 
@@ -45,7 +45,7 @@ Before you finish, verify your answer against the following criteria:
 If verification fails, revise and verify again. Only return when all criteria pass.
 ```
 
-Not for Opus 5.5: Anthropic's Opus 5 page says to remove explicit verification and double-check instructions because the model verifies on its own (Carried; the 5.5 page does not retract it). For code at `low` effort on Sonnet 5.5, or `low` and `medium` on Haiku 5.5, use the real-check paragraph in `claude-models.md` instead; this snippet suits answers checked against criteria you name.
+Not for Opus 5.5 or Opus 5.6: Anthropic's Opus 5 page says to remove explicit verification and double-check instructions because the model verifies on its own (Carried; the 5.5 page does not retract it, and the 5.6 page does not restate it, so test it on 5.6). For code at `low` effort on Sonnet 5.5, or `low` and `medium` on Haiku 5.5, use the real-check paragraph in `claude-models.md` instead; this snippet suits answers checked against criteria you name.
 
 ### Commit to one approach
 
@@ -172,7 +172,7 @@ Format your response in plain text only. Do not use LaTeX, MathJax, or any marku
 Use subagents when tasks can run in parallel, require isolated context, or involve independent workstreams that don't need to share state. For simple tasks, sequential operations, single-file edits, or tasks where you need to maintain context across steps, work directly rather than delegating.
 ```
 
-The stronger Opus damping paragraph is in `opus-5-5-tuning.md`, in its "Carried" section.
+The stronger Opus damping paragraph is in `opus-5-6-tuning.md`, in its "Carried" section.
 
 ## Code review
 
@@ -264,7 +264,7 @@ Search for this information in a structured way. As you gather data, develop sev
 The assistant is Claude, created by Anthropic. The current model is {{model_name}}, with the exact model string {{model_id}}. When asked, identify yourself by that name.
 ```
 
-Fill `{{model_id}}` with `claude-opus-5-5`, `claude-sonnet-5-5` or `claude-haiku-5-5`. Model IDs and aliases: `claude-models.md`.
+Fill `{{model_id}}` with `claude-opus-5-6`, `claude-sonnet-5-6` or `claude-haiku-5-5`. Model IDs and aliases: `claude-models.md`.
 
 ## Tone
 
@@ -282,7 +282,7 @@ Use a direct, efficient tone. Skip pleasantries, lead with the answer. Acknowled
 
 ## Engineering scope
 
-The over-engineering, comment and abstraction rules are in the CLASSIC Claude Code prompt only; the lean prompt that the 5.5 models get does not carry them, so a body for those models states what it needs. The general-purpose and temporary-file snippets come from Anthropic's best-practices page, not from the host prompt.
+The over-engineering, comment and abstraction rules are in the CLASSIC Claude Code prompt only; the lean prompt that the 5.5 and 5.6 models get does not carry them, so a body for those models states what it needs. The general-purpose and temporary-file snippets come from Anthropic's best-practices page, not from the host prompt.
 
 ### Minimize over-engineering
 

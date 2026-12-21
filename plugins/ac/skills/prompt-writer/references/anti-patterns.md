@@ -5,7 +5,7 @@ Common prompt-writing failures, the why, and the fix. Read this when auditing an
 Primary sources (raw markdown via the `.md` suffix on `platform.claude.com` for API docs and `code.claude.com` for Claude Code docs):
 
 - Anthropic prompt engineering best practices: https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/claude-prompting-best-practices.md
-- Per-model prompting pages: https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/prompting-claude-opus-5-5.md (and the `sonnet-5-5` and `haiku-5-5` siblings); effort: https://platform.claude.com/docs/en/build-with-claude/effort.md; structured outputs: https://platform.claude.com/docs/en/build-with-claude/structured-outputs.md
+- Per-model prompting pages: https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/prompting-claude-opus-5-6.md (and the `sonnet-5-6` and `haiku-5-5` siblings); effort: https://platform.claude.com/docs/en/build-with-claude/effort.md; structured outputs: https://platform.claude.com/docs/en/build-with-claude/structured-outputs.md
 - System prompts guide: https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/claude-prompting-best-practices.md#give-claude-a-role
 - Subagents page: https://code.claude.com/docs/en/sub-agents.md
 - Extended thinking: https://platform.claude.com/docs/en/build-with-claude/extended-thinking.md
@@ -36,7 +36,7 @@ The model is smart enough. Aggressive language signals "this might not be true" 
 
 **Why it fails.** Current models are proactive: they write good interim updates natively and trigger tools appropriately. Blanket "always use the tool" lines overtrigger.
 
-Source: https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/prompting-claude-sonnet-5-5.md > User-facing progress updates ("remove older instructions such as 'hold all findings for the final response'"), and the best-practices Migration considerations item 6.
+Source (carried from the Sonnet 5.5 page; the 5.6 pages do not repeat the quote): https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/prompting-claude-sonnet-5-5.md > User-facing progress updates ("remove older instructions such as 'hold all findings for the final response'"), and the best-practices Migration considerations item 6.
 
 **The fix.** Remove the scaffolding. Trust the defaults.
 
@@ -78,7 +78,7 @@ Source: https://platform.claude.com/docs/en/build-with-claude/prompt-engineering
 
 This is verbose. The compensation is precision: the model does exactly what you asked.
 
-The mirror-image failure is leaving the scope's upper bound unstated. Some 5.5 models add work nobody asked for (the Sonnet 5.5 card documents it), so state the upper bound: "Change only the files listed. If you find an adjacent problem, report it in one line; do not fix it here."
+The mirror-image failure is leaving the scope's upper bound unstated. Some current models add work nobody asked for (Sonnet 5.5 on its page, Sonnet 5.6 under "Limit questions and unrequested changes" on its page; see `sonnet-5-6-tuning.md`), so state the upper bound: "Change only the files listed. If you find an adjacent problem, report it in one line; do not fix it here."
 
 ## Subagent prompt failures
 
@@ -204,10 +204,10 @@ Source: https://platform.claude.com/docs/en/build-with-claude/structured-outputs
 
 ```python
 # old
-client.messages.create(model="claude-opus-5-5", output_format={...}, ...)
+client.messages.create(model="claude-opus-5-6", output_format={...}, ...)
 
 # new
-client.messages.create(model="claude-opus-5-5", output_config={"format": {...}}, ...)
+client.messages.create(model="claude-opus-5-6", output_config={"format": {...}}, ...)
 ```
 
 ### Carrying over `effort-2025-11-24` beta header
@@ -222,7 +222,7 @@ Source: https://platform.claude.com/docs/en/build-with-claude/effort.md > Set th
 
 ## Claude Code host-rule failures
 
-These come from the CLASSIC Claude Code system prompt and from Anthropic's coding-agent guidance. The 5.5 models (LEAN shape) and every custom subagent do not receive the CLASSIC text, so state the ones a prompt needs.
+These come from the CLASSIC Claude Code system prompt and from Anthropic's coding-agent guidance. The 5.5 and 5.6 models (LEAN shape) and every custom subagent do not receive the CLASSIC text, so state the ones a prompt needs.
 
 - Compatibility shims (`_var` renames, `// removed` markers, re-exports): delete unused code after a search.
 - Error handling for impossible scenarios: validate only at system boundaries.

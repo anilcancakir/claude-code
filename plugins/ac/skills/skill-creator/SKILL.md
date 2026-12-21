@@ -150,7 +150,7 @@ When the skill does not trigger, triggers on unrelated work, loads but changes n
 
 ## Model notes
 
-A skill body runs on the session model, usually Opus 5.5 or Sonnet 5.5. Both land on Claude Code's lean prompt, which lacks the classic code-style rules, so a skill that needs one states it. Set `effort:` only when the work needs a different level from the session's; Haiku 4.5 takes none. Per-model tuning lives in `ac:prompt-writer`.
+A skill body runs on the session model, usually Opus 5.6 or Sonnet 5.6. Both land on Claude Code's lean prompt, which lacks the classic code-style rules, so a skill that needs one states it. Set `effort:` only when the work needs a different level from the session's; Haiku 4.5 takes none. Per-model tuning lives in `ac:prompt-writer`.
 
 ## Sibling skills
 

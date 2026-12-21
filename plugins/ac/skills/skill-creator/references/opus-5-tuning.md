@@ -2,7 +2,7 @@
 
 Skill-specific tuning for the current Claude family. Default target is Opus 5 (`claude-opus-5`, released 2026-07-24). Sonnet 5 (`claude-sonnet-5`) follows the same patterns; Haiku 5.5 (`claude-haiku-5-5`) supports effort and adaptive thinking; Haiku 4.5 (`claude-haiku-4-5-20251001`) differs on effort and thinking. This reference focuses on the knobs that matter when authoring the body of a skill; for prompt-architecture tuning beyond skills, route through `ac:prompt-writer` and read its `references/claude-models.md` and the card of the target model.
 
-For `claude-opus-5-5`, the current `model: opus`, this file stays the baseline and `ac:prompt-writer`'s `references/opus-5-5-tuning.md` carries what changed: default effort `medium`, thinking that cannot be disabled, effort labels that do not port from Opus 5, and no reasoning-in-reply scaffolds. For `claude-sonnet-5-5`, the current `model: sonnet`, the same holds with `ac:prompt-writer`'s `references/sonnet-5-5-tuning.md`.
+For `claude-opus-5-6`, the current `model: opus` since Claude Code 2.1.354, this file stays the baseline and `ac:prompt-writer`'s `references/opus-5-6-tuning.md` carries what changed: default effort `medium`, thinking that cannot be disabled, effort labels that do not port from Opus 5.5 (Anthropic: a level does not produce the same amount of thinking as on Opus 5.5), and no reasoning-in-reply scaffolds. For `claude-sonnet-5-6`, the current `model: sonnet`, the same holds with `ac:prompt-writer`'s `references/sonnet-5-6-tuning.md`. Sources: https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/prompting-claude-opus-5-6 and https://platform.claude.com/docs/en/build-with-claude/effort.
 
 4.8 to 5 is a tuning step for skill bodies, not a port: there are no API changes a skill body touches, and a body that ran on Opus 4.8 runs on Opus 5. But two model defaults inverted, so two specific 4.8-era body patterns now push in the wrong direction. Those two are first below.
 
@@ -35,7 +35,7 @@ Source: https://platform.claude.com/docs/en/build-with-claude/prompt-engineering
 
 | Effort | Use for | Notes |
 |--------|---------|-------|
-| `xhigh` | Coding and agentic work on Opus 5 | On Opus 5.5 start lower: its `medium` matches Opus 5 `high` and it thinks more per label, so set `xhigh` only for a measured gain |
+| `xhigh` | Coding and agentic work on Opus 5 | On Opus 5.6 start at its `medium` default and test levels on your own tasks; on Opus 5.5 its `medium` matched Opus 5 `high` and it thought more per label, so set `xhigh` only for a measured gain |
 | `high` | Intelligence-sensitive non-coding tasks | The model default and the floor for tasks where intelligence matters; audits, reviews, deep research |
 | `medium` | Cost or latency-sensitive tasks where intelligence still matters | Shorter reports, summarization |
 | `low` | Short scoped tasks | Quick formatters, lookups |
@@ -105,7 +105,7 @@ Claude Code skills enable extended thinking on invoke if the body contains the l
 - Long-horizon planning
 - Skills that benefit from chain-of-thought before action
 
-For API-level skills (not Claude Code), thinking on Opus 5 is on by default. `{ type: "adaptive" }` remains valid and is equivalent to the default, so setting it explicitly is redundant rather than required; this is the change from 4.8, where thinking was off unless requested. The legacy `{ type: "enabled", budget_tokens: N }` shape returns a 400 error on Opus 4.7, Opus 4.8, Opus 5, and Sonnet 5. Disabling thinking with `{ type: "disabled" }` returns a 400 error at effort `xhigh` or `max` on Opus 5; disable only at `high` or below. On Haiku 4.5 the situation is inverted: manual extended thinking is the only accepted shape and adaptive is rejected. Detail for the 5.5 models is in `ac:prompt-writer`'s `references/claude-models.md`; Haiku 4.5 is outside that skill's scope.
+For API-level skills (not Claude Code), thinking on Opus 5 is on by default. `{ type: "adaptive" }` remains valid and is equivalent to the default, so setting it explicitly is redundant rather than required; this is the change from 4.8, where thinking was off unless requested. The legacy `{ type: "enabled", budget_tokens: N }` shape returns a 400 error on Opus 4.7, Opus 4.8, Opus 5, and Sonnet 5. Disabling thinking with `{ type: "disabled" }` returns a 400 error at effort `xhigh` or `max` on Opus 5; disable only at `high` or below. On Haiku 4.5 the situation is inverted: manual extended thinking is the only accepted shape and adaptive is rejected. Detail is in `ac:prompt-writer`'s `references/claude-models.md` and the card of the target model; Haiku 4.5 is outside that skill's scope.
 
 ## Model overrides, when to set `model:`
 
@@ -182,7 +182,7 @@ Sonnet 5 follows the same body shape as Opus 5 with these differences:
 - Tokenizer produces roughly 30% more tokens than Sonnet 4.6 for equivalent text; re-baseline any token-count estimate carried over from Sonnet 4.6.
 - On the hardest work Sonnet 5 is not a near-peer: Opus 5 leads it by about 16 points on SWE-bench Pro and 27 points on FrontierBench v0.1. For a skill whose correctness matters more than its cost, set `model: opus` rather than inheriting a Sonnet session.
 
-Sonnet 5.5 narrows the gap (SWE-bench Pro 81.3% against Opus 5.5's 89.9%, from one table) at the same $2 / $10, recalibrates its effort levels, and rejects `thinking: disabled`; its prompting deltas are in `ac:prompt-writer`'s `references/sonnet-5-5-tuning.md`.
+Sonnet 5.5 narrowed the gap (SWE-bench Pro 81.3% against Opus 5.5's 89.9%, from one table measured on the 5.5 models) at the same $2 / $10, recalibrated its effort levels, and rejected `thinking: disabled`. Sonnet 5.6 keeps thinking always on and defaults to `medium` effort; its prompting deltas are in `ac:prompt-writer`'s `references/sonnet-5-6-tuning.md`.
 
 If a skill must run reliably on both Opus 5 and Sonnet 5, do not set `model:` or `effort:`. Let the session inherit, and do not write a body that assumes a specific model's quirks.
 

@@ -7,15 +7,15 @@ disable-model-invocation: false
 
 # Prompt Writer
 
-You are about to write or edit a prompt another Claude will execute. The Claude models covered are Opus 5.5, Sonnet 5.5 and Haiku 5.5 (the `opus`, `sonnet` and `haiku` aliases on the Anthropic API). Pick the reference below, read the card of the target model, fill in the template, validate against the checklist.
+You are about to write or edit a prompt another Claude will execute. The Claude models covered are Opus 5.6, Sonnet 5.6 and Haiku 5.5 (the `opus`, `sonnet` and `haiku` aliases on the Anthropic API since Claude Code 2.1.354). Pick the reference below, read the card of the target model, fill in the template, validate against the checklist.
 
 ## References
 
 | File | Load when... |
 |---|---|
-| `${CLAUDE_SKILL_DIR}/references/claude-models.md` | Any Claude prompt, first: the model matrix, rules all three 5.5 models share (effort, thinking, sampling, prefill, append-only history), what Claude Code adds, a porting table, the checklist. |
-| `${CLAUDE_SKILL_DIR}/references/opus-5-5-tuning.md` | Target `claude-opus-5-5`: effort from `medium`, the unattended four-stop paragraph, progress updates, time signals, pasted-content tags, and the length, scope and subagent rules carried from Opus 5. |
-| `${CLAUDE_SKILL_DIR}/references/sonnet-5-5-tuning.md` | Target `claude-sonnet-5-5`: check-ins at `low` and `medium`, unrequested additions, self-started review at `xhigh`, `between_tools`, JSON answers, search, tolerant tool calls. |
+| `${CLAUDE_SKILL_DIR}/references/claude-models.md` | Any Claude prompt, first: the model matrix, rules all three models share (effort, thinking, sampling, prefill, append-only history), what Claude Code adds, a porting table with the 5.5 to 5.6 rows, the checklist. |
+| `${CLAUDE_SKILL_DIR}/references/opus-5-6-tuning.md` | Target `claude-opus-5-6`: effort from `medium` (levels differ from 5.5), plan-first and check-in snippets, research focus, slow commands, word limits, compaction `max_tokens`, and the unattended four-stop paragraph and length, scope and subagent rules carried from 5.5 and Opus 5. |
+| `${CLAUDE_SKILL_DIR}/references/sonnet-5-6-tuning.md` | Target `claude-sonnet-5-6`: `medium` default and no way to turn thinking off, the questions and smallest-change paragraphs, minimal-thinking text at `low`, search limits, complete reports, kept system rules, close formatting. |
 | `${CLAUDE_SKILL_DIR}/references/haiku-5-5-tuning.md` | Target `claude-haiku-5-5`: early stopping in long agent prompts, the verify paragraph, search with the date, JSON with your own tools, chatbot rules. |
 | `${CLAUDE_SKILL_DIR}/references/claude-code-builtin-prompts.md` | Anything that runs inside Claude Code: verbatim built-in prompt text per shape and model, CLAUDE.md wrapper, subagent defaults, Agent tool text, patterns worth copying. |
 | `${CLAUDE_SKILL_DIR}/references/claude-code-conventions.md` | Prompts for the Claude Code harness: agents, slash commands, hooks, harness rules. |
@@ -104,8 +104,8 @@ The ten rules that change outcomes the most.
 
 1. **Static in system, dynamic in user.** Persona, schema, examples, invariants go in the system prompt so prompt caching amortizes them; per-request data (the document, the question, the file under review) goes in user messages.
 2. **Wrap every distinct block in XML tags.** Tag boundaries are the reliable way to separate instructions from data. Use descriptive, consistent names: `<role>`, `<context>`, `<examples>`, `<input>`, `<output_format>`. In a Claude Code body, markdown headings may mark the instruction sections instead; data still goes in tags.
-3. **Tell the model what to do; to move it off a default, name the exact behavior.** "Provide concise responses" beats "do not be verbose." A named list works: Anthropic says Opus 5.5 responds to instructions that name the specific early stop to avoid ("a summary that announces the next step instead of taking it"); treat the same move for Sonnet and Haiku as this skill's extension.
-4. **State scope explicitly, in both directions.** Where a rule must span, say so: "apply to every X, not just the first." Where the task must not widen, say that too: Sonnet 5.5 adds unrequested tests and docs, and Opus 5's page reports scope widening that the 5.5 page does not retract (Carried), so name the boundary ("change only these files; report adjacent problems instead of fixing them").
+3. **Tell the model what to do; to move it off a default, name the exact behavior.** "Provide concise responses" beats "do not be verbose." A named list works: Anthropic's Opus 5.5 page, which the 5.6 page keeps, says Opus responds to instructions that name the specific early stop to avoid ("a summary that announces the next step instead of taking it"); treat the same move for Sonnet and Haiku as this skill's extension.
+4. **State scope explicitly, in both directions.** Where a rule must span, say so: "apply to every X, not just the first." Where the task must not widen, say that too: Sonnet 5.6 sometimes makes changes or sends messages nobody asked for (its 5.5 page adds unrequested tests and docs, Carried), and Opus 5's page reports scope widening that the 5.5 and 5.6 pages do not retract (Carried), so name the boundary ("change only these files; report adjacent problems instead of fixing them").
 5. **Examples are the highest-leverage tool for gray areas.** 3 to 5 diverse, labeled examples beat any abstract instruction. Wrap each in `<example>` inside `<examples>`. Cover edge cases.
 6. **Repeat the top constraint right before generation.** Recency wins. End the prompt with the one or two rules the model must not break.
 7. **No "CRITICAL: you MUST" language.** Modern Claude overtriggers on aggressive wording. Plain instructions work; if a rule needs weight, explain the why.
@@ -176,20 +176,21 @@ You are [persona, one sentence: who, domain, tone].
 
 Detail, sources and the porting table are in `claude-models.md`; each card carries the model's own paragraphs.
 
-| Knob | Opus 5.5 | Sonnet 5.5 | Haiku 5.5 |
+| Knob | Opus 5.6 | Sonnet 5.6 | Haiku 5.5 |
 |---|---|---|---|
-| Default effort | `medium` | `high` on the API, `medium` in Claude Code | `medium` |
-| Thinking | always on; `disabled`, manual and `between_tools` 400 | adaptive; `between_tools` at `high` or below; `disabled` and manual 400 | adaptive; `disabled` at `high` or below; manual and `between_tools` 400 |
+| Default effort | `medium` | `medium` (5.5 was `high` on the API) | `medium` |
+| Thinking | always on; `disabled`, manual and `between_tools` 400 | adaptive only; `disabled`, manual and `between_tools` 400 | adaptive; `disabled` at `high` or below; manual and `between_tools` 400 |
 | `tool_choice` `any` or `tool` | 400 | 400 | accepted, no text before the call |
-| Watch for | unattended loops that end on a progress report | check-ins at `low` and `medium`, unrequested additions | early stops in long agent prompts at `low` |
+| Watch for | unattended loops that end on a progress report, check-ins over minor side effects, tool calls before a plan | questions and unrequested changes, thin final reports, dropped format rules | early stops in long agent prompts at `low` |
 
-**Effort is the depth and cost lever; labels do not port.** Set it explicitly and test levels on your own evals. Lower effort before writing "think less" prose, and drop "think carefully" lines. **Keep the prefix append-only:** editing `system` or `tools` mid-session invalidates earlier thinking blocks, so a late rule goes in a mid-conversation system message. **No reasoning in the reply:** "explain your reasoning, then answer" can draw a `reasoning_extraction` refusal; read `display: "summarized"` thinking instead.
+**Effort is the depth and cost lever; labels do not port, 5.5 to 5.6 included.** Set it explicitly and test levels on your own evals. Lower effort before writing "think less" prose, and drop "think carefully" lines. **Keep the prefix append-only:** editing `system` or `tools` mid-session invalidates earlier thinking blocks (a 400 on Opus 5.6 and Sonnet 5.6), so a late rule goes in a mid-conversation system message. **No reasoning in the reply:** "explain your reasoning, then answer" can draw a `reasoning_extraction` refusal; read `display: "summarized"` thinking instead.
 
 ## When the prompt runs inside Claude Code
 
 What the host already says depends on the model's prompt shape; restate only what that shape lacks.
 
-- **All three 5.5 models get the LEAN shape.** It already carries markdown rendering, permission denials as signal, hook output as user feedback, mid-conversation system turns as harness, `<pasted_content>` handling, dedicated tools over shell, parallel independent calls, `file_path:line_number`, confirming hard-to-reverse actions, faithful outcome reports, acting without re-deriving settled facts. Do not restate these.
+- **All three models (Opus 5.6, Sonnet 5.6, Haiku 5.5) get the LEAN shape.** It already carries markdown rendering, permission denials as signal, hook output as user feedback, mid-conversation system turns as harness, `<pasted_content>` handling, dedicated tools over shell, parallel independent calls, `file_path:line_number`, faithful outcome reports, acting without re-deriving settled facts. Do not restate these.
+- **Opus 5.6 and Sonnet 5.6 no longer get confirm-first.** Claude Code 2.1.354 dropped "For actions that are hard to reverse or outward-facing, confirm first unless durably authorized or explicitly told to proceed without asking" from their prompt (the 5.5 models still get it), so a body that needs confirm-first states it in one line.
 - **LEAN does not carry** the CLASSIC-only rules: the software-engineering frame, matching the surrounding code's style (sent by 2.1.314, absent from the 2.1.318 captures), no comments unless the why is non-obvious, no speculative abstraction, no compatibility shims, no handling for impossible cases, prefer editing a file, never guess a URL, flag injection (`claude-code-conventions.md` lists them). A body that needs one states it in one line.
 - **Custom subagents get neither shape.** Their system prompt is the agent body plus environment notes, so every rule the agent follows lives in the body.
 - **Delegation.** The Agent tool description is cautionary ("When in doubt, don't spawn"); a prompt that holds the Agent tool still says when not to spawn.
@@ -229,11 +230,11 @@ The full audit checklist with the why behind each fix is in `anti-patterns.md`.
 | Static and dynamic mixed in user message | Move static to system; dynamic stays in user. |
 | Long documents at the bottom of the user turn | Move documents to the top for inputs over 20k tokens. |
 | "Based on your findings, fix the bug" (in subagent prompts) | Specify file paths, line numbers, exact change; do not delegate synthesis. |
-| "Think less" or "answer directly" used as a depth control | Lower `effort`; the docs say prose does not reliably reduce thinking. |
-| Effort labels copied across models; reasoning-in-reply scaffolds | Re-sweep effort; remove the lines. |
+| "Think less" or "answer directly" used as a depth control | Lower `effort`; the docs say prose does not reliably reduce thinking (Sonnet 5.6's page pairs `low` with a minimal-thinking paragraph). |
+| Effort labels copied across models or from 5.5 to 5.6; reasoning-in-reply scaffolds | Re-sweep effort; remove the lines. |
 | `thinking` `enabled` + `budget_tokens`, `disabled` or forced `tool_choice` on a model that returns 400 | Omit `thinking` or send `adaptive`; use `auto` plus a prompt line, or Structured Outputs. |
 | Editing `system` or `tools` mid-session | Append a mid-conversation system message instead. |
-| A body that assumes Claude Code's classic code-style rules | State the rule in one line; the lean prompt does not carry it. |
+| A body that assumes Claude Code's classic code-style rules, or confirm-first on Opus 5.6 or Sonnet 5.6 | State the rule in one line; the lean prompt does not carry it, and 2.1.354 dropped confirm-first for the 5.6 models. |
 | Top-level `output_format`, the `effort-2025-11-24` beta header, `client.beta.messages.create` | Use `output_config.format`; drop the header; use `client.messages.create`. |
 
 ## Pre-flight checklist
@@ -248,7 +249,7 @@ Before shipping a prompt:
 - [ ] End-of-prompt reminders restate the top 1 to 3 constraints; no "CRITICAL / MUST / ALWAYS" language.
 - [ ] Scope stated in both directions: the span ("every X, not just the first") and the boundary.
 - [ ] The target model's `claude-models.md` checklist passes: effort chosen by measurement, thinking shape valid, no sampling parameters, no prefill, no forced `tool_choice` on Opus or Sonnet, `max_tokens` sized for thinking.
-- [ ] Main-thread text (skill, command, CLAUDE.md) restates what the reader's shape lacks and nothing it carries. An agent body restates every rule it needs, except what the subagent Notes already give it (`claude-code-builtin-prompts.md`, section 5).
+- [ ] Main-thread text (skill, command, CLAUDE.md) restates what the reader's shape lacks (confirm-first, for Opus 5.6 and Sonnet 5.6) and nothing it carries. An agent body restates every rule it needs, except what the subagent Notes already give it (`claude-code-builtin-prompts.md`, section 5).
 - [ ] Every fenced command in the body has been run, in the shell it will actually run in, and its output matches what the surrounding prose claims (`claude-code-conventions.md`).
 - [ ] Length controlled by an explicit target, not by lowering effort.
 - [ ] Output shape lock uses `output_config.format`, a tool call with an enum, or an XML wrap.

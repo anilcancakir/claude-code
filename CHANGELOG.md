@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- `ac:prompt-writer` targets Opus 5.6 and Sonnet 5.6, which the `opus` and `sonnet` aliases resolve to from Claude Code 2.1.354. `references/opus-5-5-tuning.md` and `references/sonnet-5-5-tuning.md` become `opus-5-6-tuning.md` and `sonnet-5-6-tuning.md`: the 5.6 prompting deltas from Anthropic's pages with their snippets, the 5.5 guidance Anthropic says still holds, labelled as carried, and the 2.1.354 host facts. Haiku stays on its 5.5 card. The shared model reference, the knob table, the built-in prompt reference and the agent and skill bodies that named the current model follow.
+- The working rules' outward-action line also covers any other hard-to-reverse action and says an approval covers only the context it was given in. Claude Code 2.1.354 no longer sends Opus 5.6 and Sonnet 5.6 the built-in "confirm first" sentence that carried both, so the working rules are now the only place they reach those models.
+
+### Fixed
+
+- `ac cost` priced `claude-opus-5-6` at the old Opus family rate ($5 / $25, cache read $0.50) and `claude-sonnet-5-6` at the Sonnet 5 cache-read rate. Both now price at the 5.5 rates, which Anthropic kept for 5.6.
+
 ## [0.53.1] - 2026-12-21
 
 ### Added
