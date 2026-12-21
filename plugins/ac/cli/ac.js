@@ -50581,8 +50581,18 @@ function findClaudeAncestor(probe) {
 }
 
 // src/kiro-sync.ts
-import { execFileSync } from "node:child_process";
-import { existsSync as existsSync5, lstatSync as lstatSync2, mkdirSync as mkdirSync4, readdirSync as readdirSync5, realpathSync as realpathSync3, rmdirSync, rmSync, writeFileSync as writeFileSync2 } from "node:fs";
+import { execFileSync, spawnSync as spawnSync2 } from "node:child_process";
+import {
+  chmodSync as chmodSync2,
+  existsSync as existsSync5,
+  lstatSync as lstatSync2,
+  mkdirSync as mkdirSync4,
+  readdirSync as readdirSync5,
+  realpathSync as realpathSync3,
+  rmdirSync,
+  rmSync,
+  writeFileSync as writeFileSync2
+} from "node:fs";
 import { homedir as homedir7 } from "node:os";
 import { basename as basename6, dirname as dirname5, extname, join as join12, relative as relative4, resolve as resolve2 } from "node:path";
 
@@ -50856,25 +50866,40 @@ function parseServer(value) {
     headers: stringRecord(value["headers"])
   };
 }
-function readClaudeMcpServers(root) {
-  const file = join11(root, ".mcp.json");
+
+class InvalidJsonError extends Error {
+}
+function readJsonIfPresent(file) {
   const source = readTextIfPresent(file);
   if (source === undefined) {
-    return {};
+    return;
   }
-  let parsed;
   try {
-    parsed = JSON.parse(source);
+    return JSON.parse(source);
   } catch (error) {
-    throw new Error(`Invalid JSON in ${file}: ${error.message}`);
+    throw new InvalidJsonError(`Invalid JSON in ${file}: ${error.message}`);
   }
-  if (!isPlainObject3(parsed) || !isPlainObject3(parsed["mcpServers"])) {
+}
+function parseServers(value) {
+  if (!isPlainObject3(value)) {
     return {};
   }
-  return Object.fromEntries(Object.entries(parsed["mcpServers"]).flatMap(([name, value]) => {
-    const server = parseServer(value);
+  return Object.fromEntries(Object.entries(value).flatMap(([name, entry]) => {
+    const server = parseServer(entry);
     return server === null ? [] : [[name, server]];
   }));
+}
+function readClaudeMcpServers(root) {
+  const parsed = readJsonIfPresent(join11(root, ".mcp.json"));
+  return isPlainObject3(parsed) ? parseServers(parsed["mcpServers"]) : {};
+}
+function readClaudeLocalMcpServers(projectKey, configDir) {
+  const parsed = readJsonIfPresent(join11(configDir, ".claude.json"));
+  if (!isPlainObject3(parsed) || !isPlainObject3(parsed["projects"])) {
+    return {};
+  }
+  const project = Object.hasOwn(parsed["projects"], projectKey) ? parsed["projects"][projectKey] : undefined;
+  return isPlainObject3(project) ? parseServers(project["mcpServers"]) : {};
 }
 
 // src/kiro-sync.ts
@@ -51132,12 +51157,50 @@ function ensureExcludeBlock(root, mcpFileCreated) {
 `)}
 `);
 }
+function claudeProjectKey(root) {
+  if (!isGitRepo(root)) {
+    return realpathSync3(root);
+  }
+  const commonDir = git(root, ["rev-parse", "--path-format=absolute", "--git-common-dir"]).trim();
+  return basename6(commonDir) === ".git" ? dirname5(commonDir) : root;
+}
+function mcpFileIsPrivate(root) {
+  if (!isGitRepo(root) || readKiroText(root, MCP_FILE) === undefined) {
+    return true;
+  }
+  const check = spawnSync2("git", ["-C", root, "check-ignore", "-q", MCP_FILE], { encoding: "utf8" });
+  if (check.status === 0 || check.status === 1) {
+    return check.status === 0;
+  }
+  throw new Error(`kiro-sync: git check-ignore failed in ${root}: ${check.stderr.trim()}`);
+}
+function localMcpServers(root, configDir) {
+  let servers;
+  try {
+    servers = readClaudeLocalMcpServers(claudeProjectKey(root), configDir);
+  } catch (error) {
+    if (!(error instanceof InvalidJsonError)) {
+      throw error;
+    }
+    process.stderr.write(`kiro-sync: skipping the local-scope MCP servers. ${error.message}
+`);
+    return {};
+  }
+  const names = Object.keys(servers);
+  if (names.length === 0 || mcpFileIsPrivate(root)) {
+    return servers;
+  }
+  process.stderr.write(`kiro-sync: ${MCP_FILE} is not git-ignored, so the local-scope MCP servers ` + `${names.map((name) => `"${name}"`).join(", ")} stay out of it; ignore the file to carry them
+`);
+  return {};
+}
 function isSamePath(first, second) {
   return resolve2(first) === resolve2(second) || existsSync5(first) && existsSync5(second) && realpathSync3(first) === realpathSync3(second);
 }
 function syncKiro(directory, options = {}) {
   const root = findProjectRoot(directory);
   const home = options.home ?? homedir7();
+  const claudeConfigDir = options.claudeConfigDir ?? process.env["CLAUDE_CONFIG_DIR"] ?? home;
   if (isSamePath(root, home)) {
     return { root, written: 0, removed: 0 };
   }
@@ -51147,7 +51210,8 @@ function syncKiro(directory, options = {}) {
   addNestedClaudeMd(root, desired);
   addImports(root, home, desired);
   addSkillCopies(root, desired);
-  const mcp = planMcp(root, manifest, readClaudeMcpServers(root));
+  const localServers = localMcpServers(root, claudeConfigDir);
+  const mcp = planMcp(root, manifest, { ...readClaudeMcpServers(root), ...localServers });
   const obsolete = manifest.files.filter((path) => !desired.has(path));
   for (const path of [...desired.keys(), ...obsolete]) {
     assertPlainKiroPath(root, path);
@@ -51170,6 +51234,9 @@ function syncKiro(directory, options = {}) {
   } else if (mcp.action === "delete") {
     removeKiroFile(root, MCP_FILE);
     removed++;
+  }
+  if (Object.keys(localServers).length > 0 && existsSync5(join12(root, MCP_FILE))) {
+    chmodSync2(join12(root, MCP_FILE), 384);
   }
   if (desired.size === 0 && mcp.owned.length === 0 && !mcp.created) {
     if (existsSync5(join12(root, MANIFEST_FILE))) {
@@ -54426,7 +54493,7 @@ function resolvePrWatchHead(head) {
     throw new PrWatchUsageError("cannot resolve HEAD (not a git checkout, or no commit yet); pass --head <sha>");
   }
 }
-program2.command("kiro-sync [dir]").description("Mirror a Claude Code project for Kiro CLI: .claude/rules, nested CLAUDE.md files and @imports become " + ".kiro/steering files, nameless skills get a named copy, and .mcp.json servers merge into " + ".kiro/settings/mcp.json. Prints a line only when something changed.").action((dir) => {
+program2.command("kiro-sync [dir]").description("Mirror a Claude Code project for Kiro CLI: .claude/rules, nested CLAUDE.md files and @imports become " + ".kiro/steering files, nameless skills get a named copy, and .mcp.json servers plus the " + "project's local-scope servers from ~/.claude.json merge into .kiro/settings/mcp.json. Prints a line only when something changed.").action((dir) => {
   const result = syncKiro(resolve10(dir ?? process.cwd()));
   if (result.written + result.removed > 0) {
     process.stdout.write(`kiro-sync: ${result.written} written, ${result.removed} removed (${result.root})
@@ -54441,4 +54508,4 @@ registerRepoCommands(program2);
 registerReplaceCommands(program2);
 await program2.parseAsync(process.argv);
 
-//# debugId=6619752E07BEAA5F64756E2164756E21
+//# debugId=9705B2378BC8A37864756E2164756E21

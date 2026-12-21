@@ -1,12 +1,24 @@
-import { execFileSync } from "node:child_process";
-import { existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import {
+    chmodSync,
+    existsSync,
+    lstatSync,
+    mkdirSync,
+    readdirSync,
+    realpathSync,
+    rmdirSync,
+    rmSync,
+    writeFileSync,
+} from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, extname, join, relative, resolve } from "node:path";
 import {
     claudeImports,
     findProjectRoot,
+    InvalidJsonError,
     isInside,
     loadClaudeRules,
+    readClaudeLocalMcpServers,
     readClaudeMcpServers,
     readTextIfPresent,
     splitFrontmatter,
@@ -18,7 +30,9 @@ import type { ClaudeMcpServer } from "./claude-project.ts";
  * Mirrors the Claude Code configuration of a project into the places Kiro CLI reads, because Kiro
  * cannot read Claude Code's own files: `.claude/rules`, nested CLAUDE.md files and `@imports` become
  * steering files, a Claude skill whose frontmatter lacks `name:` becomes a named copy under
- * `.kiro/claude-skills/`, and `.mcp.json` servers merge into `.kiro/settings/mcp.json`.
+ * `.kiro/claude-skills/`, and the `.mcp.json` servers plus the project's local-scope servers from
+ * `~/.claude.json` merge into `.kiro/settings/mcp.json` (git-excluded when we create it; the local-scope
+ * servers, which often carry a token, only go into a file git ignores, and make it mode 0600).
  *
  * Idempotent: a file is written only when its content differs, and the manifest at
  * `.kiro/.ac-claude-sync.json` records every generated file and MCP server so a later run removes
@@ -31,6 +45,8 @@ import type { ClaudeMcpServer } from "./claude-project.ts";
 export interface KiroSyncOptions {
     /** Home directory `@~/` imports expand to; defaults to the OS home. */
     readonly home?: string;
+    /** Where `.claude.json` lives; defaults to `CLAUDE_CONFIG_DIR`, then `home`, as in Claude Code. */
+    readonly claudeConfigDir?: string;
 }
 
 export interface KiroSyncResult {
@@ -372,6 +388,61 @@ function ensureExcludeBlock(root: string, mcpFileCreated: boolean): void {
     writeUnlessSame(file, `${kept === "" || kept.endsWith("\n") ? kept : `${kept}\n`}${block.join("\n")}\n`);
 }
 
+/**
+ * The path Claude Code keys a project's local settings on: the main repository's root, so every
+ * worktree of it shares one entry, or the project root outside git.
+ */
+function claudeProjectKey(root: string): string {
+    if (!isGitRepo(root)) {
+        return realpathSync(root);
+    }
+    const commonDir = git(root, ["rev-parse", "--path-format=absolute", "--git-common-dir"]).trim();
+
+    return basename(commonDir) === ".git" ? dirname(commonDir) : root;
+}
+
+/** Whether git would leave `.kiro/settings/mcp.json` out of a commit: not a repository, not there yet, or ignored. */
+function mcpFileIsPrivate(root: string): boolean {
+    if (!isGitRepo(root) || readKiroText(root, MCP_FILE) === undefined) {
+        return true;
+    }
+    // A tracked file is never reported as ignored, which is what makes it unsafe here.
+    const check = spawnSync("git", ["-C", root, "check-ignore", "-q", MCP_FILE], { encoding: "utf8" });
+    if (check.status === 0 || check.status === 1) {
+        return check.status === 0;
+    }
+    throw new Error(`kiro-sync: git check-ignore failed in ${root}: ${check.stderr.trim()}`);
+}
+
+/**
+ * The project's local-scope servers, which often carry a token in the URL. A Kiro mcp.json git would
+ * commit gets none of them, and a torn or invalid `.claude.json` skips them with a warning rather than
+ * stopping the Kiro launch the sync runs ahead of.
+ */
+function localMcpServers(root: string, configDir: string): Record<string, ClaudeMcpServer> {
+    let servers: Record<string, ClaudeMcpServer>;
+    try {
+        servers = readClaudeLocalMcpServers(claudeProjectKey(root), configDir);
+    } catch (error) {
+        if (!(error instanceof InvalidJsonError)) {
+            throw error;
+        }
+        process.stderr.write(`kiro-sync: skipping the local-scope MCP servers. ${error.message}\n`);
+
+        return {};
+    }
+    const names = Object.keys(servers);
+    if (names.length === 0 || mcpFileIsPrivate(root)) {
+        return servers;
+    }
+    process.stderr.write(
+        `kiro-sync: ${MCP_FILE} is not git-ignored, so the local-scope MCP servers `
+            + `${names.map((name) => `"${name}"`).join(", ")} stay out of it; ignore the file to carry them\n`,
+    );
+
+    return {};
+}
+
 function isSamePath(first: string, second: string): boolean {
     return resolve(first) === resolve(second)
         || (existsSync(first) && existsSync(second) && realpathSync(first) === realpathSync(second));
@@ -381,11 +452,13 @@ function isSamePath(first: string, second: string): boolean {
  * Brings `<project root>/.kiro` in line with the Claude Code configuration of the project that
  * contains `directory`.
  *
- * @throws Error naming the file when `.mcp.json`, `.kiro/settings/mcp.json` or the manifest is not valid JSON.
+ * @throws Error naming the file when `.mcp.json`, `~/.claude.json`, `.kiro/settings/mcp.json` or the manifest
+ *   is not valid JSON.
  */
 export function syncKiro(directory: string, options: KiroSyncOptions = {}): KiroSyncResult {
     const root = findProjectRoot(directory);
     const home = options.home ?? homedir();
+    const claudeConfigDir = options.claudeConfigDir ?? process.env["CLAUDE_CONFIG_DIR"] ?? home;
     // Kiro keeps its global configuration in `~/.kiro`; a project-level sync there would write into it.
     if (isSamePath(root, home)) {
         return { root, written: 0, removed: 0 };
@@ -398,7 +471,9 @@ export function syncKiro(directory: string, options: KiroSyncOptions = {}): Kiro
     addNestedClaudeMd(root, desired);
     addImports(root, home, desired);
     addSkillCopies(root, desired);
-    const mcp = planMcp(root, manifest, readClaudeMcpServers(root));
+    // Local scope wins a name clash with `.mcp.json`, as it does in Claude Code.
+    const localServers = localMcpServers(root, claudeConfigDir);
+    const mcp = planMcp(root, manifest, { ...readClaudeMcpServers(root), ...localServers });
 
     // 2. Refuse before the first change when any target sits behind a symlink.
     const obsolete = manifest.files.filter((path) => !desired.has(path));
@@ -427,6 +502,9 @@ export function syncKiro(directory: string, options: KiroSyncOptions = {}): Kiro
     } else if (mcp.action === "delete") {
         removeKiroFile(root, MCP_FILE);
         removed++;
+    }
+    if (Object.keys(localServers).length > 0 && existsSync(join(root, MCP_FILE))) {
+        chmodSync(join(root, MCP_FILE), 0o600);
     }
 
     // 5. Record ownership, or forget it when nothing is left.

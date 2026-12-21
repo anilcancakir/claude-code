@@ -307,25 +307,32 @@ function parseServer(value) {
     headers: stringRecord(value["headers"])
   };
 }
-function readClaudeMcpServers(root) {
-  const file = join(root, ".mcp.json");
+
+class InvalidJsonError extends Error {
+}
+function readJsonIfPresent(file) {
   const source = readTextIfPresent(file);
   if (source === undefined) {
-    return {};
+    return;
   }
-  let parsed;
   try {
-    parsed = JSON.parse(source);
+    return JSON.parse(source);
   } catch (error) {
-    throw new Error(`Invalid JSON in ${file}: ${error.message}`);
+    throw new InvalidJsonError(`Invalid JSON in ${file}: ${error.message}`);
   }
-  if (!isPlainObject(parsed) || !isPlainObject(parsed["mcpServers"])) {
+}
+function parseServers(value) {
+  if (!isPlainObject(value)) {
     return {};
   }
-  return Object.fromEntries(Object.entries(parsed["mcpServers"]).flatMap(([name, value]) => {
-    const server = parseServer(value);
+  return Object.fromEntries(Object.entries(value).flatMap(([name, entry]) => {
+    const server = parseServer(entry);
     return server === null ? [] : [[name, server]];
   }));
+}
+function readClaudeMcpServers(root) {
+  const parsed = readJsonIfPresent(join(root, ".mcp.json"));
+  return isPlainObject(parsed) ? parseServers(parsed["mcpServers"]) : {};
 }
 
 // src/opencode-claude-plugin.ts

@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `ac kiro-sync` carries the project's local-scope MCP servers too (`claude mcp add` without `--scope`, kept in `~/.claude.json` under the project's path, or `CLAUDE_CONFIG_DIR`). A worktree takes the main repository's entry, as Claude Code does, and a local server wins a name clash with `.mcp.json`. These servers often carry a token in the URL, so they go only into a `.kiro/settings/mcp.json` git ignores (the one kiro-sync creates is excluded), the file is set to mode 0600, and a tracked or unignored file gets none of them, with a warning naming them. A `~/.claude.json` that does not parse skips them with a warning instead of stopping the Kiro launch.
+
 ## [0.53.0] - 2026-12-21
 
 ### Added

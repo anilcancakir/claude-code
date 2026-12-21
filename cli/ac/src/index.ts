@@ -531,8 +531,8 @@ program
     .command("kiro-sync [dir]")
     .description(
         "Mirror a Claude Code project for Kiro CLI: .claude/rules, nested CLAUDE.md files and @imports become "
-            + ".kiro/steering files, nameless skills get a named copy, and .mcp.json servers merge into "
-            + ".kiro/settings/mcp.json. Prints a line only when something changed.",
+            + ".kiro/steering files, nameless skills get a named copy, and .mcp.json servers plus the "
+            + "project's local-scope servers from ~/.claude.json merge into .kiro/settings/mcp.json. Prints a line only when something changed.",
     )
     .action((dir: string | undefined): void => {
         const result = syncKiro(resolve(dir ?? process.cwd()));

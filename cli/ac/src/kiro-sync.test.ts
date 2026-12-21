@@ -8,6 +8,7 @@ import {
     readFileSync,
     realpathSync,
     rmSync,
+    statSync,
     symlinkSync,
     writeFileSync,
 } from "node:fs";
@@ -288,6 +289,91 @@ describe("MCP servers", () => {
         write(".kiro/settings/mcp.json", "{ nope");
 
         expect(() => sync()).toThrow(join(root, ".kiro", "settings", "mcp.json"));
+    });
+
+    test("local-scope servers from ~/.claude.json merge in and win a name clash with .mcp.json", () => {
+        write(".mcp.json", JSON.stringify({ mcpServers: { shared: { command: "project" }, docs: { url: "https://d" } } }));
+        writeFileSync(
+            join(home, ".claude.json"),
+            JSON.stringify({
+                mcpServers: { userScoped: { command: "not-synced" } },
+                projects: {
+                    [root]: { mcpServers: { ops: { type: "http", url: "https://ops/secret" }, shared: { command: "local" } } },
+                    "/elsewhere": { mcpServers: { other: { command: "other" } } },
+                },
+            }),
+        );
+
+        sync();
+
+        expect(JSON.parse(read(".kiro/settings/mcp.json")).mcpServers).toEqual({
+            shared: { command: "local" },
+            docs: { url: "https://d" },
+            ops: { url: "https://ops/secret" },
+        });
+        expect(JSON.parse(read(".kiro/.ac-claude-sync.json")).mcpServers).toEqual(["shared", "docs", "ops"]);
+        expect(excludeText()).toContain("/.kiro/settings/mcp.json");
+        expect(statSync(join(root, ".kiro", "settings", "mcp.json")).mode & 0o777).toBe(0o600);
+    });
+
+    test("local-scope servers stay out of a Kiro mcp.json git would commit", () => {
+        write(".mcp.json", JSON.stringify({ mcpServers: { docs: { url: "https://d" } } }));
+        write(".kiro/settings/mcp.json", JSON.stringify({ mcpServers: {} }));
+        execFileSync("git", ["-C", root, "add", ".kiro/settings/mcp.json"]);
+        writeFileSync(
+            join(home, ".claude.json"),
+            JSON.stringify({ projects: { [root]: { mcpServers: { ops: { url: "https://ops/secret" } } } } }),
+        );
+
+        const warning = captureStderr(() => {
+            sync();
+        });
+
+        expect(Object.keys(JSON.parse(read(".kiro/settings/mcp.json")).mcpServers)).toEqual(["docs"]);
+        expect(warning).toContain('"ops"');
+        expect(read(".kiro/settings/mcp.json")).not.toContain("secret");
+    });
+
+    test("the local-scope servers come from CLAUDE_CONFIG_DIR when it is set", () => {
+        const configDir = join(home, "profile");
+        mkdirSync(configDir);
+        writeFileSync(
+            join(configDir, ".claude.json"),
+            JSON.stringify({ projects: { [root]: { mcpServers: { ops: { command: "ops" } } } } }),
+        );
+
+        syncKiro(root, { home, claudeConfigDir: configDir });
+
+        expect(JSON.parse(read(".kiro/settings/mcp.json")).mcpServers).toEqual({ ops: { command: "ops" } });
+    });
+
+    test("a worktree takes the local-scope servers Claude Code keys on the main repository", () => {
+        const commit = ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "init"];
+        execFileSync("git", ["-C", root, ...commit]);
+        const worktree = join(root, ".claude", "worktrees", "w");
+        execFileSync("git", ["-C", root, "worktree", "add", "-q", worktree]);
+        writeFileSync(
+            join(home, ".claude.json"),
+            JSON.stringify({ projects: { [root]: { mcpServers: { ops: { url: "https://ops" } } } } }),
+        );
+
+        syncKiro(worktree, { home });
+
+        expect(JSON.parse(readFileSync(join(worktree, ".kiro", "settings", "mcp.json"), "utf8")).mcpServers).toEqual({
+            ops: { url: "https://ops" },
+        });
+    });
+
+    test("a ~/.claude.json that is not valid JSON skips the local-scope servers with a warning", () => {
+        write(".mcp.json", JSON.stringify({ mcpServers: { docs: { url: "https://d" } } }));
+        writeFileSync(join(home, ".claude.json"), "{ nope");
+
+        const warning = captureStderr(() => {
+            sync();
+        });
+
+        expect(warning).toContain(join(home, ".claude.json"));
+        expect(Object.keys(JSON.parse(read(".kiro/settings/mcp.json")).mcpServers)).toEqual(["docs"]);
     });
 });
 

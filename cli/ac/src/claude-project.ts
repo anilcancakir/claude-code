@@ -460,6 +460,36 @@ function parseServer(value: unknown): ClaudeMcpServer | null {
     };
 }
 
+/** A configuration file that exists but does not parse; the message names the file. */
+export class InvalidJsonError extends Error {}
+
+function readJsonIfPresent(file: string): unknown {
+    const source = readTextIfPresent(file);
+    if (source === undefined) {
+        return undefined;
+    }
+    try {
+        return JSON.parse(source);
+    } catch (error) {
+        throw new InvalidJsonError(`Invalid JSON in ${file}: ${(error as Error).message}`);
+    }
+}
+
+function parseServers(value: unknown): Record<string, ClaudeMcpServer> {
+    if (!isPlainObject(value)) {
+        return {};
+    }
+
+    // fromEntries defines own properties, so a server named `__proto__` cannot rewrite the prototype.
+    return Object.fromEntries(
+        Object.entries(value).flatMap(([name, entry]) => {
+            const server = parseServer(entry);
+
+            return server === null ? [] : [[name, server] as const];
+        }),
+    );
+}
+
 /**
  * The `mcpServers` of `<root>/.mcp.json`, with fields of the wrong type dropped and any entry that
  * has neither `command` nor `url` removed. A missing file is `{}`.
@@ -467,28 +497,26 @@ function parseServer(value: unknown): ClaudeMcpServer | null {
  * @throws Error naming the file when its content is not valid JSON.
  */
 export function readClaudeMcpServers(root: string): Record<string, ClaudeMcpServer> {
-    const file = join(root, ".mcp.json");
-    const source = readTextIfPresent(file);
-    if (source === undefined) {
+    const parsed = readJsonIfPresent(join(root, ".mcp.json"));
+
+    return isPlainObject(parsed) ? parseServers(parsed["mcpServers"]) : {};
+}
+
+/**
+ * The local-scope servers `claude mcp add` stores for one project in `<configDir>/.claude.json`, under
+ * `projects[<projectKey>].mcpServers`, parsed like `.mcp.json`. They are private to the user, so they
+ * often carry a token in the URL. A missing file or project entry is `{}`.
+ *
+ * @param projectKey The canonical git root Claude Code keys the entry on (the main repository for a worktree).
+ * @param configDir `CLAUDE_CONFIG_DIR` when set, otherwise the home directory.
+ * @throws InvalidJsonError naming the file when its content is not valid JSON.
+ */
+export function readClaudeLocalMcpServers(projectKey: string, configDir: string): Record<string, ClaudeMcpServer> {
+    const parsed = readJsonIfPresent(join(configDir, ".claude.json"));
+    if (!isPlainObject(parsed) || !isPlainObject(parsed["projects"])) {
         return {};
     }
+    const project = Object.hasOwn(parsed["projects"], projectKey) ? parsed["projects"][projectKey] : undefined;
 
-    let parsed: unknown;
-    try {
-        parsed = JSON.parse(source);
-    } catch (error) {
-        throw new Error(`Invalid JSON in ${file}: ${(error as Error).message}`);
-    }
-    if (!isPlainObject(parsed) || !isPlainObject(parsed["mcpServers"])) {
-        return {};
-    }
-
-    // fromEntries defines own properties, so a server named `__proto__` cannot rewrite the prototype.
-    return Object.fromEntries(
-        Object.entries(parsed["mcpServers"]).flatMap(([name, value]) => {
-            const server = parseServer(value);
-
-            return server === null ? [] : [[name, server] as const];
-        }),
-    );
+    return isPlainObject(project) ? parseServers(project["mcpServers"]) : {};
 }
