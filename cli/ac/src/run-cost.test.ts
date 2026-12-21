@@ -79,6 +79,8 @@ function freshRoot(): string {
 const OPUS = "claude-opus-5-5";
 const SONNET = "claude-sonnet-5-5";
 const HAIKU = "claude-haiku-5-5";
+const OPUS_5_6 = "claude-opus-5-6";
+const SONNET_5_6 = "claude-sonnet-5-6";
 
 describe("priceTurn", () => {
     test("prices each token class at the model's published rate, one-hour writes above five-minute ones", () => {
@@ -109,6 +111,19 @@ describe("priceTurn", () => {
         expect(priceTurn("claude-opus-4-8", usage)).toBeCloseTo(25.5, 6);
         expect(priceTurn("claude-sonnet-5", usage)).toBeCloseTo(10.2, 6);
         expect(priceTurn("claude-sonnet-5-5", usage)).toBeCloseTo(10.1, 6);
+    });
+
+    test("prices Opus 5.6 and Sonnet 5.6 at the same per-token rates as 5.5", () => {
+        const usage = {
+            cacheRead: 1_000_000,
+            cacheWrite1h: 1_000_000,
+            cacheWrite5m: 1_000_000,
+            input: 1_000_000,
+            output: 1_000_000,
+        };
+
+        expect(priceTurn(OPUS_5_6, usage)).toBeCloseTo(priceTurn(OPUS, usage), 6);
+        expect(priceTurn(SONNET_5_6, usage)).toBeCloseTo(priceTurn(SONNET, usage), 6);
     });
 
     test("prices a model it does not know at zero instead of guessing", () => {

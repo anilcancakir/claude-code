@@ -6,6 +6,7 @@ import type { Turn, Usage } from "./run-stats.ts";
 /**
  * Per-MTok USD rates for one model: input, output, cache read, five-minute and one-hour cache writes.
  * Source: https://platform.claude.com/docs/en/about-claude/pricing, read 2026-10-27.
+ * Opus and Sonnet 5.6 at the 5.5 rates: https://www.anthropic.com/claude-opus-5-6-and-sonnet-5-6, read 2026-12-22.
  */
 interface Rates {
     readonly input: number;
@@ -35,8 +36,10 @@ const RATES: readonly (readonly [string, Rates])[] = [
     ["fable-5-1", { cacheRead: 0.25, cacheWrite1h: 20, cacheWrite5m: 12.5, input: 10, output: 50 }],
     ["fable", { cacheRead: 1, cacheWrite1h: 20, cacheWrite5m: 12.5, input: 10, output: 50 }],
     ["opus-5-5", { cacheRead: 0.2, cacheWrite1h: 8, cacheWrite5m: 5, input: 4, output: 20 }],
+    ["opus-5-6", { cacheRead: 0.2, cacheWrite1h: 8, cacheWrite5m: 5, input: 4, output: 20 }],
     ["opus", { cacheRead: 0.5, cacheWrite1h: 10, cacheWrite5m: 6.25, input: 5, output: 25 }],
     ["sonnet-5-5", { cacheRead: 0.1, cacheWrite1h: 4, cacheWrite5m: 2.5, input: 2, output: 10 }],
+    ["sonnet-5-6", { cacheRead: 0.1, cacheWrite1h: 4, cacheWrite5m: 2.5, input: 2, output: 10 }],
     ["sonnet-5", { cacheRead: 0.2, cacheWrite1h: 4, cacheWrite5m: 2.5, input: 2, output: 10 }],
     ["sonnet", { cacheRead: 0.3, cacheWrite1h: 6, cacheWrite5m: 3.75, input: 3, output: 15 }],
 ];
