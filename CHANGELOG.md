@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.54.0] - 2026-12-22
+
 ### Changed
 
 - `ac:prompt-writer` targets Opus 5.6 and Sonnet 5.6, which the `opus` and `sonnet` aliases resolve to from Claude Code 2.1.354. `references/opus-5-5-tuning.md` and `references/sonnet-5-5-tuning.md` become `opus-5-6-tuning.md` and `sonnet-5-6-tuning.md`: the 5.6 prompting deltas from Anthropic's pages with their snippets, the 5.5 guidance Anthropic says still holds, labelled as carried, and the 2.1.354 host facts. Haiku stays on its 5.5 card. The shared model reference, the knob table, the built-in prompt reference and the agent and skill bodies that named the current model follow.
