@@ -26,10 +26,11 @@ set -u
 
 [ "${AC_MEMORY_FILE_GATE:-}" = "0" ] && exit 0
 
-# 0. Read the payload. jq is the only parser; without it, or without a payload, allow.
+# 0. Read the payload. jq parses it and perl scans the transcript; without either, or without a payload, allow.
 input="$(cat 2>/dev/null)" || exit 0
 [ -n "$input" ] || exit 0
 command -v jq >/dev/null 2>&1 || exit 0
+command -v perl >/dev/null 2>&1 || exit 0
 
 file="$(printf '%s' "$input" | jq -r '.tool_input.file_path // empty' 2>/dev/null)" || exit 0
 [ -n "$file" ] || exit 0
@@ -92,46 +93,41 @@ if [ -n "$agent_id" ]; then
     [ -r "$agent_transcript" ] || exit 0
 fi
 
-# Print the transcript this payload proves the skill from. Inside a subagent that is its own transcript
-# only: the parent having loaded the skill teaches the worker nothing. A slash command is the one proof
-# that stays on the session transcript, since it is the parent's run that drives the subagent.
-transcripts() {
-    if [ -n "$agent_id" ]; then
-        cat "$agent_transcript" 2>/dev/null
-    else
-        cat "$transcript" 2>/dev/null
-    fi
-}
-
-# 2. Look for proof the skill was loaded. Transcript lines are compact JSON, but both spellings of
-#    the key separator are accepted.
-skill_called() {
-    transcripts | grep -F -e '"name":"Skill"' -e '"name": "Skill"' \
-        | grep -q -F -e "\"skill\":\"$1\"" -e "\"skill\": \"$1\""
-}
-
-skill_read() {
-    transcripts | grep -F -e '"name":"Read"' -e '"name": "Read"' \
-        | grep -q -F -e "/skills/$1/SKILL.md\""
+# 2. Look for proof the skill was loaded. The edit waits for this, so each scan is one perl pass that stops at
+#    the first hit: BSD grep needs about 3 s per pass over a 64 MB transcript, perl 0.15 s.
+#
+# A Skill call or a Read of the SKILL.md. Inside a subagent only its own transcript counts: the parent
+# having loaded the skill teaches the worker nothing. Transcript lines are compact JSON, but both
+# spellings of the key separator are accepted.
+skill_loaded() {
+    perl -ne '
+        BEGIN { ($skill, $dir) = splice(@ARGV, 0, 2) }
+        if (((index($_, q("name":"Skill")) >= 0 || index($_, q("name": "Skill")) >= 0)
+                && (index($_, qq("skill":"$skill")) >= 0 || index($_, qq("skill": "$skill")) >= 0))
+            || ((index($_, q("name":"Read")) >= 0 || index($_, q("name": "Read")) >= 0)
+                && index($_, qq(/skills/$dir/SKILL.md")) >= 0)) { $hit = 1; last }
+        END { exit($hit ? 0 : 1) }
+    ' "$skill" "$dir" "${agent_transcript:-$transcript}" 2>/dev/null
 }
 
 # A slash command is a user line whose content opens with the command marker; the same text quoted in a
 # tool result or a file the session read sits inside other content, with escaped quotes, and does not count.
-# A transcript of any size holds a few hundred such lines, so one fixed-string scan collects them and the
-# anchored pattern then runs over those lines only.
-typed_commands="$(grep -F '"role":"user","content":"<command-' "$transcript" 2>/dev/null)"
-
+# It stays on the session transcript, since it is the parent's run that drives a subagent.
 command_run() {
-    printf '%s\n' "$typed_commands" \
-        | grep -q -E "\"role\":\"user\",\"content\":\"<command-(message>|name>/)$1</command-"
+    perl -ne '
+        BEGIN { $names = shift @ARGV }
+        if (index($_, q("role":"user","content":"<command-)) >= 0
+            && m{"role":"user","content":"<command-(?:message>|name>/)(?:$names)</command-}) { $hit = 1; last }
+        END { exit($hit ? 0 : 1) }
+    ' "$1" "$transcript" 2>/dev/null
 }
 
-skill_called "$skill" && exit 0
-skill_read "$dir" && exit 0
-command_run "$skill" && exit 0
-[ "$dir" = "claude-md-rules-creator" ] && command_run "ac:init-project" && exit 0
+commands="$skill"
 # /ac:install writes the user's global CLAUDE.md block from its own template.
-[ "$dir" = "claude-md-rules-creator" ] && command_run "ac:install" && exit 0
+[ "$dir" = "claude-md-rules-creator" ] && commands="$skill|ac:init-project|ac:install"
+
+skill_loaded && exit 0
+command_run "$commands" && exit 0
 
 # 3. Not loaded: deny, naming the skill and the SKILL.md a skill-less agent can Read.
 skill_path="$(cd "$(dirname "$0")/.." && pwd)/skills/${dir}/SKILL.md"

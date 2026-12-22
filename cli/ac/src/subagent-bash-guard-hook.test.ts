@@ -1,5 +1,15 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { closeSync, ftruncateSync, mkdirSync, mkdtempSync, openSync, rmSync, writeFileSync } from "node:fs";
+import {
+    chmodSync,
+    closeSync,
+    existsSync,
+    ftruncateSync,
+    mkdirSync,
+    mkdtempSync,
+    openSync,
+    rmSync,
+    writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -524,6 +534,27 @@ test("bulk rewrites, analysis scripts and non-editing commands pass for a worker
         expect({ command, result: runEditHook(editPayload(command, "ac:plan-worker-senior")) })
             .toEqual({ command, result: silent });
     }
+});
+
+test("a sed on /dev/null changes no file, so it passes", () => {
+    for (const agent of [undefined, "ac:plan-worker-senior"]) {
+        expect(runEditHook(editPayload("sed -i '' 's/a/b/' /dev/null 2>/dev/null; git status", agent, "s-null"))).toEqual(silent);
+    }
+});
+
+test("a main-thread command no rule can match exits before jq starts", () => {
+    const bin = join(root, "bin");
+    const log = join(root, "jq.log");
+    mkdirSync(bin);
+    writeFileSync(join(bin, "jq"), `#!/bin/sh\necho jq >> "${log}"\nexec "${Bun.which("jq")}" "$@"\n`);
+    chmodSync(join(bin, "jq"), 0o755);
+    const env = { PATH: `${bin}:${process.env.PATH}` };
+
+    expect(runEditHook(editPayload("git status --short", undefined, "s-fast"), env)).toEqual(silent);
+    expect(existsSync(log)).toBe(false);
+
+    denyReason(runEditHook(editPayload("sed -i 's/a/b/' f.txt", undefined, "s-fast"), env));
+    denyReason(runEditHook(editPayload("find / -name x", "ac:plan-worker-senior", "s-fast"), env));
 });
 
 test("AC_BASH_EDIT_GUARD=0 turns only the edit rule off", () => {

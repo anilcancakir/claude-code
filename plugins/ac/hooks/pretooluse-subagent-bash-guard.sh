@@ -71,8 +71,13 @@ set -u
 max_bytes=104857600
 
 # 0. Read the payload. jq is the only parser; without it we cannot judge, so allow.
+#    Without an agent_type only the edit and file rules apply, so a payload naming none of their
+#    commands ends here, before jq starts; the exact test on the command itself follows below.
 input="$(cat 2>/dev/null)" || exit 0
-[ -n "$input" ] || exit 0
+case "$input" in
+    *'"agent_type"'* | *sed* | *perl* | *cat* | *head* | *grep* | *rg*) ;;
+    *) exit 0 ;;
+esac
 command -v jq >/dev/null 2>&1 || exit 0
 printf '%s' "$input" | jq -e . >/dev/null 2>&1 || exit 0
 
@@ -764,7 +769,7 @@ Replace FILE with $path and NEEDLE with the literal text. Widen the window only 
             [ "$edit_scope" = 1 ] || continue
             [ "${AC_BASH_EDIT_GUARD:-1}" = 0 ] && continue
             # A scratch file has no diff worth reviewing and no checks to keep in step; the deny only costs a turn.
-            case "$path" in /tmp/* | /private/tmp/*) continue ;; esac
+            case "$path" in /tmp/* | /private/tmp/* | /dev/null) continue ;; esac
             tmp_root="${TMPDIR:-/tmp}"
             tmp_root="${tmp_root%/}"
             if [ -n "$tmp_root" ]; then

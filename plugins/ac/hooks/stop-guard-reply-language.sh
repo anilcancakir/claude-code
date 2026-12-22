@@ -14,7 +14,7 @@
 # under TMPDIR holds that record's uuid, which the continuation does not change. Only a long English
 # reply is judged, never while background work will wake the session (the interim "waiting" message),
 # never when the user's prompt is English prose or asks for English text. Every other condition
-# fails OPEN (exit 0, no output): a missing jq, an unreadable transcript, an unwritable marker.
+# fails OPEN (exit 0, no output): a missing jq or perl, an unreadable transcript, an unwritable marker.
 
 set -u
 
@@ -43,24 +43,10 @@ wake_count="$(printf '%s' "$input" \
 case "$wake_count" in '' | *[!0-9]*) exit 0 ;; esac
 [ "$wake_count" -eq 0 ] || exit 0
 
-# A scheduled checkpoint compacts the session after this turn and resumes it, so ending the turn is
-# what the model was asked to do (lib/checkpoint-pending.sh).
-if [ -r "$(dirname "$0")/lib/checkpoint-pending.sh" ]; then
-    . "$(dirname "$0")/lib/checkpoint-pending.sh"
-    ac_checkpoint_pending "$transcript" && exit 0
-fi
-
-# 1. Activation. Transcripts reach 80 MB, so a fixed-string grep finds the last language line and
-#    jq parses that one line only.
-language="$(grep -F '"attachment":{"type":"language"' "$transcript" 2>/dev/null | tail -n 1 \
-    | jq -r '.attachment.language // empty | ascii_downcase' 2>/dev/null)"
-case "$language" in
-    turkish | türkçe | turkce | tr) ;;
-    *) exit 0 ;;
-esac
-
-# 2. The reply, reduced to prose: fenced blocks, inline code, URLs and quoted lines are the text the
-#    user asked to keep verbatim or someone else's words, so they are not judged.
+# 1. The reply, reduced to prose: fenced blocks, inline code, URLs and quoted lines are the text the
+#    user asked to keep verbatim or someone else's words, so they are not judged. This comes before
+#    anything that opens the transcript: nearly every reply passes here, and over the week to
+#    2026-12-22 scanning first cost 2.6 s at p95 and ran into the 10 s timeout six times.
 reply="$(printf '%s' "$input" | jq -r '.last_assistant_message | strings' 2>/dev/null)"
 [ -n "$reply" ] || exit 0
 
@@ -80,6 +66,22 @@ def turkish:
 verdict="$(printf '%s' "$reply" | jq -Rrs "$jq_defs"'
     prose | if length < 160 then "short" elif turkish then "turkish" else "english" end' 2>/dev/null)"
 [ "$verdict" = "english" ] || exit 0
+
+# A scheduled checkpoint compacts the session after this turn and resumes it, so ending the turn is
+# what the model was asked to do (lib/checkpoint-pending.sh).
+if [ -r "$(dirname "$0")/lib/checkpoint-pending.sh" ]; then
+    . "$(dirname "$0")/lib/checkpoint-pending.sh"
+    ac_checkpoint_pending "$transcript" && exit 0
+fi
+
+# 2. Activation. perl finds the last language line and jq parses that one line only. BSD grep took
+#    3.1 s over a 64 MB transcript where perl takes 0.15 s.
+language="$(perl -ne '$last = $_ if index($_, q("attachment":{"type":"language")) >= 0; END { print $last // "" }' \
+    "$transcript" 2>/dev/null | jq -r '.attachment.language // empty | ascii_downcase' 2>/dev/null)"
+case "$language" in
+    turkish | türkçe | turkce | tr) ;;
+    *) exit 0 ;;
+esac
 
 # 3. The user's last typed prompt, selected as stop-guard-announce.sh last_request() does (a slash
 #    command counts as its name plus arguments, injected records are skipped), and the uuid of the

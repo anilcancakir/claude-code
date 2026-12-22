@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -196,6 +196,22 @@ test("a Read of a template stays allowed", () => {
 
 test("a main-thread call is silent whatever it runs", () => {
     expect(runHook("Bash", { command: "echo x > src/a.ts" }, { agentType: "" })).toEqual(SILENT);
+});
+
+// The hook runs on every Read, Grep and Bash of every session, nearly all of them out of scope.
+test("a main-thread call exits before jq starts", () => {
+    const bin = join(scratch, "bin");
+    const log = join(scratch, "jq.log");
+    mkdirSync(bin);
+    writeFileSync(join(bin, "jq"), `#!/bin/sh\necho jq >> "${log}"\nexec "${Bun.which("jq")}" "$@"\n`);
+    chmodSync(join(bin, "jq"), 0o755);
+    const env = { PATH: `${bin}:${process.env.PATH}` };
+
+    runHook("Read", { file_path: "/repo/.env" }, { agentType: "", env });
+    expect(existsSync(log)).toBe(false);
+
+    expectDenied(runHook("Read", { file_path: "/repo/.env" }, { env }));
+    expect(existsSync(log)).toBe(true);
 });
 
 test("another agent is out of scope", () => {

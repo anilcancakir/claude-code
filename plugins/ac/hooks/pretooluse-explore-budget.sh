@@ -50,8 +50,9 @@ case "$max_calls" in
 esac
 
 # 0. Read the payload. jq is the only parser; without either we cannot judge, so allow.
+#    The key test first keeps every main-thread call, most of the traffic, from starting jq at all.
 input="$(cat 2>/dev/null)" || exit 0
-[ -n "$input" ] || exit 0
+case "$input" in *'"agent_type"'*) ;; *) exit 0 ;; esac
 command -v jq >/dev/null 2>&1 || exit 0
 printf '%s' "$input" | jq -e . >/dev/null 2>&1 || exit 0
 

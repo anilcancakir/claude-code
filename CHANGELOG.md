@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- `stop-guard-reply-language.sh` reads the transcript only when the reply is English. It used to scan the whole file at the end of every turn, 2.2 s on a 64 MB transcript, and ran into its 10 s timeout on long sessions. The same stop now takes about 0.1 s.
+- `session-start-user-requests.sh` filters the transcript with one `perl` pass instead of `grep` and `awk`: 0.6 s instead of 7.2 s after a compaction on the same file, with the same output.
+- `pretooluse-memory-file-gate.sh` and `session-start-working-rules.sh` scan the transcript with `perl` as well, so an edit of a memory file and a session start after a compaction no longer wait seconds for `grep`.
+- `pretooluse-explore-budget.sh` and `pretooluse-subagent-bash-guard.sh` leave before starting `jq` when the call cannot be theirs, which is most calls.
+
+### Fixed
+
+- The shell replace rule no longer denies a `sed -i` on `/dev/null`.
+
 ## [0.56.0] - 2026-12-22
 
 ### Changed

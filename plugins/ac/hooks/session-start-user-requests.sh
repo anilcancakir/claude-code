@@ -15,8 +15,8 @@
 # command, a slash command without arguments, or a command that only changes a setting. /compact is
 # sometimes stored a second time as raw text, which the same command list skips.
 #
-# Silent on any other source, inside a subagent, with AC_USER_REQUESTS=0, without jq, and when the
-# transcript yields no request. Fail open: exits 0 on every path.
+# Silent on any other source, inside a subagent, with AC_USER_REQUESTS=0, without jq or perl, and when
+# the transcript yields no request. Fail open: exits 0 on every path.
 
 set -u
 
@@ -33,11 +33,11 @@ field() {
 transcript="$(field transcript_path)"
 [ -n "$transcript" ] && [ -r "$transcript" ] || exit 0
 
-# Transcripts reach 400 MB. The fixed-string prefilter drops everything but user records and queued
-# prompts, and the awk pass drops tool results, the bulk of them, except an AskUserQuestion answer
-# (the only one carrying `"answers":{`); an unescaped `"type":"tool_result"` only occurs as
-# structure, since the same text inside a prompt is stored escaped. jq then reads each line
-# separately (fromjson?), so one corrupt line costs only itself.
+# Transcripts reach 400 MB. The perl prefilter keeps user records and queued prompts and drops tool
+# results, the bulk of them, except an AskUserQuestion answer (the only one carrying `"answers":{`);
+# an unescaped `"type":"tool_result"` only occurs as structure, since the same text inside a prompt is
+# stored escaped. perl, because BSD grep and awk took 4.8 s over a 64 MB transcript where it takes
+# 0.3 s. jq then reads each line separately (fromjson?), so one corrupt line costs only itself.
 program='
 def prefixes: [
     "<task-notification>", "<local-command-stdout>", "<local-command-caveat>", "<system-reminder>",
@@ -138,7 +138,7 @@ def cut: if length > 600 then .[:400] + " [...] " + .[-180:] else . end;
 | {hookSpecificOutput: {hookEventName: "SessionStart", additionalContext: $context}}
 '
 
-grep -aF -e '"type":"user"' -e '"queued_command"' "$transcript" 2>/dev/null \
-    | awk 'index($0, "\"type\":\"tool_result\"") == 0 || index($0, "\"answers\":{") > 0' 2>/dev/null \
+perl -ne 'print if (index($_, q("type":"user")) >= 0 || index($_, q("queued_command")) >= 0)
+    && (index($_, q("type":"tool_result")) < 0 || index($_, q("answers":{)) >= 0)' "$transcript" 2>/dev/null \
     | jq -cnR --arg path "$transcript" "$program" 2>/dev/null
 exit 0

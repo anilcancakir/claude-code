@@ -142,6 +142,26 @@ test("a Turkish reply is silent", () => {
     expect(runHook(payload(turkishTranscript(), { last_assistant_message: TURKISH_REPLY }))).toEqual(SILENT);
 });
 
+// Transcripts pass 60 MB and most replies are Turkish, so scanning one on every stop cost seconds.
+test("the transcript is scanned only for an English reply", () => {
+    const bin = join(root, "bin");
+    const log = join(root, "scans.log");
+    mkdirSync(bin);
+    for (const tool of ["grep", "perl"]) {
+        const shim = join(bin, tool);
+        writeFileSync(shim, `#!/bin/sh\necho ${tool} >> "${log}"\nexec "${Bun.which(tool)}" "$@"\n`);
+        chmodSync(shim, 0o755);
+    }
+    const env = { PATH: `${bin}:${process.env.PATH}` };
+    const transcript = turkishTranscript();
+
+    expect(runHook(payload(transcript, { last_assistant_message: TURKISH_REPLY }), env)).toEqual(SILENT);
+    expect(existsSync(log)).toBe(false);
+
+    blockContext(runHook(payload(transcript), env).stdout);
+    expect(existsSync(log)).toBe(true);
+});
+
 test("a short Turkish lead sentence over a long English fenced block is silent", () => {
     const code = "def slugify(value):\n    return re.sub(r'[^a-z0-9]+', '-', value.lower()).strip('-')\n".repeat(6);
     const reply = `Fonksiyonu ekledim, işte kod:\n\n\`\`\`python\n${code}\`\`\`\n`;

@@ -129,7 +129,9 @@ hook_copy_in_context() {
 # hook copy still in context keeps the hook silent; the wrapper variable is not consulted. With
 # no snapshot to read, fall through to the wrapper check.
 if [ "$source_kind" != "startup" ] && [ -n "$transcript" ]; then
-    snapshot="$(grep -aF '"prompt_snapshot"' "$transcript" 2>/dev/null | tail -n 1)"
+    # perl, because BSD grep needs about 3 s for this over a 64 MB transcript and perl 0.15 s.
+    snapshot="$(perl -ne '$last = $_ if index($_, q("prompt_snapshot")) >= 0; END { print $last // "" }' \
+        "$transcript" 2>/dev/null)"
     case "$snapshot" in
         *'# Working rules (ac plugin)'*) exit 0 ;;
     esac
