@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.55.0] - 2026-12-22
+
 ### Added
 
 - `/ac:memory` audits one project's auto-memory: it merges duplicates, corrects or deletes outdated notes, and moves unfinished work out of the durable notes. A script picks the notes worth reading, a long list goes to `ac:explore` in shares, and merges, deletions and corrections are applied only after you approve them, with a backup taken first. `--dry-run` only lists the proposals.
