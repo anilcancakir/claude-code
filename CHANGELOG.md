@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `/ac:memory` audits one project's auto-memory: it merges duplicates, corrects or deletes outdated notes, and moves unfinished work out of the durable notes. A script picks the notes worth reading, a long list goes to `ac:explore` in shares, and merges, deletions and corrections are applied only after you approve them, with a backup taken first. `--dry-run` only lists the proposals.
+- `ac memory scan|backup|fix-index|mark`, the part of the audit that needs no model. `scan` flags likely duplicates, paths git deleted, finished or open work, long and unopened notes, and skips what an earlier audit settled.
+- Work notes: unfinished work is kept in `work/<topic>.md` beside `memory/`. A session start lists them in one line each, the session that wrote one gets it back after a compaction, and a note drops off the list after 14 days without an update; nothing deletes it silently. `AC_WORK_NOTES=0` turns the list off. Claude Code treats the directory as protected, so outside `bypassPermissions` it can ask before a write.
+- A reminder, shown to you and not to the model, when 20 or more notes changed and the last audit is over 30 days old. `AC_MEMORY_REMINDER=0` turns it off.
+
+### Changed
+
+- `/ac:init-project` no longer audits auto-memory; `/ac:memory` does.
+
 ## [0.54.0] - 2026-12-22
 
 ### Changed

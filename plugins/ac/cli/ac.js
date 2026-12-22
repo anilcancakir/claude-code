@@ -19318,16 +19318,16 @@ var init_review_hub = __esm(() => {
 });
 
 // src/review-pdf.ts
-import { readFileSync as readFileSync10, statSync as statSync7 } from "node:fs";
+import { readFileSync as readFileSync11, statSync as statSync9 } from "node:fs";
 import { inflateSync } from "node:zlib";
 function pdfPages(file) {
-  const stats = statSync7(file);
+  const stats = statSync9(file);
   const stamp = `${stats.mtimeMs}:${stats.size}`;
   const known = counted.get(file);
   if (known?.stamp === stamp) {
     return known.pages;
   }
-  const pages = stats.size > MAX_SCANNED_BYTES ? undefined : pdfPageCount(readFileSync10(file));
+  const pages = stats.size > MAX_SCANNED_BYTES ? undefined : pdfPageCount(readFileSync11(file));
   counted.set(file, { stamp, pages });
   return pages;
 }
@@ -25342,11 +25342,11 @@ var init_review_ui = __esm(() => {
 });
 
 // src/review-server.ts
-import { createReadStream, readFileSync as readFileSync11, realpathSync as realpathSync4, statSync as statSync8, writeFileSync as writeFileSync4 } from "node:fs";
+import { createReadStream, readFileSync as readFileSync12, realpathSync as realpathSync4, statSync as statSync10, writeFileSync as writeFileSync5 } from "node:fs";
 import { createServer } from "node:http";
-import { basename as basename8, extname as extname2, join as join18, relative as relative6, resolve as resolve4, sep as sep2 } from "node:path";
+import { basename as basename9, extname as extname2, join as join20, relative as relative6, resolve as resolve6, sep as sep2 } from "node:path";
 async function startReviewServer(opts) {
-  const root = resolve4(opts.root);
+  const root = resolve6(opts.root);
   const store = new ReviewStore(root);
   store.read();
   const context = {
@@ -25367,7 +25367,7 @@ async function startReviewServer(opts) {
     root,
     startedAt: store.timestamp()
   };
-  writeFileSync4(infoPath, JSON.stringify(info, null, 2) + `
+  writeFileSync5(infoPath, JSON.stringify(info, null, 2) + `
 `, "utf8");
   return {
     url,
@@ -25384,7 +25384,7 @@ async function startReviewServer(opts) {
 function readServerInfo(root) {
   let raw;
   try {
-    raw = readFileSync11(serverInfoPath(resolve4(root)), "utf8");
+    raw = readFileSync12(serverInfoPath(resolve6(root)), "utf8");
   } catch (error) {
     if (isErrno2(error, "ENOENT")) {
       return;
@@ -25395,7 +25395,7 @@ function readServerInfo(root) {
   return isAlive(info.pid) ? info : undefined;
 }
 function serverInfoPath(root) {
-  return join18(new ReviewStore(root).dir, "server.json");
+  return join20(new ReviewStore(root).dir, "server.json");
 }
 async function bind(server, port) {
   if (port !== undefined) {
@@ -25502,12 +25502,12 @@ function hubState(context) {
       decisions: hub.decisions.map(withPages)
     },
     draft: store.readDraft(),
-    root: basename8(store.root)
+    root: basename9(store.root)
   };
 }
 function revision(store) {
   return [store.hubPath, store.eventsPath, store.draftPath].map((path) => {
-    const stats = statSync8(path, { throwIfNoEntry: false });
+    const stats = statSync10(path, { throwIfNoEntry: false });
     return stats === undefined ? "0" : `${Math.trunc(stats.mtimeMs).toString(36)}.${stats.size.toString(36)}`;
   }).join("-");
 }
@@ -25547,7 +25547,7 @@ function pdfPagesOf(context, artifact) {
   }
   let file;
   try {
-    file = realFile(context.realRoot, join18(context.realRoot, ...artifact.src.split("/")));
+    file = realFile(context.realRoot, join20(context.realRoot, ...artifact.src.split("/")));
   } catch (error) {
     if (error instanceof HttpError) {
       return;
@@ -25625,8 +25625,8 @@ function serveFile(context, encoded, request, response) {
   if (isRefusedPath(segments)) {
     throw new HttpError(404, "not found");
   }
-  const file = realFile(context.realRoot, join18(context.realRoot, ...segments));
-  const size = statSync8(file).size;
+  const file = realFile(context.realRoot, join20(context.realRoot, ...segments));
+  const size = statSync10(file).size;
   const range = parseRange(request.headers.range, size);
   if (range === "unsatisfiable") {
     response.writeHead(416, { "Content-Range": `bytes */${size}` });
@@ -25663,7 +25663,7 @@ function realFile(realRoot, path) {
     throw error;
   }
   const inside = real.startsWith(realRoot + sep2) && !isRefusedPath(relative6(realRoot, real).split(sep2));
-  if (!inside || !statSync8(real).isFile()) {
+  if (!inside || !statSync10(real).isFile()) {
     throw new HttpError(404, "not found");
   }
   return real;
@@ -25773,20 +25773,20 @@ var init_review_server = __esm(() => {
 // src/review-export.ts
 import {
   copyFileSync,
-  mkdirSync as mkdirSync7,
-  readdirSync as readdirSync7,
-  readFileSync as readFileSync12,
+  mkdirSync as mkdirSync8,
+  readdirSync as readdirSync8,
+  readFileSync as readFileSync13,
   realpathSync as realpathSync5,
   rmdirSync as rmdirSync2,
   rmSync as rmSync3,
-  statSync as statSync9,
-  writeFileSync as writeFileSync5
+  statSync as statSync11,
+  writeFileSync as writeFileSync6
 } from "node:fs";
-import { basename as basename9, dirname as dirname6, join as join19, posix, relative as relative7, resolve as resolve5, sep as sep3 } from "node:path";
+import { basename as basename10, dirname as dirname7, join as join21, posix, relative as relative7, resolve as resolve7, sep as sep3 } from "node:path";
 function exportReview(store, out, opts) {
   const hub = store.read();
   const realRoot = realpathSync5(store.root);
-  const realOut = realTarget(resolve5(out));
+  const realOut = realTarget(resolve7(out));
   assertOutLocation(realRoot, realOut, out);
   const shown = filterHub(hub, opts.statuses ?? ITEM_STATUSES.filter((status) => status !== "archived"));
   const collection = {
@@ -25806,13 +25806,13 @@ function exportReview(store, out, opts) {
     }
   }
   const exportedAt = store.timestamp();
-  const data = JSON.stringify({ hub: shown, root: basename9(realRoot), exportedAt, texts }).replace(/<\/script/gi, "<\\/script").replace(/\u2028/g, "\\u2028").replace(/\u2029/g, "\\u2029");
+  const data = JSON.stringify({ hub: shown, root: basename10(realRoot), exportedAt, texts }).replace(/<\/script/gi, "<\\/script").replace(/\u2028/g, "\\u2028").replace(/\u2029/g, "\\u2029");
   const { mark } = prepareOut(realOut, out, opts.force === true);
   let bytes = 0;
   const written = [];
   const write = (path, content) => {
-    mkdirSync7(dirname6(join19(realOut, path)), { recursive: true });
-    writeFileSync5(join19(realOut, path), content, "utf8");
+    mkdirSync8(dirname7(join21(realOut, path)), { recursive: true });
+    writeFileSync6(join21(realOut, path), content, "utf8");
     bytes += Buffer.byteLength(content);
     written.push(path);
   };
@@ -25823,10 +25823,10 @@ function exportReview(store, out, opts) {
 `);
   write(".nojekyll", "");
   for (const [path, real] of collection.files) {
-    const target = join19(realOut, "files", ...path.split("/"));
-    mkdirSync7(dirname6(target), { recursive: true });
+    const target = join21(realOut, "files", ...path.split("/"));
+    mkdirSync8(dirname7(target), { recursive: true });
     copyFileSync(real, target);
-    bytes += statSync9(target).size;
+    bytes += statSync11(target).size;
     written.push(`files/${path}`);
   }
   if (mark) {
@@ -25873,10 +25873,10 @@ function collectArtifact(collection, from, artifact, texts) {
   }
   switch (kind) {
     case "html":
-      collectHtml(collection, src, readFileSync12(real, "utf8"));
+      collectHtml(collection, src, readFileSync13(real, "utf8"));
       return;
     case "markdown": {
-      const content = readFileSync12(real, "utf8");
+      const content = readFileSync13(real, "utf8");
       texts[src] = content;
       for (const ref of matches2(content, MARKDOWN_IMAGE, MARKDOWN_IMG_TAG)) {
         includeReference(collection, src, ref);
@@ -25884,7 +25884,7 @@ function collectArtifact(collection, from, artifact, texts) {
       return;
     }
     case "text":
-      texts[src] = readFileSync12(real, "utf8");
+      texts[src] = readFileSync13(real, "utf8");
       return;
     case "image":
     case "video":
@@ -25902,7 +25902,7 @@ function collectHtml(collection, from, html) {
   for (const ref of refs) {
     const resolved = includeReference(collection, from, ref);
     if (resolved !== undefined && resolved.path.toLowerCase().endsWith(".css")) {
-      for (const cssRef of cssReferences(readFileSync12(resolved.real, "utf8"))) {
+      for (const cssRef of cssReferences(readFileSync13(resolved.real, "utf8"))) {
         includeReference(collection, resolved.path, cssRef);
       }
     }
@@ -25961,7 +25961,7 @@ function include(collection, from, ref, path) {
   }
   let real;
   try {
-    real = realpathSync5(join19(collection.realRoot, ...segments));
+    real = realpathSync5(join21(collection.realRoot, ...segments));
   } catch (error) {
     if (isErrno2(error, "ENOENT") || isErrno2(error, "ENOTDIR")) {
       return skip("missing");
@@ -25977,7 +25977,7 @@ function include(collection, from, ref, path) {
   if (real === collection.realOut || real.startsWith(collection.realOut + sep3)) {
     return skip("inside the export");
   }
-  if (!statSync9(real).isFile()) {
+  if (!statSync11(real).isFile()) {
     return skip("not a file");
   }
   collection.files.set(path, real);
@@ -25988,35 +25988,35 @@ function realTarget(path) {
   let current = path;
   for (;; ) {
     try {
-      return join19(realpathSync5(current), ...missing);
+      return join21(realpathSync5(current), ...missing);
     } catch (error) {
       if (!isErrno2(error, "ENOENT")) {
         throw error;
       }
     }
-    missing.unshift(basename9(current));
-    current = dirname6(current);
+    missing.unshift(basename10(current));
+    current = dirname7(current);
   }
 }
 function assertOutLocation(realRoot, realOut, out) {
   if (realRoot === realOut || realRoot.startsWith(realOut + sep3)) {
     throw new ReviewError(`${out} is the project root or contains it; export into a folder of its own`);
   }
-  const reviewDir = join19(realRoot, ".ac", "review");
+  const reviewDir = join21(realRoot, ".ac", "review");
   if (realOut === reviewDir || realOut.startsWith(reviewDir + sep3)) {
     throw new ReviewError(`${out} is inside ${reviewDir}; export somewhere else`);
   }
 }
 function prepareOut(realOut, out, force) {
-  const stat = statSync9(realOut, { throwIfNoEntry: false });
+  const stat = statSync11(realOut, { throwIfNoEntry: false });
   if (stat === undefined) {
-    mkdirSync7(realOut, { recursive: true });
+    mkdirSync8(realOut, { recursive: true });
     return { mark: true };
   }
   if (!stat.isDirectory()) {
     throw new ReviewError(`${out} is not a folder`);
   }
-  const entries = readdirSync7(realOut);
+  const entries = readdirSync8(realOut);
   if (entries.length === 0) {
     return { mark: true };
   }
@@ -26030,21 +26030,21 @@ function prepareOut(realOut, out, force) {
   return { mark: false };
 }
 function removeEarlierExport(realOut) {
-  const listed = readFileSync12(join19(realOut, EXPORT_MARKER), "utf8").split(`
+  const listed = readFileSync13(join21(realOut, EXPORT_MARKER), "utf8").split(`
 `).slice(1).filter((line) => line !== "");
   const inside = (path) => path.startsWith(realOut + sep3);
   for (const path of [...listed, EXPORT_MARKER]) {
-    const target = resolve5(realOut, path);
-    if (inside(target) && statSync9(target, { throwIfNoEntry: false })?.isFile() === true) {
+    const target = resolve7(realOut, path);
+    if (inside(target) && statSync11(target, { throwIfNoEntry: false })?.isFile() === true) {
       rmSync3(target);
     }
   }
   for (const path of listed) {
-    for (let folder = dirname6(resolve5(realOut, path));inside(folder); folder = dirname6(folder)) {
-      if (statSync9(folder, { throwIfNoEntry: false }) === undefined) {
+    for (let folder = dirname7(resolve7(realOut, path));inside(folder); folder = dirname7(folder)) {
+      if (statSync11(folder, { throwIfNoEntry: false }) === undefined) {
         continue;
       }
-      if (readdirSync7(folder).length > 0) {
+      if (readdirSync8(folder).length > 0) {
         break;
       }
       rmdirSync2(folder);
@@ -26199,7 +26199,7 @@ __export(exports_esm2, {
 
 // src/index.ts
 import { execFileSync as execFileSync2 } from "node:child_process";
-import { resolve as resolve10 } from "node:path";
+import { resolve as resolve12 } from "node:path";
 
 // node_modules/commander/index.js
 var { Argument } = require_argument();
@@ -52552,13 +52552,687 @@ function print(text) {
 `);
 }
 
+// src/memory-cli.ts
+import { statSync as statSync8 } from "node:fs";
+import { join as join19, resolve as resolve5 } from "node:path";
+
+// src/memory-audit.ts
+import { spawnSync as spawnSync3 } from "node:child_process";
+import { createHash as createHash4 } from "node:crypto";
+import {
+  cpSync,
+  existsSync as existsSync9,
+  mkdirSync as mkdirSync7,
+  readdirSync as readdirSync7,
+  readFileSync as readFileSync10,
+  statSync as statSync7,
+  writeFileSync as writeFileSync4
+} from "node:fs";
+import { homedir as homedir8 } from "node:os";
+import { basename as basename8, dirname as dirname6, isAbsolute as isAbsolute2, join as join18, resolve as resolve4 } from "node:path";
+var DAY_MS2 = 86400000;
+var INDEX_FILE = "MEMORY.md";
+var UNSORTED_FILE = "_index-unsorted.md";
+var UNSORTED_HEADER = `---
+name: index-unsorted
+description: "Notes not yet filed under a theme"
+metadata:
+` + `  type: reference
+---
+
+`;
+var UNSORTED_POINTER = `- [Unsorted](${UNSORTED_FILE}) - Notes not yet filed under a theme`;
+var STATE_FILE = "memory-audit.json";
+var INDEX_MAX_LINES = 72;
+var INDEX_MAX_BYTES = 9216;
+var DUP_THRESHOLD = 0.3;
+var DESCRIPTION_CHARS = 100;
+var GONE_SHOWN = 2;
+var STALE_DONE_DAYS = 30;
+var COLD_DAYS = 60;
+var OPENED_WINDOW_DAYS = 30;
+var WORK_EXPIRY_DAYS = 14;
+var LONG_LINES = 40;
+var LONG_BYTES = 3072;
+var PREFERENCE_TYPES = new Set(["user", "feedback"]);
+var FINISHED_WORD = /\b(?:shipped|merged|fixed|landed|completed|superseded|resolved|abandoned)\b/i;
+var OPEN_WORD = new RegExp("\\b(?:todos?|pending|in\\s+progress|next\\s+steps?|deferred|follow-ups?|not\\s+yet|unverified|" + "open\\s+items?)\\b", "i");
+var MARKDOWN_LINK = /\]\((?:<([^>\n]+?\.md)>|([^)\n]+?\.md)(?:#[^)\n]*)?)\)/g;
+var BACKTICKED = /`([^`\n]+)`/g;
+var LINE_SUFFIX = /:\d+(?:-\d+)?$/;
+var NOT_A_PATH = /[\s*?[\]{}<$]|:\/\/|^package:/;
+var FILE_EXTENSION = /\.[A-Za-z][A-Za-z0-9]*$/;
+var OPENED_NOTE = /\/memory\/([^/\s"'`;|&()<>]+\.md)/g;
+var WORD = /[\p{L}\p{N}]+/gu;
+function projectKey(dir) {
+  const absolute = resolve4(dir);
+  return projectRoot(absolute).replace(/[^A-Za-z0-9]/g, "-");
+}
+function projectRoot(dir) {
+  const commonDir = git2(dir, ["rev-parse", "--path-format=absolute", "--git-common-dir"])?.trim();
+  if (commonDir === undefined) {
+    return dir;
+  }
+  if (commonDir.endsWith("/.git")) {
+    return commonDir.slice(0, -"/.git".length);
+  }
+  return git2(dir, ["rev-parse", "--show-toplevel"])?.trim() ?? dir;
+}
+function partOf(flagged, part, parts) {
+  const byFile = new Map(flagged.map((note) => [note.file, note]));
+  const size = Math.ceil(flagged.length / parts);
+  const shares = [[]];
+  const placed = new Set;
+  for (const first of flagged) {
+    if (shares.at(-1).length >= size) {
+      shares.push([]);
+    }
+    const queue = [first];
+    for (let note = queue.shift();note !== undefined; note = queue.shift()) {
+      if (placed.has(note.file)) {
+        continue;
+      }
+      placed.add(note.file);
+      shares.at(-1).push(note);
+      const partners = note.signals.filter((signal) => signal.startsWith("dup:")).map((signal) => signal.slice(4));
+      queue.push(...partners.flatMap((file) => byFile.get(file) ?? []));
+    }
+  }
+  return shares[part - 1] ?? [];
+}
+function scanMemory(options) {
+  const memoryDir = resolve4(options.memoryDir);
+  const projectDir = resolve4(options.projectDir);
+  const audit = collectAudit(memoryDir, projectDir, options.now);
+  const state = readState(memoryDir);
+  const changed = new Set(audit.notes.filter((note) => state?.notes[note.file]?.sha !== note.sha).map((note) => note.file));
+  const isSettled = (note, signals) => {
+    const recorded = state?.notes[note.file]?.signals ?? [];
+    return !changed.has(note.file) && signals.every((signal) => signal === "orphan" || recorded.includes(signal) && !(signal.startsWith("dup:") && changed.has(signal.slice(4))));
+  };
+  const flagged = audit.notes.flatMap((note) => {
+    const signals = audit.signals.get(note.file) ?? [];
+    if (signals.length === 0 || !options.all && isSettled(note, signals)) {
+      return [];
+    }
+    return [{
+      file: note.file,
+      type: note.type,
+      ageDays: ageInDays(note.modifiedMs, options.now),
+      opened: audit.opened.get(note.file) ?? 0,
+      signals,
+      description: note.description
+    }];
+  });
+  const kinds = (note) => new Set(note.signals.map((signal) => signal.split(":")[0])).size;
+  flagged.sort((a, b) => kinds(b) - kinds(a) || b.ageDays - a.ageDays || a.file.localeCompare(b.file));
+  return {
+    memoryDir,
+    projectDir,
+    notes: audit.notes.length,
+    changed: changed.size,
+    orphans: [...audit.signals.values()].filter((signals) => signals.includes("orphan")).length,
+    auditedAt: state?.audited_at,
+    deadPointers: deadPointers(memoryDir, audit.indexes),
+    flagged,
+    expiredWork: expiredWorkNotes(join18(dirname6(memoryDir), "work"), options.now)
+  };
+}
+function formatScan(report, limit) {
+  return [
+    `notes ${report.notes}, changed ${report.changed}, flagged ${report.flagged.length}, ` + `orphans ${report.orphans}, last audit ${report.auditedAt?.slice(0, 10) ?? "never"}`,
+    ...scanBody(report, limit)
+  ].join(`
+`);
+}
+function formatPart(report, part, parts) {
+  const flagged = partOf(report.flagged, part, parts);
+  return [
+    `share ${part} of ${parts}: ${flagged.length} notes, all listed here`,
+    ...scanBody({ ...report, flagged, deadPointers: [], expiredWork: [] }, flagged.length)
+  ].join(`
+`);
+}
+function scanBody(report, limit) {
+  const lines = [
+    `memory ${report.memoryDir}`,
+    `project ${report.projectDir}`
+  ];
+  if (report.deadPointers.length > 0) {
+    lines.push(`dead pointers: ${report.deadPointers.join(", ")}`);
+  }
+  for (const note of report.flagged.slice(0, limit)) {
+    lines.push(`${note.file} | ${note.type} | ${note.ageDays}d | opened ${note.opened} | ${formatSignals(note.signals)} | ` + cut(note.description));
+  }
+  if (report.flagged.length > limit) {
+    lines.push(`+${report.flagged.length - limit} more (raise --limit)`);
+  }
+  if (report.expiredWork.length > 0) {
+    lines.push("work:");
+    for (const work of report.expiredWork) {
+      lines.push(`${work.file} | ${work.ageDays}d | ${cut(work.description)}`);
+    }
+  }
+  return lines;
+}
+function markAudited(options) {
+  const memoryDir = resolve4(options.memoryDir);
+  const except = new Set(options.except);
+  const audit = collectAudit(memoryDir, resolve4(options.projectDir), options.now);
+  const files = new Set(audit.notes.map((note) => note.file));
+  const unknown = [...except].filter((file) => !files.has(file));
+  if (unknown.length > 0) {
+    throw new Error(`no such note: ${unknown.join(", ")}`);
+  }
+  const judged = audit.notes.filter((note) => !except.has(note.file));
+  const state = {
+    audited_at: options.now.toISOString(),
+    notes: Object.fromEntries(judged.map((note) => [note.file, { sha: note.sha, signals: audit.signals.get(note.file) ?? [] }]))
+  };
+  writeFileSync4(join18(dirname6(memoryDir), STATE_FILE), `${JSON.stringify(state, null, 2)}
+`);
+  return judged.length;
+}
+function fixIndex(memoryDir) {
+  const before = readIndexes(memoryDir);
+  const after = new Map;
+  const removed = [];
+  const added = [];
+  for (const [index, content] of before) {
+    const kept = content.split(`
+`).filter((line) => {
+      const targets = linkTargets(line);
+      const linksElsewhere = line.replace(MARKDOWN_LINK, (link) => link.includes("://") ? link : "").includes("](");
+      const dead = targets.length > 0 && !linksElsewhere && targets.every((target) => !targetExists(memoryDir, target));
+      if (dead) {
+        removed.push({ index, line });
+      }
+      return !dead;
+    });
+    after.set(index, kept.join(`
+`));
+  }
+  const orphans = findOrphans(readNotes(memoryDir), after);
+  if (orphans.length > 0) {
+    const lines = orphans.map((note) => {
+      const description = note.description === "" ? "" : ` - ${cut(note.description)}`;
+      const target = /[()]/.test(note.file) ? `<${note.file}>` : note.file;
+      return `- [${note.name}](${target})${description}`;
+    });
+    const main = after.get(INDEX_FILE) ?? "";
+    const candidate = appendLines(main, lines);
+    if (fitsIndexLimits(candidate)) {
+      after.set(INDEX_FILE, candidate);
+      added.push(...lines.map((line) => ({ index: INDEX_FILE, line })));
+    } else {
+      after.set(UNSORTED_FILE, appendLines(after.get(UNSORTED_FILE) ?? UNSORTED_HEADER, lines));
+      added.push(...lines.map((line) => ({ index: UNSORTED_FILE, line })));
+      if (!linkTargets(main).includes(UNSORTED_FILE)) {
+        after.set(INDEX_FILE, appendLines(main, [UNSORTED_POINTER]));
+        added.push({ index: INDEX_FILE, line: UNSORTED_POINTER });
+      }
+    }
+  }
+  for (const [index, content] of after) {
+    if (content !== before.get(index)) {
+      writeFileSync4(join18(memoryDir, index), content);
+    }
+  }
+  return { removed, added };
+}
+function backupMemory(memoryDir, now) {
+  const source = resolve4(memoryDir);
+  const backups = join18(dirname6(source), "memory-backups");
+  mkdirSync7(backups, { recursive: true });
+  const created = createUnique(backups, now.toISOString().replace(/[-:.]/g, ""));
+  const options = { recursive: true, preserveTimestamps: true, dereference: true };
+  cpSync(source, join18(created, "memory"), options);
+  const work = join18(dirname6(source), "work");
+  if (existsSync9(work)) {
+    cpSync(work, join18(created, "work"), options);
+  }
+  return created;
+}
+function createUnique(parent, stamp) {
+  for (let attempt = 1;; attempt++) {
+    const path = join18(parent, attempt === 1 ? stamp : `${stamp}-${attempt}`);
+    try {
+      mkdirSync7(path);
+      return path;
+    } catch (error) {
+      if (error.code !== "EEXIST") {
+        throw error;
+      }
+    }
+  }
+}
+function git2(dir, args) {
+  if (!statSync7(dir, { throwIfNoEntry: false })?.isDirectory()) {
+    return;
+  }
+  const result = spawnSync3("git", ["-C", dir, ...args], {
+    encoding: "utf8",
+    env: { ...process.env, LC_ALL: "C" },
+    maxBuffer: 256 * 1024 * 1024
+  });
+  if (result.error !== undefined) {
+    throw result.error;
+  }
+  if (result.status === 0) {
+    return result.stdout;
+  }
+  if (result.stderr.includes("not a git repository")) {
+    return;
+  }
+  throw new Error(`git ${args[0]} failed in ${dir}: ${result.stderr.trim()}`);
+}
+function collectAudit(memoryDir, projectDir, now) {
+  const notes = readNotes(memoryDir);
+  const indexes = readIndexes(memoryDir);
+  const opened = countOpened(dirname6(memoryDir), now);
+  const orphans = new Set(findOrphans(notes, indexes).map((note) => note.file));
+  const duplicates = findDuplicates(notes);
+  const exists = pathChecker(projectDir);
+  const signals = new Map(notes.map((note) => {
+    const preference = PREFERENCE_TYPES.has(note.type);
+    const age = ageInDays(note.modifiedMs, now);
+    const found = [];
+    if (orphans.has(note.file)) {
+      found.push("orphan");
+    }
+    found.push(...(duplicates.get(note.file) ?? []).map((other) => `dup:${other}`));
+    if (!preference) {
+      found.push(...namedPaths(note.body).filter((path) => !exists(path)).map((path) => `gone:${path}`));
+    }
+    const open = note.type === "project" && OPEN_WORD.test(note.body);
+    if (note.type === "project" && age > STALE_DONE_DAYS && !open && FINISHED_WORD.test(note.body)) {
+      found.push("done");
+    }
+    if (open) {
+      found.push("open");
+    }
+    if (!preference && age > COLD_DAYS && !opened.has(note.file)) {
+      found.push("cold");
+    }
+    if (opened.has(note.file) && isLong(note.content)) {
+      found.push("long");
+    }
+    return [note.file, found];
+  }));
+  return { notes, indexes, signals, opened };
+}
+function ageInDays(modifiedMs, now) {
+  return Math.floor((now.getTime() - modifiedMs) / DAY_MS2);
+}
+function isLong(content) {
+  return content.replace(/\n$/, "").split(`
+`).length > LONG_LINES || Buffer.byteLength(content) > LONG_BYTES;
+}
+function markdownFiles(dir) {
+  if (!existsSync9(dir)) {
+    return [];
+  }
+  return readdirSync7(dir, { withFileTypes: true }).filter((entry) => entry.isFile() && entry.name.endsWith(".md")).map((entry) => entry.name).sort();
+}
+function isIndexFile(file) {
+  return file === INDEX_FILE || file.startsWith("_index-");
+}
+function readIndexes(memoryDir) {
+  return new Map(markdownFiles(memoryDir).filter(isIndexFile).map((file) => [file, readFileSync10(join18(memoryDir, file), "utf8")]));
+}
+function readNotes(memoryDir) {
+  return markdownFiles(memoryDir).filter((file) => !isIndexFile(file)).map((file) => readNote(join18(memoryDir, file)));
+}
+function readNote(path) {
+  const file = basename8(path);
+  const content = readFileSync10(path, "utf8");
+  const split = splitFrontmatter(content);
+  const fields = frontmatterFields(split?.frontmatter ?? "");
+  const modified = Date.parse(fields.get("modified") ?? "");
+  return {
+    file,
+    name: fields.get("name") || file.slice(0, -".md".length),
+    description: fields.get("description") ?? "",
+    type: fields.get("type") || "unknown",
+    body: split?.body ?? content,
+    content,
+    sha: createHash4("sha256").update(content).digest("hex"),
+    modifiedMs: Number.isNaN(modified) ? statSync7(path).mtimeMs : modified
+  };
+}
+function frontmatterFields(frontmatter) {
+  const top = new Map;
+  const nested = new Map;
+  let inMetadata = false;
+  for (const line of frontmatter.split(/\r?\n/)) {
+    if (/^\S/.test(line)) {
+      inMetadata = /^metadata:\s*$/.test(line);
+    }
+    const match = /^(\s*)(name|description|type|modified):\s*(.*)$/.exec(line);
+    if (match === null) {
+      continue;
+    }
+    const [, indent = "", key = "", value = ""] = match;
+    if (indent === "") {
+      top.set(key, unquote2(value));
+    } else if (inMetadata) {
+      nested.set(key, unquote2(value));
+    }
+  }
+  return new Map([...nested, ...top]);
+}
+function unquote2(value) {
+  const text = value.trim();
+  if (text.length > 1 && text.startsWith('"') && text.endsWith('"')) {
+    return text.slice(1, -1).replace(/\\(["\\])/g, "$1");
+  }
+  if (text.length > 1 && text.startsWith("'") && text.endsWith("'")) {
+    return text.slice(1, -1).replace(/''/g, "'");
+  }
+  return text;
+}
+function linkTargets(text) {
+  const targets = [...text.matchAll(MARKDOWN_LINK)].map((match) => (match[1] ?? match[2]).replace(/^\.\//, "")).filter((target) => !target.includes("://"));
+  return [...new Set(targets)];
+}
+function expandHome(path) {
+  return path.startsWith("~/") ? join18(homedir8(), path.slice(2)) : path;
+}
+function targetExists(memoryDir, target) {
+  return existsSync9(resolve4(memoryDir, expandHome(target)));
+}
+function findOrphans(notes, indexes) {
+  const unreached = new Map(notes.map((note) => [note.file, note]));
+  const queue = [...indexes.values()].flatMap(linkTargets);
+  for (let target = queue.shift();target !== undefined; target = queue.shift()) {
+    const note = unreached.get(target);
+    if (note !== undefined) {
+      unreached.delete(target);
+      queue.push(...linkTargets(note.body));
+    }
+  }
+  return [...unreached.values()];
+}
+function deadPointers(memoryDir, indexes) {
+  return [...indexes].flatMap(([index, content]) => linkTargets(content).filter((target) => !targetExists(memoryDir, target)).map((target) => `${index} -> ${target}`));
+}
+function namedPaths(body) {
+  const paths = [...body.matchAll(BACKTICKED)].map((match) => match[1].replace(LINE_SUFFIX, "")).filter((token) => token.includes("/") && !NOT_A_PATH.test(token)).filter((token) => FILE_EXTENSION.test(token.slice(token.lastIndexOf("/") + 1)));
+  return [...new Set(paths)];
+}
+function pathChecker(projectDir) {
+  const tracked = pathTails(git2(projectDir, ["ls-files", "-z", "--full-name", "--", ":/"]));
+  const deleted = pathTails(git2(projectDir, ["log", "--all", "--diff-filter=D", "--no-renames", "--name-only", "--format=", "-z"]));
+  return (path) => {
+    const expanded = expandHome(path);
+    if (isAbsolute2(expanded)) {
+      const local = isInside(homedir8(), expanded) || isInside(projectDir, expanded);
+      return !local || existsSync9(expanded);
+    }
+    const relativePath = path.replace(/^\.\//, "");
+    return !deleted.has(relativePath) || tracked.has(relativePath) || existsSync9(join18(projectDir, path));
+  };
+}
+function pathTails(output) {
+  const tails = new Set;
+  for (const file of (output ?? "").split("\x00").filter((entry) => entry !== "")) {
+    const parts = file.split("/");
+    for (let start = 0;start < parts.length; start++) {
+      tails.add(parts.slice(start).join("/"));
+    }
+  }
+  return tails;
+}
+function findDuplicates(notes) {
+  const counts = notes.map((note) => {
+    const terms = new Map;
+    for (const [word] of `${note.name} ${note.description} ${note.body}`.toLowerCase().matchAll(WORD)) {
+      terms.set(word, (terms.get(word) ?? 0) + 1);
+    }
+    return terms;
+  });
+  const documentFrequency = new Map;
+  for (const terms of counts) {
+    for (const term of terms.keys()) {
+      documentFrequency.set(term, (documentFrequency.get(term) ?? 0) + 1);
+    }
+  }
+  const vectors = counts.map((terms) => {
+    const weights = new Map;
+    for (const [term, count] of terms) {
+      const idf = Math.log(notes.length / (documentFrequency.get(term) ?? 1));
+      weights.set(term, (1 + Math.log(count)) * idf);
+    }
+    const length = Math.hypot(...weights.values());
+    return { weights, length };
+  });
+  const duplicates = new Map;
+  for (let first = 0;first < notes.length; first++) {
+    for (let second = first + 1;second < notes.length; second++) {
+      if (cosine(vectors[first], vectors[second]) < DUP_THRESHOLD) {
+        continue;
+      }
+      const a = notes[first];
+      const b = notes[second];
+      const [older, newer] = a.modifiedMs <= b.modifiedMs ? [a, b] : [b, a];
+      duplicates.set(older.file, [...duplicates.get(older.file) ?? [], newer.file]);
+    }
+  }
+  return duplicates;
+}
+function cosine(a, b) {
+  if (a.length === 0 || b.length === 0) {
+    return 0;
+  }
+  const [small, large] = a.weights.size <= b.weights.size ? [a, b] : [b, a];
+  let dot = 0;
+  for (const [term, weight] of small.weights) {
+    dot += weight * (large.weights.get(term) ?? 0);
+  }
+  return dot / (a.length * b.length);
+}
+function countOpened(dataDir, now) {
+  const since = now.getTime() - OPENED_WINDOW_DAYS * DAY_MS2;
+  const opened = new Map;
+  const seen = new Set;
+  const worktreePrefix = `${basename8(dataDir)}--claude-worktrees-`;
+  const siblings = existsSync9(dirname6(dataDir)) ? readdirSync7(dirname6(dataDir)) : [];
+  const roots = [
+    dataDir,
+    ...siblings.filter((name) => name.startsWith(worktreePrefix)).map((name) => join18(dirname6(dataDir), name))
+  ];
+  for (const root of roots) {
+    if (!existsSync9(root)) {
+      continue;
+    }
+    for (const entry of readdirSync7(root, { recursive: true, withFileTypes: true })) {
+      const path = join18(entry.parentPath, entry.name);
+      if (!entry.isFile() || !entry.name.endsWith(".jsonl")) {
+        continue;
+      }
+      if ((statSync7(path, { throwIfNoEntry: false })?.mtimeMs ?? 0) < since) {
+        continue;
+      }
+      countTranscript(path, seen, opened);
+    }
+  }
+  return opened;
+}
+function countTranscript(path, seen, opened) {
+  const data = readFileSync10(path);
+  let at = data.indexOf("/memory/");
+  while (at !== -1) {
+    const start = data.lastIndexOf(`
+`, at) + 1;
+    const newline = data.indexOf(`
+`, at);
+    const end = newline === -1 ? data.length : newline;
+    const line = data.toString("utf8", start, end);
+    if (line.includes('"tool_use"')) {
+      for (const call of toolCalls(line)) {
+        countCall(call, seen, opened);
+      }
+    }
+    at = data.indexOf("/memory/", end);
+  }
+}
+function toolCalls(line) {
+  let parsed;
+  try {
+    parsed = JSON.parse(line);
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) {
+      throw error;
+    }
+    return [];
+  }
+  const content = isRecord3(parsed) && isRecord3(parsed["message"]) ? parsed["message"]["content"] : undefined;
+  return Array.isArray(content) ? content : [];
+}
+function countCall(block, seen, opened) {
+  if (!isRecord3(block) || block["type"] !== "tool_use" || !isRecord3(block["input"])) {
+    return;
+  }
+  const target = block["name"] === "Read" ? block["input"]["file_path"] : block["name"] === "Bash" ? block["input"]["command"] : undefined;
+  const id = block["id"];
+  if (typeof target !== "string" || typeof id !== "string" || seen.has(id)) {
+    return;
+  }
+  seen.add(id);
+  for (const file of new Set([...target.matchAll(OPENED_NOTE)].map((match) => match[1]))) {
+    opened.set(file, (opened.get(file) ?? 0) + 1);
+  }
+}
+function isRecord3(value) {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+function readState(memoryDir) {
+  const text = readTextIfPresent(join18(dirname6(memoryDir), STATE_FILE));
+  if (text === undefined) {
+    return;
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(text);
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) {
+      throw error;
+    }
+    return;
+  }
+  return isAuditState(parsed) ? parsed : undefined;
+}
+function isAuditState(value) {
+  return isRecord3(value) && typeof value["audited_at"] === "string" && isRecord3(value["notes"]) && Object.values(value["notes"]).every((note) => isRecord3(note) && typeof note["sha"] === "string" && Array.isArray(note["signals"]));
+}
+function expiredWorkNotes(workDir, now) {
+  return markdownFiles(workDir).flatMap((file) => {
+    const path = join18(workDir, file);
+    const { mtimeMs } = statSync7(path);
+    if (now.getTime() - mtimeMs <= WORK_EXPIRY_DAYS * DAY_MS2) {
+      return [];
+    }
+    return [{ file, ageDays: ageInDays(mtimeMs, now), description: readNote(path).description }];
+  });
+}
+function formatSignals(signals) {
+  const gone = signals.filter((signal) => signal.startsWith("gone:"));
+  const hidden = new Set(gone.slice(GONE_SHOWN));
+  const shown = signals.filter((signal) => !hidden.has(signal));
+  if (hidden.size > 0) {
+    shown.splice(shown.indexOf(gone[GONE_SHOWN - 1]) + 1, 0, `+${hidden.size}`);
+  }
+  return shown.join(" ");
+}
+function cut(description) {
+  return Array.from(description).slice(0, DESCRIPTION_CHARS).join("");
+}
+function appendLines(content, lines) {
+  const base = content === "" || content.endsWith(`
+`) ? content : `${content}
+`;
+  return `${base}${lines.join(`
+`)}
+`;
+}
+function fitsIndexLimits(content) {
+  return content.replace(/\n$/, "").split(`
+`).length <= INDEX_MAX_LINES && Buffer.byteLength(content) <= INDEX_MAX_BYTES;
+}
+
+// src/memory-cli.ts
+var DEFAULT_LIMIT = 60;
+function registerMemoryCommands(program) {
+  const memory = program.command("memory").description("Audit one project's Claude Code auto-memory: flag, back up, repair the index, record.");
+  withLocationOptions(memory.command("scan").description("Print one line per note that needs judgement (orphan, near-duplicate, dead file path, finished or " + "open work, cold, long) and the expired work notes. Writes nothing.")).option("--all", "Include notes unchanged since the last mark.").option("--limit <n>", "Most flagged notes to print.", parseLimit, DEFAULT_LIMIT).option("--part <i/n>", "Print only share i of n of the flagged notes, all of it.", parsePart).action((opts) => {
+    run(opts, (location) => {
+      const report = scanMemory({ ...location, all: opts.all === true, now: new Date });
+      const text = opts.part === undefined ? formatScan(report, opts.limit) : formatPart(report, opts.part.index, opts.part.of);
+      process.stdout.write(`${text}
+`);
+    });
+  });
+  withLocationOptions(memory.command("backup").description("Copy the memory and work directories to a new memory-backups/<UTC stamp>/ and print it.")).action((opts) => {
+    run(opts, (location) => {
+      process.stdout.write(`${backupMemory(location.memoryDir, new Date)}
+`);
+    });
+  });
+  withLocationOptions(memory.command("fix-index").description("Remove index lines pointing at nothing and link every orphan note. Edits indexes only.")).action((opts) => {
+    run(opts, (location) => {
+      const { removed, added } = fixIndex(location.memoryDir);
+      const lines = [
+        ...removed.map((change) => `removed ${change.index}: ${change.line}`),
+        ...added.map((change) => `added ${change.index}: ${change.line}`)
+      ];
+      process.stdout.write(`${lines.length === 0 ? "nothing to change" : lines.join(`
+`)}
+`);
+    });
+  });
+  withLocationOptions(memory.command("mark").description("Record every note's content and current signals as audited, so scan skips them.")).option("--except <files...>", "Notes nobody judged, by file name; the next scan shows them again.").action((opts) => {
+    run(opts, (location) => {
+      const count = markAudited({ ...location, except: opts.except, now: new Date });
+      process.stdout.write(`marked ${count} notes as audited
+`);
+    });
+  });
+}
+function withLocationOptions(command) {
+  return command.option("--dir <path>", "Project directory.", process.cwd()).option("--memory-dir <path>", "Memory directory to use instead of the project's own.");
+}
+function parseLimit(value) {
+  if (!/^[1-9][0-9]*$/.test(value)) {
+    throw new InvalidArgumentError2("must be a positive integer");
+  }
+  return Number(value);
+}
+function parsePart(value) {
+  const [, index, of] = /^([1-9][0-9]*)\/([1-9][0-9]*)$/.exec(value) ?? [];
+  if (index === undefined || of === undefined || Number(index) > Number(of)) {
+    throw new InvalidArgumentError2("must be i/n with i from 1 to n");
+  }
+  return { index: Number(index), of: Number(of) };
+}
+function run(opts, action) {
+  const projectDir = resolve5(opts.dir);
+  const memoryDir = opts.memoryDir === undefined ? join19(resolveProjectsRoot(), projectKey(projectDir), "memory") : resolve5(opts.memoryDir);
+  if (!statSync8(memoryDir, { throwIfNoEntry: false })?.isDirectory()) {
+    process.stderr.write(`ac memory: no memory directory at ${memoryDir}
+`);
+    process.exitCode = 2;
+    return;
+  }
+  action({ memoryDir, projectDir });
+}
+
 // src/review-cli.ts
 init_review_hub();
 init_review_model();
 init_review_store();
 import { spawn as spawn3 } from "node:child_process";
-import { readFileSync as readFileSync13, statSync as statSync10 } from "node:fs";
-import { basename as basename10, isAbsolute as isAbsolute2, join as join20, relative as relative8, resolve as resolve6, sep as sep4 } from "node:path";
+import { readFileSync as readFileSync14, statSync as statSync12 } from "node:fs";
+import { basename as basename11, isAbsolute as isAbsolute3, join as join22, relative as relative8, resolve as resolve8, sep as sep4 } from "node:path";
 var DEFAULT_WATCH_INTERVAL_MS = 500;
 var DETACH_POLL_MS = 100;
 var DETACH_TIMEOUT_MS = 5000;
@@ -52574,9 +53248,9 @@ function registerReviewCommands(program) {
   const review = program.command("review").description("A project-scoped review hub in <project>/.ac/review/: present artifacts and decisions, " + "let the user answer in a browser, and tail every answer with `review watch`.");
   const sub = (spec, description) => review.command(spec).description(description).option("--dir <path>", "Project root holding .ac/review/.", process.cwd());
   sub("init", "Create .ac/review/ with an empty hub (safe to repeat).").option("--title <value>", "Hub title (defaults to the project folder name).").option("--lang <value>", `Browser language: ${LANGS.join("|")}.`, "en").action(guarded2((opts) => {
-    const root = resolve6(opts.dir);
+    const root = resolve8(opts.dir);
     const lang = parseOneOf(opts.lang, LANGS, "--lang");
-    const { store, created, gitignore } = ReviewStore.init(root, { title: opts.title ?? basename10(root), lang });
+    const { store, created, gitignore } = ReviewStore.init(root, { title: opts.title ?? basename11(root), lang });
     print2(`review hub ready: ${store.dir} (${created ? "created" : "existing"}; gitignore ${gitignore})`);
   }));
   sub("group <id>", "Add a group, or replace the one with this id.").requiredOption("--name <value>", "Group name.").option("--description <value>", "What the group holds.").action(guarded2((id, opts) => {
@@ -52734,7 +53408,7 @@ function print2(text) {
 `);
 }
 function openStore(opts) {
-  return new ReviewStore(resolve6(opts.dir));
+  return new ReviewStore(resolve8(opts.dir));
 }
 function collect(value, previous) {
   return [...previous, value];
@@ -52780,12 +53454,12 @@ function artifactInput(root, opts) {
   };
 }
 function projectFile(root, path, flag) {
-  const absolute = resolve6(root, path);
+  const absolute = resolve8(root, path);
   const inside = relative8(root, absolute);
-  if (inside === "" || inside.startsWith("..") || isAbsolute2(inside)) {
+  if (inside === "" || inside.startsWith("..") || isAbsolute3(inside)) {
     throw new ReviewError(`${flag} must name a file inside the project, got "${path}"`);
   }
-  if (!statSync10(absolute, { throwIfNoEntry: false })?.isFile()) {
+  if (!statSync12(absolute, { throwIfNoEntry: false })?.isFile()) {
     throw new ReviewError(`${flag} file not found: ${path} (relative to ${root})`);
   }
   return inside.split(sep4).join("/");
@@ -52831,10 +53505,10 @@ function attachOptionSources(root, options, raw) {
   });
 }
 function readJson2(file) {
-  const path = resolve6(file);
+  const path = resolve8(file);
   let raw;
   try {
-    raw = readFileSync13(path, "utf8");
+    raw = readFileSync14(path, "utf8");
   } catch (error) {
     if (error instanceof Error && error.code === "ENOENT") {
       throw new ReviewError(`import file not found: ${path}`);
@@ -52958,7 +53632,7 @@ function noteHeading(note) {
   return `${note.at} ${note.by} ${note.type}${extra} round ${note.round}`;
 }
 async function runServe(opts) {
-  const root = resolve6(opts.dir);
+  const root = resolve8(opts.dir);
   await Promise.resolve().then(() => init_review_server());
   const seq = openStore(opts).lastSeq();
   const running = readServerInfo(root);
@@ -53047,7 +53721,7 @@ async function runWatch(opts) {
 }
 async function runExport(out, opts) {
   await Promise.resolve().then(() => init_review_export());
-  const target = resolve6(out);
+  const target = resolve8(out);
   const report = exportReview(openStore(opts), target, {
     statuses: opts.status?.split(",").map((status) => parseOneOf(status.trim(), ITEM_STATUSES, "--status")),
     force: opts.force
@@ -53057,7 +53731,7 @@ async function runExport(out, opts) {
 `);
   }
   print2(`exported ${report.items} items, ${report.decisions} decisions, ${report.files} files (${formatSize(report.bytes)}) to ${target}`);
-  print2(`open ${join20(target, "index.html")}`);
+  print2(`open ${join22(target, "index.html")}`);
 }
 function formatSize(bytes) {
   const kilobytes = bytes / 1024;
@@ -53068,9 +53742,9 @@ function sleep(ms) {
 }
 
 // src/stitch-cli.ts
-import { createHash as createHash4 } from "node:crypto";
-import { closeSync as closeSync5, constants as constants5, mkdirSync as mkdirSync8, openSync as openSync5, readFileSync as readFileSync14, renameSync as renameSync4, statSync as statSync11, writeSync as writeSync4 } from "node:fs";
-import { basename as basename11, dirname as dirname7, isAbsolute as isAbsolute3, join as join21, relative as relative9, resolve as resolve7 } from "node:path";
+import { createHash as createHash5 } from "node:crypto";
+import { closeSync as closeSync5, constants as constants5, mkdirSync as mkdirSync9, openSync as openSync5, readFileSync as readFileSync15, renameSync as renameSync4, statSync as statSync13, writeSync as writeSync4 } from "node:fs";
+import { basename as basename12, dirname as dirname8, isAbsolute as isAbsolute4, join as join23, relative as relative9, resolve as resolve9 } from "node:path";
 
 // src/stitch-client.ts
 import http from "node:http";
@@ -53317,7 +53991,7 @@ function messageFromStream(label, body, id) {
 }
 
 // src/stitch-cli.ts
-var STATE_FILE = ".ac/design/stitch.json";
+var STATE_FILE2 = ".ac/design/stitch.json";
 var SCREEN_DIR = ".ac/design/stitch";
 var STEM_PATTERN = /^[a-z0-9][a-z0-9-]*$/;
 var SCREEN_ID_PATTERN = /^[A-Za-z0-9_-]+$/;
@@ -53339,8 +54013,8 @@ function registerStitchCommands(program, runtime = {}) {
     fetch: runtime.fetch
   });
   const open = (opts) => {
-    const root = resolve7(opts.dir);
-    return { root, client: newClient(), state: readState(root), out };
+    const root = resolve9(opts.dir);
+    return { root, client: newClient(), state: readState2(root), out };
   };
   const guarded = (action) => async (...args) => {
     try {
@@ -53356,8 +54030,8 @@ function registerStitchCommands(program, runtime = {}) {
   const sub = (spec, description) => stitch.command(spec).description(description).option("--dir <path>", "Project root holding .ac/design/.", process.cwd());
   const withGeneration = (command) => command.option("--prompt <text>", "The prompt.").option("--prompt-file <path>", "A file inside the project holding the prompt.").option("--device <type>", `Device type: ${DEVICES.join("|")}.`).option("--model <id>", "Stitch model id.");
   sub("status", "Show whether the API key is set and works, and the project and design system on record.").action(guarded(async (opts) => {
-    const root = resolve7(opts.dir);
-    const state = readState(root);
+    const root = resolve9(opts.dir);
+    const state = readState2(root);
     const hasKey = (env.STITCH_API_KEY?.trim() ?? "") !== "";
     out(`key: ${hasKey ? "set" : "not set"}`);
     if (hasKey) {
@@ -53425,8 +54099,8 @@ function registerStitchCommands(program, runtime = {}) {
   sub("upload <stem>", "Replace the HTML (and optionally the screenshot) of <stem> in Stitch.").requiredOption("--html <path>", "HTML file inside the project.").option("--png <path>", "Screenshot PNG inside the project.").action(guarded(async (stem, opts) => {
     const session = open(opts);
     const record = knownScreen(session.state, stem);
-    const html = readFileSync14(projectFile2(session.root, opts.html, "--html"));
-    const png = opts.png === undefined ? undefined : readFileSync14(projectFile2(session.root, opts.png, "--png"));
+    const html = readFileSync15(projectFile2(session.root, opts.html, "--html"));
+    const png = opts.png === undefined ? undefined : readFileSync15(projectFile2(session.root, opts.png, "--png"));
     await session.client.updateScreen({
       name: screenResource(session.state, record),
       htmlCodeBase64: html.toString("base64"),
@@ -53438,7 +54112,7 @@ function registerStitchCommands(program, runtime = {}) {
 }
 async function resolveProject(session, requestedTitle, importDesignMd, device) {
   const { client, state, root, out } = session;
-  const title = requestedTitle ?? state.title ?? basename11(root);
+  const title = requestedTitle ?? state.title ?? basename12(root);
   let projectId = state.projectId;
   let source = "reused";
   let projectTitle = state.title ?? title;
@@ -53467,10 +54141,10 @@ async function resolveProject(session, requestedTitle, importDesignMd, device) {
   state.title = projectTitle;
   writeState(root, state);
   let designSystem = "none";
-  const designMdPath = join21(root, "DESIGN.md");
-  if (importDesignMd && statSync11(designMdPath, { throwIfNoEntry: false })?.isFile() === true) {
-    const designMd = readFileSync14(designMdPath);
-    const sha = createHash4("sha256").update(designMd).digest("hex");
+  const designMdPath = join23(root, "DESIGN.md");
+  if (importDesignMd && statSync13(designMdPath, { throwIfNoEntry: false })?.isFile() === true) {
+    const designMd = readFileSync15(designMdPath);
+    const sha = createHash5("sha256").update(designMd).digest("hex");
     if (state.designSystem?.designMdSha256 === sha) {
       designSystem = "unchanged";
     } else {
@@ -53501,7 +54175,7 @@ function readPrompt(root, opts) {
   if (opts.prompt === undefined === (opts.promptFile === undefined)) {
     throw new StitchError("Pass exactly one of --prompt and --prompt-file");
   }
-  const prompt = opts.prompt ?? readFileSync14(projectFile2(root, opts.promptFile ?? "", "--prompt-file"), "utf8");
+  const prompt = opts.prompt ?? readFileSync15(projectFile2(root, opts.promptFile ?? "", "--prompt-file"), "utf8");
   if (prompt.trim() === "") {
     throw new StitchError("The prompt is empty");
   }
@@ -53526,7 +54200,7 @@ async function saveScreens(session, screens, stemFor) {
     return { screen, stem, html, png };
   });
   writeState(root, state);
-  mkdirSync8(join21(root, SCREEN_DIR), { recursive: true });
+  mkdirSync9(join23(root, SCREEN_DIR), { recursive: true });
   for (const { screen: listed, stem, html, png } of saved) {
     const screen = listed.htmlCode !== undefined && listed.screenshot !== undefined ? listed : await client.getScreen(listed.name);
     if (screen.htmlCode === undefined || screen.screenshot === undefined) {
@@ -53536,15 +54210,15 @@ async function saveScreens(session, screens, stemFor) {
       client.downloadHtml(screen.htmlCode),
       client.downloadImage(screen.screenshot)
     ]);
-    writeAtomic3(join21(root, html), text);
-    writeAtomic3(join21(root, png), bytes);
+    writeAtomic3(join23(root, html), text);
+    writeAtomic3(join23(root, png), bytes);
     out(`${stem} ${listed.id} ${html} ${png}`);
   }
 }
 function knownScreen(state, stem) {
   const record = state.screens[stemOf(stem)];
   if (record === undefined) {
-    throw new StitchError(`No screen "${stem}" on record in ${STATE_FILE}`);
+    throw new StitchError(`No screen "${stem}" on record in ${STATE_FILE2}`);
   }
   return record;
 }
@@ -53577,34 +54251,34 @@ function collect2(value, previous) {
   return [...previous, value];
 }
 function projectFile2(root, path, flag) {
-  const absolute = resolve7(root, path);
+  const absolute = resolve9(root, path);
   const inside = relative9(root, absolute);
-  if (inside === "" || inside.startsWith("..") || isAbsolute3(inside)) {
+  if (inside === "" || inside.startsWith("..") || isAbsolute4(inside)) {
     throw new StitchError(`${flag} must name a file inside the project, got "${path}"`);
   }
-  if (!statSync11(absolute, { throwIfNoEntry: false })?.isFile()) {
+  if (!statSync13(absolute, { throwIfNoEntry: false })?.isFile()) {
     throw new StitchError(`${flag} file not found: ${path} (relative to ${root})`);
   }
   return absolute;
 }
-function readState(root) {
-  const path = join21(root, STATE_FILE);
-  if (statSync11(path, { throwIfNoEntry: false }) === undefined) {
+function readState2(root) {
+  const path = join23(root, STATE_FILE2);
+  if (statSync13(path, { throwIfNoEntry: false }) === undefined) {
     return { screens: {} };
   }
   let raw;
   try {
-    raw = JSON.parse(readFileSync14(path, "utf8"));
+    raw = JSON.parse(readFileSync15(path, "utf8"));
   } catch (error) {
     if (!(error instanceof SyntaxError)) {
       throw error;
     }
-    throw new StitchError(`${STATE_FILE} is not valid JSON`);
+    throw new StitchError(`${STATE_FILE2} is not valid JSON`);
   }
   return parseState(raw);
 }
 function parseState(raw) {
-  const record = asRecord3(raw, STATE_FILE);
+  const record = asRecord3(raw, STATE_FILE2);
   const screens = {};
   for (const [stem, entry] of Object.entries(asRecord3(record.screens ?? {}, "screens"))) {
     const screen = asRecord3(entry, `screens.${stem}`);
@@ -53617,8 +54291,8 @@ function parseState(raw) {
   }
   const state = { screens };
   if (record.projectId !== undefined) {
-    state.projectId = text(record, "projectId", STATE_FILE);
-    state.title = record.title === undefined ? state.projectId : text(record, "title", STATE_FILE);
+    state.projectId = text(record, "projectId", STATE_FILE2);
+    state.title = record.title === undefined ? state.projectId : text(record, "title", STATE_FILE2);
   }
   if (record.designSystem !== undefined) {
     const designSystem = asRecord3(record.designSystem, "designSystem");
@@ -53631,20 +54305,20 @@ function parseState(raw) {
 }
 function asRecord3(value, where) {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
-    throw new StitchError(`${where} must be an object in ${STATE_FILE}`);
+    throw new StitchError(`${where} must be an object in ${STATE_FILE2}`);
   }
   return Object.fromEntries(Object.entries(value));
 }
 function text(record, key, where) {
   const value = record[key];
   if (typeof value !== "string" || value === "") {
-    throw new StitchError(`${where}.${key} must be a non-empty string in ${STATE_FILE}`);
+    throw new StitchError(`${where}.${key} must be a non-empty string in ${STATE_FILE2}`);
   }
   return value;
 }
 function writeState(root, state) {
-  const path = join21(root, STATE_FILE);
-  mkdirSync8(dirname7(path), { recursive: true });
+  const path = join23(root, STATE_FILE2);
+  mkdirSync9(dirname8(path), { recursive: true });
   const document2 = {
     projectId: state.projectId,
     title: state.title,
@@ -53780,9 +54454,9 @@ function ghFailed(deps, command, result) {
 
 // src/repo.ts
 import { spawn as spawn4 } from "node:child_process";
-import { existsSync as existsSync9, mkdirSync as mkdirSync9, renameSync as renameSync5, rmSync as rmSync4, writeFileSync as writeFileSync6 } from "node:fs";
+import { existsSync as existsSync10, mkdirSync as mkdirSync10, renameSync as renameSync5, rmSync as rmSync4, writeFileSync as writeFileSync7 } from "node:fs";
 import { tmpdir as tmpdir5 } from "node:os";
-import { dirname as dirname8, join as join22, resolve as resolve8 } from "node:path";
+import { dirname as dirname9, join as join24, resolve as resolve10 } from "node:path";
 var DEFAULT_MAX_MB = 200;
 var SPEC_PATTERN = /^([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)(?:@(\S+))?$/;
 var SHA_PATTERN = /^[0-9a-f]{40}$/;
@@ -53795,11 +54469,11 @@ function defaultRepoDeps() {
     gh: (args) => runGh(args, GH_TIMEOUT_MILLIS2),
     extract: extractTarball,
     fs: {
-      exists: existsSync9,
+      exists: existsSync10,
       mkdir: (path) => {
-        mkdirSync9(path, { recursive: true });
+        mkdirSync10(path, { recursive: true });
       },
-      writeFile: writeFileSync6,
+      writeFile: writeFileSync7,
       rename: renameSync5,
       remove: (path) => {
         rmSync4(path, { recursive: true, force: true });
@@ -53844,8 +54518,8 @@ async function runRepo(spec, options, deps) {
   if (!SHA_PATTERN.test(sha)) {
     return fail2(deps, `cannot resolve ${slug}@${ref}: gh returned "${tail(sha)}" instead of a SHA`, 1);
   }
-  const cacheDir = resolve8(deps.tmpRoot, "ac-repos", owner, repo, sha);
-  if (deps.fs.exists(join22(cacheDir, COMPLETE_MARKER))) {
+  const cacheDir = resolve10(deps.tmpRoot, "ac-repos", owner, repo, sha);
+  if (deps.fs.exists(join24(cacheDir, COMPLETE_MARKER))) {
     deps.write(`REPO ${cacheDir} sha=${sha}`);
     return 0;
   }
@@ -53868,12 +54542,12 @@ async function runRepo(spec, options, deps) {
     if (downloaded.code !== 0) {
       return fail2(deps, `cannot download ${slug}@${sha}: ${tail(downloaded.stderr)}`, 1);
     }
-    deps.fs.writeFile(join22(partialDir, COMPLETE_MARKER), "");
-    deps.fs.mkdir(dirname8(cacheDir));
+    deps.fs.writeFile(join24(partialDir, COMPLETE_MARKER), "");
+    deps.fs.mkdir(dirname9(cacheDir));
     try {
       deps.fs.rename(partialDir, cacheDir);
     } catch (error) {
-      if (!deps.fs.exists(join22(cacheDir, COMPLETE_MARKER))) {
+      if (!deps.fs.exists(join24(cacheDir, COMPLETE_MARKER))) {
         throw error;
       }
     }
@@ -53934,8 +54608,8 @@ function extractTarball(ghArgs, dir) {
 }
 
 // src/replace.ts
-import { accessSync, constants as constants6, readFileSync as readFileSync15, statSync as statSync12, writeFileSync as writeFileSync7 } from "node:fs";
-import { resolve as resolve9 } from "node:path";
+import { accessSync, constants as constants6, readFileSync as readFileSync16, statSync as statSync14, writeFileSync as writeFileSync8 } from "node:fs";
+import { resolve as resolve11 } from "node:path";
 var HEADER_PREFIX = "=== ";
 var FENCE_PREFIX = "```";
 var SEARCH = "<<<<<<< SEARCH";
@@ -54014,7 +54688,7 @@ function runReplace(input, cwd, io) {
     return 1;
   }
   for (const file of ordinals.keys()) {
-    writeFileSync7(file.absolute, file.bom + file.lines.map((line, index) => line + file.ends[index]).join(""));
+    writeFileSync8(file.absolute, file.bom + file.lines.map((line, index) => line + file.ends[index]).join(""));
   }
   for (const report of reports) {
     io.write(report);
@@ -54108,12 +54782,12 @@ function loadFiles(blocks, cwd) {
   const files = new Map;
   const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
   return blocks.map((block) => {
-    const absolute = resolve9(cwd, block.path);
+    const absolute = resolve11(cwd, block.path);
     const loaded = files.get(absolute);
     if (loaded !== undefined) {
       return { block, file: loaded };
     }
-    if (!statSync12(absolute, { throwIfNoEntry: false })?.isFile()) {
+    if (!statSync14(absolute, { throwIfNoEntry: false })?.isFile()) {
       throw new InputError(`${block.path}: no such file; to create one use the Write tool`);
     }
     if (!isWritable(absolute)) {
@@ -54121,7 +54795,7 @@ function loadFiles(blocks, cwd) {
     }
     let content;
     try {
-      content = decoder.decode(readFileSync15(absolute));
+      content = decoder.decode(readFileSync16(absolute));
     } catch (error) {
       if (!(error instanceof TypeError)) {
         throw error;
@@ -54496,7 +55170,7 @@ function resolvePrWatchHead(head) {
   }
 }
 program2.command("kiro-sync [dir]").description("Mirror a Claude Code project for Kiro CLI: .claude/rules, nested CLAUDE.md files and @imports become " + ".kiro/steering files, nameless skills get a named copy, and .mcp.json servers plus the " + "project's local-scope servers from ~/.claude.json merge into .kiro/settings/mcp.json. Prints a line only when something changed.").action((dir) => {
-  const result = syncKiro(resolve10(dir ?? process.cwd()));
+  const result = syncKiro(resolve12(dir ?? process.cwd()));
   if (result.written + result.removed > 0) {
     process.stdout.write(`kiro-sync: ${result.written} written, ${result.removed} removed (${result.root})
 `);
@@ -54508,6 +55182,7 @@ registerStitchCommands(program2);
 registerPrThreadsCommands(program2);
 registerRepoCommands(program2);
 registerReplaceCommands(program2);
+registerMemoryCommands(program2);
 await program2.parseAsync(process.argv);
 
-//# debugId=7103ACBE03B24F8C64756E2164756E21
+//# debugId=AC138FE730035BCE64756E2164756E21

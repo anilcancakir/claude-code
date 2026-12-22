@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -72,6 +72,7 @@ function payload(filePath: string, sessionId?: string): string {
     return JSON.stringify({
         hook_event_name: "PostToolUse",
         tool_name: "Write",
+        transcript_path: join(root, "projects", "-Users-me-app", "session.jsonl"),
         ...(sessionId === undefined ? {} : { session_id: sessionId }),
         tool_input: {
             file_path: filePath,
@@ -455,4 +456,71 @@ test("a note outside projects/*/memory/ passes silently", () => {
 
 test("a missing note fails open", () => {
     expect(runHook(payload(note("gone.md")))).toEqual({ exitCode: 0, stdout: "" });
+});
+
+test("the note reason sends unfinished work to a work note instead of durable memory", () => {
+    const file = note("a.md");
+    writeFileSync(file, facts(60));
+
+    const reason = blockReason(runHook(payload(file)).stdout);
+
+    expect(reason).toContain("work/<topic>.md");
+    expect(reason).not.toContain("user request left for a later session");
+});
+
+// Work notes sit beside the memory directory. A write records the writing session, so the SessionStart
+// hook can hand a note's body back to that session after a compaction.
+function workNote(name: string): string {
+    const dir = join(root, "projects", "-Users-me-app", "work");
+    mkdirSync(dir, { recursive: true });
+    const file = join(dir, name);
+    writeFileSync(file, facts(200));
+
+    return file;
+}
+
+function owner(name: string): string {
+    return join(root, "projects", "-Users-me-app", "work", ".owners", name);
+}
+
+test("a work note write records the last writing session, silently and without touching the note", () => {
+    const file = workNote("release.md");
+
+    expect(runHook(payload(file, "sess-a"))).toEqual(SILENT);
+    expect(readFileSync(owner("release.md"), "utf8")).toBe("sess-a");
+
+    expect(runHook(payload(file, "sess-b"))).toEqual(SILENT);
+    expect(readFileSync(owner("release.md"), "utf8")).toBe("sess-b");
+    expect(readFileSync(file, "utf8")).toBe(facts(200));
+});
+
+test("a repository under some other projects directory gets no owner file", () => {
+    const repoWork = join(root, "src", "projects", "myrepo", "work");
+    mkdirSync(repoWork, { recursive: true });
+    writeFileSync(join(repoWork, "todo.md"), facts(5));
+
+    expect(runHook(payload(join(repoWork, "todo.md"), "sess-a"))).toEqual(SILENT);
+    expect(existsSync(join(repoWork, ".owners"))).toBe(false);
+});
+
+test("a work note write without a session id records nothing", () => {
+    expect(runHook(payload(workNote("release.md")))).toEqual(SILENT);
+    expect(existsSync(owner("release.md"))).toBe(false);
+});
+
+test("only a file directly in a project's work directory gets an owner", () => {
+    const repoDir = join(root, "projects", "app", "docs", "work");
+    mkdirSync(repoDir, { recursive: true });
+    const underProjects = join(repoDir, "plan.md");
+    writeFileSync(underProjects, facts(5));
+    const nestedDir = join(root, "projects", "-Users-me-app", "work", "sub");
+    mkdirSync(nestedDir, { recursive: true });
+    const nested = join(nestedDir, "a.md");
+    writeFileSync(nested, facts(5));
+
+    expect(runHook(payload(underProjects, "sess-a"))).toEqual(SILENT);
+    expect(runHook(payload(nested, "sess-a"))).toEqual(SILENT);
+    expect(existsSync(join(repoDir, ".owners"))).toBe(false);
+    expect(existsSync(join(nestedDir, ".owners"))).toBe(false);
+    expect(existsSync(owner("a.md"))).toBe(false);
 });

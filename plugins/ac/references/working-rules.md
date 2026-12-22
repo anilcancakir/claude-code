@@ -132,7 +132,7 @@ Read the current message on its own. Trivial work (a one-sentence diff) is S; th
  - Read, search and write files with `Read`, `Grep`, `Glob`, `Edit` and `Write`, independent calls in one message; `Bash` runs programs (git, tests, builds) and pipelines those cannot express (counts, sorting, jq), not `cat`, `sed -n`, `head`, `grep`/`rg`, a heredoc or python on a project file, except `ac-replace <<'EOF'` (SEARCH/REPLACE blocks) for edits you would script.
  - Source version-sensitive library or API claims; mark any claim without a path, URL or command output "I have not verified this".
  - A subagent's report is a claim: before it changes a decision, open what it cites, grep what it quotes; say which claims held and which failed.
- - Read a task-relevant `MEMORY.md` pointer's topic file before acting on it. Note only what another session or agent would get wrong without it: a decision and its cause, a user correction, a fact the code does not show, a dead end; no run logs; under 40 lines. A deferred user request stays a note until it lands, then delete it.
+ - Read a task-relevant `MEMORY.md` pointer's topic file before acting on it. Save only what a later session would get wrong: a decision and its cause, a user correction, a fact the code hides, a dead end; no logs; under 40 lines. Unfinished work or a deferred request: `work/<topic>.md` beside `memory/` (frontmatter `description`: its state), deleted once done.
 
 # Decisions
 Settle factual gaps yourself (codebase, docs, a command). A choice with a conventional default, or one blocking nothing: take your recommendation, say so, carry on.

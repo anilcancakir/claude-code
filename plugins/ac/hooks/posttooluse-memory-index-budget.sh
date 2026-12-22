@@ -29,6 +29,10 @@
 # Hysteresis: within one session a file that is still over budget is blocked again only when it is
 # larger (lines or bytes) than at its last block, and every reason asks for about 90% of the cap.
 # State is one file per session and path under ${TMPDIR:-/tmp}, removed once the file is within budget.
+#
+# Because it already parses the path of every write, it also records the last session to write a work
+# note, <config dir>/projects/<project>/work/<topic>.md, in work/.owners/<topic>.md. That write is
+# silent and carries no budget.
 
 set -u
 
@@ -38,6 +42,11 @@ limit() {
         '' | *[!0-9]*) printf '%s' "$2" ;;
         *) printf '%s' "$1" ;;
     esac
+}
+
+# The payload's session id, reduced to characters that are safe in a file name.
+session_id() {
+    printf '%s' "$input" | jq -r '.session_id // empty' 2>/dev/null | tr -cd 'A-Za-z0-9_-'
 }
 
 # Hysteresis, so a file hovering just over its cap is not blocked on every edit while the model
@@ -77,6 +86,27 @@ command -v jq >/dev/null 2>&1 || exit 0
 
 file="$(printf '%s' "$input" | jq -r '.tool_input.file_path // empty' 2>/dev/null)" || exit 0
 
+# 0b. A work note: record its writer, so session-start-work-notes.sh can hand the body back to that
+#     session after a compaction. The record sits beside the note, never in it, because a change to the
+#     note would fail the model's next Edit as "modified since read".
+case "$file" in
+    */projects/*/work/*.md)
+        # The name alone would also match a repository checked out under some projects/ directory, and
+        # nothing may be written there, so the note has to sit under this session's own projects root.
+        projects="$(printf '%s' "$input" | jq -r '.transcript_path // "" | split("/")[:-2] | join("/")' 2>/dev/null)"
+        [ -n "$projects" ] || projects="${CLAUDE_CONFIG_DIR:-${HOME:-}/.claude}/projects"
+        proj="${file%/work/*}"
+        name="${file##*/}"
+        if [ "$file" = "$proj/work/$name" ] && [ "${proj%/*}" = "$projects" ]; then
+            owner="$(session_id)"
+            if [ -n "$owner" ] && [ -f "$file" ] && mkdir -p "$proj/work/.owners" 2>/dev/null; then
+                { printf '%s' "$owner" > "$proj/work/.owners/$name"; } 2>/dev/null
+            fi
+            exit 0
+        fi
+        ;;
+esac
+
 # 1. Only the auto-memory index and its topic notes matter; every other write, a repository's own
 #    memory/MEMORY.md included, passes untouched. A note sits directly in the memory directory, so a
 #    deeper path is not one.
@@ -99,7 +129,7 @@ case "${proj##*/projects/}" in */*) exit 0 ;; esac
 [ -f "$file" ] || exit 0
 
 state=""
-sid="$(printf '%s' "$input" | jq -r '.session_id // empty' 2>/dev/null | tr -cd 'A-Za-z0-9_-')"
+sid="$(session_id)"
 if [ -n "$sid" ]; then
     state="${TMPDIR:-/tmp}/ac-memory-budget-${sid}-$(printf '%s' "$file" | cksum | awk '{ print $1 }')"
 fi
@@ -132,8 +162,9 @@ if [ "${note:-}" = 1 ]; then
     reason="${reason} ${bytes}/${note_max_bytes} bytes): ${file}."
     reason="${reason} Condense it now, before continuing. A memory note records what another session or agent on"
     reason="${reason} this project would get wrong without it: a decision and its cause, a user correction or"
-    reason="${reason} standing preference, a project-critical fact the code does not show, a dead end, or a user"
-    reason="${reason} request left for a later session (deleted once it lands); cut it to that. Move a log, an audit, a runbook or reference material into a"
+    reason="${reason} standing preference, a project-critical fact the code does not show, or a dead end;"
+    reason="${reason} cut it to that. Unfinished work state belongs in a work note, work/<topic>.md beside the"
+    reason="${reason} memory directory. Move a log, an audit, a runbook or reference material into a"
     reason="${reason} document in the repository and leave the note pointing at it. If an existing note already"
     reason="${reason} covers the topic, fold this one into it instead of adding another. The MEMORY.md line for"
     reason="${reason} the note stays one short hook. Never delete a note whose facts you have not carried over."

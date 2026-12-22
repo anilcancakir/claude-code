@@ -31,6 +31,7 @@ import type { HistorySearchArgs } from "./history-search.ts";
 import { openHistoryStore } from "./history-store.ts";
 import { syncKiro } from "./kiro-sync.ts";
 import { registerDesignCommands } from "./design-cli.ts";
+import { registerMemoryCommands } from "./memory-cli.ts";
 import { registerReviewCommands } from "./review-cli.ts";
 import { registerStitchCommands } from "./stitch-cli.ts";
 import { registerPrThreadsCommands } from "./pr-threads.ts";
@@ -547,5 +548,6 @@ registerStitchCommands(program);
 registerPrThreadsCommands(program);
 registerRepoCommands(program);
 registerReplaceCommands(program);
+registerMemoryCommands(program);
 
 await program.parseAsync(process.argv);
