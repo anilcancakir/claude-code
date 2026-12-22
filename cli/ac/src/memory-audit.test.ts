@@ -20,6 +20,7 @@ import {
     fixIndex,
     formatPart,
     formatScan,
+    lostPointers,
     markAudited,
     partOf,
     projectKey,
@@ -127,7 +128,29 @@ function scanAt(fx: Fixture, daysLater: number): ScanReport {
 }
 
 function mark(fx: Fixture): number {
-    return markAudited({ memoryDir: fx.memory, projectDir: fx.project, now: NOW });
+    return markAudited({ memoryDir: fx.memory, projectDir: fx.project, now: NOW }).marked;
+}
+
+/** The signal an over-budget note with this content carries. */
+function longSignal(content: string): string {
+    return `long:${content.replace(/\n$/, "").split("\n").length}L/${Buffer.byteLength(content)}B`;
+}
+
+/** Runs `action` with the environment variables set, then restores them. */
+function withEnv(values: Record<string, string>, action: () => void): void {
+    const before = Object.keys(values).map((name): [string, string | undefined] => [name, process.env[name]]);
+    Object.assign(process.env, values);
+    try {
+        action();
+    } finally {
+        for (const [name, value] of before) {
+            if (value === undefined) {
+                delete process.env[name];
+            } else {
+                process.env[name] = value;
+            }
+        }
+    }
 }
 
 function signalsOf(report: ScanReport, file: string): readonly string[] {
@@ -275,22 +298,39 @@ describe("scanMemory signals", () => {
         expect(signalsOf(report, "ref.md")).toEqual([]);
     });
 
-    test("flags long notes by line count or by bytes, only when sessions open them", () => {
+    test("flags a note over the budget by lines or by bytes with its size, opened or not, of any type", () => {
         const fx = fixture();
-        seed(fx.memory, {
-            "lines.md": note({ body: "row\n".repeat(40) }),
-            "bytes.md": note({ body: "y".repeat(3100) }),
-            "short.md": note(),
-            "unread.md": note({ body: "line\n".repeat(40) }),
-        });
-        open(fx, "lines.md", "bytes.md", "short.md");
+        const lines = note({ body: "row\n".repeat(40) });
+        const bytes = note({ type: "feedback", body: "y".repeat(3100) });
+        seed(fx.memory, { "lines.md": lines, "bytes.md": bytes, "short.md": note() });
+        open(fx, "lines.md");
 
         const report = scan(fx);
 
-        expect(signalsOf(report, "lines.md")).toEqual(["long"]);
-        expect(signalsOf(report, "bytes.md")).toEqual(["long"]);
+        expect(signalsOf(report, "lines.md")).toEqual([longSignal(lines)]);
+        expect(signalsOf(report, "bytes.md")).toEqual([longSignal(bytes)]);
         expect(signalsOf(report, "short.md")).toEqual([]);
-        expect(signalsOf(report, "unread.md")).toEqual([]);
+    });
+
+    test("does not flag a note exactly at the budget", () => {
+        const fx = fixture();
+        const base = note({ body: "" });
+        seed(fx.memory, { "full.md": note({ body: "y".repeat(3072 - Buffer.byteLength(base)) }) });
+
+        expect(statSync(join(fx.memory, "full.md")).size).toBe(3072);
+        expect(scan(fx).flagged).toEqual([]);
+    });
+
+    test("reads the note budget from the hook's variables, where 0 turns a check off and junk is ignored", () => {
+        const fx = fixture();
+        const content = note({ body: "row\n".repeat(40) });
+        seed(fx.memory, { "a.md": content });
+
+        withEnv({ AC_MEMORY_NOTE_MAX_LINES: "0" }, () => expect(scan(fx).flagged).toEqual([]));
+        withEnv({ AC_MEMORY_NOTE_MAX_LINES: "0", AC_MEMORY_NOTE_MAX_BYTES: "100" }, () => {
+            expect(signalsOf(scan(fx), "a.md")).toEqual([longSignal(content)]);
+        });
+        withEnv({ AC_MEMORY_NOTE_MAX_LINES: "-1" }, () => expect(scan(fx).flagged).toHaveLength(1));
     });
 
     test("never judges a user or feedback note stale", () => {
@@ -380,7 +420,7 @@ describe("state and work notes", () => {
         };
         expect(state.audited_at).toBe(NOW.toISOString());
         expect(state.notes["a.md"]?.sha).toMatch(/^[0-9a-f]{64}$/);
-        expect(state.notes["a.md"]?.signals).toEqual(["long"]);
+        expect(state.notes["a.md"]?.signals).toEqual([longSignal(note({ body: long }))]);
 
         expect(scan(fx).flagged).toEqual([]);
         put(join(fx.memory, "a.md"), note({ body: `${long}changed` }));
@@ -423,6 +463,19 @@ describe("state and work notes", () => {
         expect(signalsOf(report, "a.md")).toEqual(["cold"]);
     });
 
+    test("shows an unchanged note with its new signals only, so nobody judges the settled ones again", () => {
+        const fx = fixture();
+        const content = note({ type: "project", days: 90, body: `shipped\n${"row\n".repeat(50)}` });
+        seed(fx.memory, { "a.md": content });
+        withEnv({ AC_MEMORY_NOTE_MAX_LINES: "0" }, () => mark(fx));
+
+        const report = scan(fx);
+
+        expect(signalsOf(report, "a.md")).toEqual([longSignal(content)]);
+        expect(partOf(report.flagged, 1, 1)).toEqual([]);
+        expect(signalsOf(scan(fx, true), "a.md")).toEqual(["done", "cold", longSignal(content)]);
+    });
+
     test("hides an unchanged note whose signals are all on record", () => {
         const fx = fixture();
         seed(fx.memory, { "a.md": note({ days: 90, body: "row\n".repeat(50) }) });
@@ -448,7 +501,7 @@ describe("state and work notes", () => {
         const fx = fixture();
         seed(fx.memory, { "a.md": note({ days: 90 }), "b.md": note({ days: 90, body: "other words" }) });
         const mark = (except: string[]): number =>
-            markAudited({ memoryDir: fx.memory, projectDir: fx.project, except, now: NOW });
+            markAudited({ memoryDir: fx.memory, projectDir: fx.project, except, now: NOW }).marked;
 
         expect(() => mark(["typo.md"])).toThrow("no such note: typo.md");
         expect(existsSync(join(fx.data, "memory-audit.json"))).toBe(false);
@@ -494,24 +547,88 @@ describe("state and work notes", () => {
     });
 });
 
+describe("index budget", () => {
+    test("reports an index past 90% of its budget, by lines or by bytes, even right after a mark", () => {
+        const fx = fixture();
+        put(join(fx.memory, "MEMORY.md"), "line\n".repeat(73));
+        put(join(fx.memory, "_index-a.md"), "z".repeat(9217));
+        put(join(fx.memory, "_index-b.md"), "line\n".repeat(72));
+        mark(fx);
+
+        expect(scan(fx).heavyIndexes).toEqual([
+            { file: "MEMORY.md", lines: 73, bytes: 365, longLines: 0, overTarget: true },
+            { file: "_index-a.md", lines: 1, bytes: 9217, longLines: 0, overTarget: true },
+        ]);
+    });
+
+    test("reports pointer lines over 200 bytes in an index that is within its budget", () => {
+        const fx = fixture();
+        const pointer = "- [A](a.md) - ";
+        put(join(fx.memory, "a.md"), note());
+        put(
+            join(fx.memory, "MEMORY.md"),
+            `${pointer}${"x".repeat(200 - pointer.length)}\n${pointer}${"x".repeat(201 - pointer.length)}\n`
+                + `${"prose ".repeat(50)}\n`,
+        );
+        put(join(fx.memory, "_index-a.md"), `${pointer}${"x".repeat(300)}\n`);
+
+        expect(scan(fx).heavyIndexes).toMatchObject([{ file: "MEMORY.md", longLines: 1, overTarget: false }]);
+    });
+
+    test("takes the index budget from the hook's variables, in the scan and in fix-index", () => {
+        const fx = fixture();
+        put(join(fx.memory, "a.md"), note());
+        put(join(fx.memory, "MEMORY.md"), "line\n".repeat(9));
+
+        withEnv({ AC_MEMORY_INDEX_MAX_LINES: "9" }, () => {
+            expect(scan(fx).heavyIndexes).toHaveLength(1);
+            fixIndex(fx.memory);
+        });
+        withEnv({ AC_MEMORY_INDEX_MAX_LINES: "9", AC_MEMORY_INDEX_MAX_BYTES: "0" }, () => {
+            expect(formatScan(scan(fx), 60)).toMatch(/^index MEMORY\.md 10L\/\d+B, target 8L$/m);
+        });
+
+        expect(existsSync(join(fx.memory, "_index-unsorted.md"))).toBe(true);
+    });
+
+    test("mark names every note and index still over budget", () => {
+        const fx = fixture();
+        const long = note({ body: "row\n".repeat(50) });
+        seed(fx.memory, { "a.md": long, "b.md": note({ body: "other words" }) });
+        put(join(fx.memory, "MEMORY.md"), `[a](a.md) [b](b.md)\n${"line\n".repeat(80)}`);
+
+        const result = markAudited({ memoryDir: fx.memory, projectDir: fx.project, now: NOW });
+
+        expect(result.marked).toBe(2);
+        expect(result.overBudget).toEqual([
+            `a.md ${longSignal(long).slice("long:".length)}`,
+            "MEMORY.md 81L/420B, target 72L/9216B",
+        ]);
+    });
+});
+
 describe("formatScan", () => {
     test("prints the header, dead pointers, sorted and cut lines, and the work section", () => {
         const fx = fixture();
         const long = "row\n".repeat(50);
-        put(join(fx.memory, "both.md"), note({ days: 3, body: long, description: "d".repeat(150) }));
-        put(join(fx.memory, "older.md"), note({ days: 9, body: `${"one\n".repeat(50)}` }));
+        const both = note({ days: 3, type: "project", body: `${long}TODO`, description: "d".repeat(150) });
+        const older = note({ days: 9, body: `${"one\n".repeat(50)}` });
+        const index = `- [o](older.md)\n- [n](newer.md) ${"x".repeat(200)}\n- [gone](gone.md)\n`;
+        put(join(fx.memory, "both.md"), both);
+        put(join(fx.memory, "older.md"), older);
         put(join(fx.memory, "newer.md"), note({ days: 4, body: `${"two\n".repeat(50)}` }));
-        put(join(fx.memory, "MEMORY.md"), "- [o](older.md)\n- [n](newer.md)\n- [gone](gone.md)\n");
+        put(join(fx.memory, "MEMORY.md"), index);
         put(join(fx.data, "work", "w.md"), "---\ndescription: left over\n---\n", 20);
         open(fx, "both.md", "older.md", "newer.md");
 
         expect(formatScan(scan(fx), 2).split("\n")).toEqual([
-            "notes 3, changed 3, flagged 3, orphans 1, last audit never",
+            "notes 3, changed 3, flagged 3 (2 only long), orphans 1, last audit never, note target 36L/2764B",
             `memory ${fx.memory}`,
             `project ${fx.project}`,
             "dead pointers: MEMORY.md -> gone.md",
-            `both.md | reference | 3d | opened 1 | orphan long | ${"d".repeat(100)}`,
-            "older.md | reference | 9d | opened 1 | long | a description",
+            `index MEMORY.md 3L/${Buffer.byteLength(index)}B, 1 lines over 200B`,
+            `both.md | project | 3d | opened 1 | orphan open ${longSignal(both)} | ${"d".repeat(100)}`,
+            `older.md | reference | 9d | opened 1 | ${longSignal(older)} | a description`,
             "+1 more (raise --limit)",
             "work:",
             "w.md | 20d | left over",
@@ -524,8 +641,8 @@ describe("formatScan", () => {
         mark(fx);
 
         expect(formatScan(scan(fx), 60)).toBe(
-            `notes 1, changed 0, flagged 0, orphans 0, last audit 2026-12-22\nmemory ${fx.memory}\n`
-                + `project ${fx.project}`,
+            "notes 1, changed 0, flagged 0 (0 only long), orphans 0, last audit 2026-12-22, "
+                + `note target 36L/2764B\nmemory ${fx.memory}\nproject ${fx.project}`,
         );
     });
 });
@@ -547,6 +664,13 @@ describe("partOf", () => {
         const parts = [1, 2].map((part) => partOf(flagged, part, 2).map((note) => note.file));
 
         expect(parts).toEqual([["a.md", "e.md", "b.md"], ["c.md", "d.md"]]);
+    });
+
+    test("leaves out the notes that are only long, which need condensing and no judgement", () => {
+        const flagged = [flag("a.md", "long:50L/900B"), flag("b.md", "orphan", "long:50L/900B"),
+            flag("c.md", "cold", "long:50L/900B"), flag("d.md", "orphan"), flag("e.md", "open")];
+
+        expect(partOf(flagged, 1, 1).map((note) => note.file)).toEqual(["c.md", "d.md", "e.md"]);
     });
 
     test("leaves a part empty when there are fewer notes than parts", () => {
@@ -666,6 +790,34 @@ describe("fixIndex", () => {
         expect(readFileSync(join(fx.memory, "MEMORY.md"), "utf8").match(/_index-unsorted\.md/g)).toHaveLength(1);
     });
 
+    test("links a sub-index no other index names, and scan reports it until then", () => {
+        const fx = fixture();
+        put(join(fx.memory, "a.md"), note());
+        put(join(fx.memory, "MEMORY.md"), "- [Linked](_index-linked.md)\n");
+        put(join(fx.memory, "_index-linked.md"), "- [Nested](_index-nested.md)\n");
+        put(join(fx.memory, "_index-nested.md"), "nothing\n");
+        put(join(fx.memory, "_index-lost.md"), "---\nname: lost\ndescription: \"some keywords\"\n---\n- [A](a.md)\n");
+
+        expect(formatScan(scan(fx), 60)).toEndWith("\nunlinked index: _index-lost.md");
+        expect(fixIndex(fx.memory)).toEqual({
+            removed: [],
+            added: [{ index: "MEMORY.md", line: "- [lost](_index-lost.md) - some keywords" }],
+        });
+        expect(fixIndex(fx.memory)).toEqual({ removed: [], added: [] });
+        expect(scan(fx).unlinkedIndexes).toEqual([]);
+    });
+
+    test("lostPointers ignores a target that is gone or that another index took over", () => {
+        const fx = fixture();
+        seed(fx.memory, { "gone.md": note(), "moved.md": note(), "lost.md": note() });
+        const backup = backupMemory(fx.memory, NOW);
+        rmSync(join(fx.memory, "gone.md"));
+        put(join(fx.memory, "MEMORY.md"), "- [T](_index-t.md)\n");
+        put(join(fx.memory, "_index-t.md"), "- [Moved](moved.md)\n");
+
+        expect(lostPointers(fx.memory, backup)).toEqual(["lost.md"]);
+    });
+
     test("overflows on bytes too", () => {
         const fx = fixture();
         put(join(fx.memory, "a.md"), note());
@@ -748,7 +900,35 @@ describe("ac memory command", () => {
 
         expect(result.code).toBe(0);
         expect(result.stdout).toStartWith(
-            `notes 1, changed 1, flagged 1, orphans 1, last audit never\nmemory ${memory}\nproject ${project}\na.md | `,
+            "notes 1, changed 1, flagged 1 (0 only long), orphans 1, last audit never, note target 36L/2764B\n"
+                + `memory ${memory}\nproject ${project}\na.md | `,
         );
+    });
+
+    test("mark prints what is still over budget, and nothing about it when all fits", () => {
+        const fx = fixture();
+        const long = note({ body: "row\n".repeat(50) });
+        seed(fx.memory, { "a.md": long });
+        const args = ["mark", "--memory-dir", fx.memory, "--dir", fx.project];
+
+        expect(run(args).stdout).toBe(
+            "marked 1 notes as audited\nstill over budget or target:\n"
+                + `a.md ${longSignal(long).slice("long:".length)}\n`,
+        );
+        put(join(fx.memory, "a.md"), note());
+        expect(run(args).stdout).toBe("marked 1 notes as audited\n");
+    });
+
+    test("fix-index --before names the pointers lost since the backup and refuses a directory that is none", () => {
+        const fx = fixture();
+        seed(fx.memory, { "hub.md": note({ body: "[Kept](kept.md)" }), "kept.md": note() });
+        const backup = backupMemory(fx.memory, NOW);
+        put(join(fx.memory, "MEMORY.md"), "- [Hub](hub.md)\n");
+        const args = ["fix-index", "--memory-dir", fx.memory, "--before"];
+
+        expect(run([...args, backup]).stdout).toBe("nothing to change\nlost pointer: kept.md\n");
+        const wrong = run([...args, fx.root]);
+        expect(wrong.code).toBe(2);
+        expect(wrong.stderr).toBe(`ac memory: no backup at ${fx.root}\n`);
     });
 });

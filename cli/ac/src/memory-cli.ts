@@ -1,4 +1,4 @@
-import { statSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { InvalidArgumentError } from "commander";
 import type { Command } from "commander";
@@ -8,6 +8,7 @@ import {
     fixIndex,
     formatPart,
     formatScan,
+    lostPointers,
     markAudited,
     projectKey,
     scanMemory,
@@ -40,13 +41,14 @@ export function registerMemoryCommands(program: Command): void {
         memory
             .command("scan")
             .description(
-                "Print one line per note that needs judgement (orphan, near-duplicate, dead file path, finished or "
-                    + "open work, cold, long) and the expired work notes. Writes nothing.",
+                "Print one line per note that needs attention (orphan, near-duplicate, dead file path, finished or "
+                    + "open work, cold, over its budget), the indexes to compact and the expired work notes. "
+                    + "Writes nothing.",
             ),
     )
         .option("--all", "Include notes unchanged since the last mark.")
         .option("--limit <n>", "Most flagged notes to print.", parseLimit, DEFAULT_LIMIT)
-        .option("--part <i/n>", "Print only share i of n of the flagged notes, all of it.", parsePart)
+        .option("--part <i/n>", "Print only share i of n of the flagged notes that need judging.", parsePart)
         .action((opts: LocationOpts & { all?: boolean; limit: number; part?: Part }): void => {
             run(opts, (location) => {
                 const report = scanMemory({ ...location, all: opts.all === true, now: new Date() });
@@ -71,29 +73,51 @@ export function registerMemoryCommands(program: Command): void {
     withLocationOptions(
         memory
             .command("fix-index")
-            .description("Remove index lines pointing at nothing and link every orphan note. Edits indexes only."),
+            .description(
+                "Remove index lines pointing at nothing and link every orphan note and unlinked sub-index. Edits "
+                    + "indexes only.",
+            ),
     )
-        .action((opts: LocationOpts): void => {
+        .option("--before <backup>", "Also name each file an index linked in this backup and none links now.")
+        .action((opts: LocationOpts & { before?: string }): void => {
             run(opts, (location) => {
+                if (opts.before !== undefined && !existsSync(join(opts.before, "memory"))) {
+                    process.stderr.write(`ac memory: no backup at ${opts.before}\n`);
+                    process.exitCode = 2;
+
+                    return;
+                }
                 const { removed, added } = fixIndex(location.memoryDir);
-                const lines = [
+                const changes = [
                     ...removed.map((change) => `removed ${change.index}: ${change.line}`),
                     ...added.map((change) => `added ${change.index}: ${change.line}`),
                 ];
-                process.stdout.write(`${lines.length === 0 ? "nothing to change" : lines.join("\n")}\n`);
+                const lost = opts.before === undefined ? [] : lostPointers(location.memoryDir, opts.before);
+                const lines = [
+                    ...(changes.length === 0 ? ["nothing to change"] : changes),
+                    ...lost.map((target) => `lost pointer: ${target}`),
+                ];
+                process.stdout.write(`${lines.join("\n")}\n`);
             });
         });
 
     withLocationOptions(
         memory
             .command("mark")
-            .description("Record every note's content and current signals as audited, so scan skips them."),
+            .description(
+                "Record every note's content and current signals as audited, so scan skips them, and list what is "
+                    + "still over its budget.",
+            ),
     )
         .option("--except <files...>", "Notes nobody judged, by file name; the next scan shows them again.")
         .action((opts: LocationOpts & { except?: string[] }): void => {
             run(opts, (location) => {
-                const count = markAudited({ ...location, except: opts.except, now: new Date() });
-                process.stdout.write(`marked ${count} notes as audited\n`);
+                const { marked, overBudget } = markAudited({ ...location, except: opts.except, now: new Date() });
+                const lines = [
+                    `marked ${marked} notes as audited`,
+                    ...(overBudget.length === 0 ? [] : ["still over budget or target:", ...overBudget]),
+                ];
+                process.stdout.write(`${lines.join("\n")}\n`);
             });
         });
 }

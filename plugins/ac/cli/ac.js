@@ -52553,7 +52553,7 @@ function print(text) {
 }
 
 // src/memory-cli.ts
-import { statSync as statSync8 } from "node:fs";
+import { existsSync as existsSync10, statSync as statSync8 } from "node:fs";
 import { join as join19, resolve as resolve5 } from "node:path";
 
 // src/memory-audit.ts
@@ -52583,8 +52583,7 @@ metadata:
 `;
 var UNSORTED_POINTER = `- [Unsorted](${UNSORTED_FILE}) - Notes not yet filed under a theme`;
 var STATE_FILE = "memory-audit.json";
-var INDEX_MAX_LINES = 72;
-var INDEX_MAX_BYTES = 9216;
+var LONG_POINTER_BYTES = 200;
 var DUP_THRESHOLD = 0.3;
 var DESCRIPTION_CHARS = 100;
 var GONE_SHOWN = 2;
@@ -52592,8 +52591,6 @@ var STALE_DONE_DAYS = 30;
 var COLD_DAYS = 60;
 var OPENED_WINDOW_DAYS = 30;
 var WORK_EXPIRY_DAYS = 14;
-var LONG_LINES = 40;
-var LONG_BYTES = 3072;
 var PREFERENCE_TYPES = new Set(["user", "feedback"]);
 var FINISHED_WORD = /\b(?:shipped|merged|fixed|landed|completed|superseded|resolved|abandoned)\b/i;
 var OPEN_WORD = new RegExp("\\b(?:todos?|pending|in\\s+progress|next\\s+steps?|deferred|follow-ups?|not\\s+yet|unverified|" + "open\\s+items?)\\b", "i");
@@ -52619,11 +52616,12 @@ function projectRoot(dir) {
   return git2(dir, ["rev-parse", "--show-toplevel"])?.trim() ?? dir;
 }
 function partOf(flagged, part, parts) {
-  const byFile = new Map(flagged.map((note) => [note.file, note]));
-  const size = Math.ceil(flagged.length / parts);
+  const judged = flagged.filter((note) => !isOnlyLong(note));
+  const byFile = new Map(judged.map((note) => [note.file, note]));
+  const size = Math.ceil(judged.length / parts);
   const shares = [[]];
   const placed = new Set;
-  for (const first of flagged) {
+  for (const first of judged) {
     if (shares.at(-1).length >= size) {
       shares.push([]);
     }
@@ -52640,19 +52638,25 @@ function partOf(flagged, part, parts) {
   }
   return shares[part - 1] ?? [];
 }
+function isOnlyLong(note) {
+  return note.signals.some((signal) => signal.startsWith("long:")) && note.signals.every((signal) => signal.startsWith("long:") || signal === "orphan");
+}
 function scanMemory(options) {
   const memoryDir = resolve4(options.memoryDir);
   const projectDir = resolve4(options.projectDir);
   const audit = collectAudit(memoryDir, projectDir, options.now);
   const state = readState(memoryDir);
   const changed = new Set(audit.notes.filter((note) => state?.notes[note.file]?.sha !== note.sha).map((note) => note.file));
-  const isSettled = (note, signals) => {
+  const unsettled = (note, signals) => {
+    if (options.all || changed.has(note.file)) {
+      return signals;
+    }
     const recorded = state?.notes[note.file]?.signals ?? [];
-    return !changed.has(note.file) && signals.every((signal) => signal === "orphan" || recorded.includes(signal) && !(signal.startsWith("dup:") && changed.has(signal.slice(4))));
+    return signals.filter((signal) => signal !== "orphan" && (!recorded.includes(signal) || signal.startsWith("dup:") && changed.has(signal.slice(4))));
   };
   const flagged = audit.notes.flatMap((note) => {
-    const signals = audit.signals.get(note.file) ?? [];
-    if (signals.length === 0 || !options.all && isSettled(note, signals)) {
+    const signals = unsettled(note, audit.signals.get(note.file) ?? []);
+    if (signals.length === 0) {
       return [];
     }
     return [{
@@ -52674,13 +52678,15 @@ function scanMemory(options) {
     orphans: [...audit.signals.values()].filter((signals) => signals.includes("orphan")).length,
     auditedAt: state?.audited_at,
     deadPointers: deadPointers(memoryDir, audit.indexes),
+    unlinkedIndexes: unlinkedIndexes(audit.indexes),
+    heavyIndexes: heavyIndexes(audit.indexes),
     flagged,
     expiredWork: expiredWorkNotes(join18(dirname6(memoryDir), "work"), options.now)
   };
 }
 function formatScan(report, limit) {
   return [
-    `notes ${report.notes}, changed ${report.changed}, flagged ${report.flagged.length}, ` + `orphans ${report.orphans}, last audit ${report.auditedAt?.slice(0, 10) ?? "never"}`,
+    `notes ${report.notes}, changed ${report.changed}, flagged ${report.flagged.length} ` + `(${report.flagged.filter(isOnlyLong).length} only long), ` + `orphans ${report.orphans}, last audit ${report.auditedAt?.slice(0, 10) ?? "never"}, ` + `note target ${formatSize(targetOf(noteBudget())) || "off"}`,
     ...scanBody(report, limit)
   ].join(`
 `);
@@ -52689,7 +52695,7 @@ function formatPart(report, part, parts) {
   const flagged = partOf(report.flagged, part, parts);
   return [
     `share ${part} of ${parts}: ${flagged.length} notes, all listed here`,
-    ...scanBody({ ...report, flagged, deadPointers: [], expiredWork: [] }, flagged.length)
+    ...scanBody({ ...report, flagged, deadPointers: [], unlinkedIndexes: [], heavyIndexes: [], expiredWork: [] }, flagged.length)
   ].join(`
 `);
 }
@@ -52701,6 +52707,7 @@ function scanBody(report, limit) {
   if (report.deadPointers.length > 0) {
     lines.push(`dead pointers: ${report.deadPointers.join(", ")}`);
   }
+  lines.push(...report.unlinkedIndexes.map((file) => `unlinked index: ${file}`), ...report.heavyIndexes.map((index) => `index ${formatIndex(index)}`));
   for (const note of report.flagged.slice(0, limit)) {
     lines.push(`${note.file} | ${note.type} | ${note.ageDays}d | opened ${note.opened} | ${formatSignals(note.signals)} | ` + cut(note.description));
   }
@@ -52731,7 +52738,9 @@ function markAudited(options) {
   };
   writeFileSync4(join18(dirname6(memoryDir), STATE_FILE), `${JSON.stringify(state, null, 2)}
 `);
-  return judged.length;
+  const longNotes = audit.notes.flatMap((note) => (audit.signals.get(note.file) ?? []).filter((signal) => signal.startsWith("long:")).map((signal) => `${note.file} ${signal.slice("long:".length)}`));
+  const fullIndexes = heavyIndexes(audit.indexes).filter((index) => index.overTarget).map(formatIndex);
+  return { marked: judged.length, overBudget: [...longNotes, ...fullIndexes] };
 }
 function fixIndex(memoryDir) {
   const before = readIndexes(memoryDir);
@@ -52752,16 +52761,17 @@ function fixIndex(memoryDir) {
     after.set(index, kept.join(`
 `));
   }
+  const unlinked = unlinkedIndexes(after).map((file) => pointerTo(readNote(join18(memoryDir, file))));
+  if (unlinked.length > 0) {
+    after.set(INDEX_FILE, appendLines(after.get(INDEX_FILE) ?? "", unlinked));
+    added.push(...unlinked.map((line) => ({ index: INDEX_FILE, line })));
+  }
   const orphans = findOrphans(readNotes(memoryDir), after);
   if (orphans.length > 0) {
-    const lines = orphans.map((note) => {
-      const description = note.description === "" ? "" : ` - ${cut(note.description)}`;
-      const target = /[()]/.test(note.file) ? `<${note.file}>` : note.file;
-      return `- [${note.name}](${target})${description}`;
-    });
+    const lines = orphans.map(pointerTo);
     const main = after.get(INDEX_FILE) ?? "";
     const candidate = appendLines(main, lines);
-    if (fitsIndexLimits(candidate)) {
+    if (!isOver(candidate, indexTarget())) {
       after.set(INDEX_FILE, candidate);
       added.push(...lines.map((line) => ({ index: INDEX_FILE, line })));
     } else {
@@ -52779,6 +52789,11 @@ function fixIndex(memoryDir) {
     }
   }
   return { removed, added };
+}
+function lostPointers(memoryDir, backupDir) {
+  const targets = (dir) => [...readIndexes(dir).values()].flatMap(linkTargets);
+  const linked = new Set(targets(memoryDir));
+  return [...new Set(targets(join18(backupDir, "memory")))].filter((target) => !linked.has(target) && targetExists(memoryDir, target));
 }
 function backupMemory(memoryDir, now) {
   const source = resolve4(memoryDir);
@@ -52833,6 +52848,7 @@ function collectAudit(memoryDir, projectDir, now) {
   const orphans = new Set(findOrphans(notes, indexes).map((note) => note.file));
   const duplicates = findDuplicates(notes);
   const exists = pathChecker(projectDir);
+  const budget = noteBudget();
   const signals = new Map(notes.map((note) => {
     const preference = PREFERENCE_TYPES.has(note.type);
     const age = ageInDays(note.modifiedMs, now);
@@ -52854,8 +52870,8 @@ function collectAudit(memoryDir, projectDir, now) {
     if (!preference && age > COLD_DAYS && !opened.has(note.file)) {
       found.push("cold");
     }
-    if (opened.has(note.file) && isLong(note.content)) {
-      found.push("long");
+    if (isOver(note.content, budget)) {
+      found.push(`long:${formatSize(sizeOf(note.content))}`);
     }
     return [note.file, found];
   }));
@@ -52864,9 +52880,59 @@ function collectAudit(memoryDir, projectDir, now) {
 function ageInDays(modifiedMs, now) {
   return Math.floor((now.getTime() - modifiedMs) / DAY_MS2);
 }
-function isLong(content) {
-  return content.replace(/\n$/, "").split(`
-`).length > LONG_LINES || Buffer.byteLength(content) > LONG_BYTES;
+function budgetLimit(name, fallback) {
+  const value = process.env[name] ?? "";
+  const limit = /^[0-9]+$/.test(value) ? Number(value) : fallback;
+  return limit === 0 ? Infinity : limit;
+}
+function noteBudget() {
+  return {
+    lines: budgetLimit("AC_MEMORY_NOTE_MAX_LINES", 40),
+    bytes: budgetLimit("AC_MEMORY_NOTE_MAX_BYTES", 3072)
+  };
+}
+function indexTarget() {
+  return targetOf({
+    lines: budgetLimit("AC_MEMORY_INDEX_MAX_LINES", 80),
+    bytes: budgetLimit("AC_MEMORY_INDEX_MAX_BYTES", 10240)
+  });
+}
+function targetOf(budget) {
+  return { lines: Math.floor(budget.lines * 0.9), bytes: Math.floor(budget.bytes * 0.9) };
+}
+function sizeOf(content) {
+  return { lines: content.replace(/\n$/, "").split(`
+`).length, bytes: Buffer.byteLength(content) };
+}
+function isOver(content, budget) {
+  const size = sizeOf(content);
+  return size.lines > budget.lines || size.bytes > budget.bytes;
+}
+function formatSize(size) {
+  return [
+    ...size.lines === Infinity ? [] : [`${size.lines}L`],
+    ...size.bytes === Infinity ? [] : [`${size.bytes}B`]
+  ].join("/");
+}
+function heavyIndexes(indexes) {
+  const target = indexTarget();
+  return [...indexes].map(([file, content]) => ({
+    file,
+    ...sizeOf(content),
+    longLines: file === INDEX_FILE ? countLongPointers(content) : 0,
+    overTarget: isOver(content, target)
+  })).filter((index) => index.overTarget || index.longLines > 0);
+}
+function countLongPointers(index) {
+  return index.split(`
+`).filter((line) => linkTargets(line).length > 0 && Buffer.byteLength(line) > LONG_POINTER_BYTES).length;
+}
+function formatIndex(index) {
+  return [
+    `${index.file} ${formatSize(index)}`,
+    ...index.overTarget ? [`target ${formatSize(indexTarget())}`] : [],
+    ...index.longLines > 0 ? [`${index.longLines} lines over ${LONG_POINTER_BYTES}B`] : []
+  ].join(", ");
 }
 function markdownFiles(dir) {
   if (!existsSync9(dir)) {
@@ -52879,6 +52945,15 @@ function isIndexFile(file) {
 }
 function readIndexes(memoryDir) {
   return new Map(markdownFiles(memoryDir).filter(isIndexFile).map((file) => [file, readFileSync10(join18(memoryDir, file), "utf8")]));
+}
+function unlinkedIndexes(indexes) {
+  const linked = new Set([...indexes].flatMap(([index, content]) => linkTargets(content).filter((target) => target !== index)));
+  return [...indexes.keys()].filter((file) => file !== INDEX_FILE && !linked.has(file));
+}
+function pointerTo(note) {
+  const description = note.description === "" ? "" : ` - ${cut(note.description)}`;
+  const target = /[()]/.test(note.file) ? `<${note.file}>` : note.file;
+  return `- [${note.name}](${target})${description}`;
 }
 function readNotes(memoryDir) {
   return markdownFiles(memoryDir).filter((file) => !isIndexFile(file)).map((file) => readNote(join18(memoryDir, file)));
@@ -53155,16 +53230,12 @@ function appendLines(content, lines) {
 `)}
 `;
 }
-function fitsIndexLimits(content) {
-  return content.replace(/\n$/, "").split(`
-`).length <= INDEX_MAX_LINES && Buffer.byteLength(content) <= INDEX_MAX_BYTES;
-}
 
 // src/memory-cli.ts
 var DEFAULT_LIMIT = 60;
 function registerMemoryCommands(program) {
   const memory = program.command("memory").description("Audit one project's Claude Code auto-memory: flag, back up, repair the index, record.");
-  withLocationOptions(memory.command("scan").description("Print one line per note that needs judgement (orphan, near-duplicate, dead file path, finished or " + "open work, cold, long) and the expired work notes. Writes nothing.")).option("--all", "Include notes unchanged since the last mark.").option("--limit <n>", "Most flagged notes to print.", parseLimit, DEFAULT_LIMIT).option("--part <i/n>", "Print only share i of n of the flagged notes, all of it.", parsePart).action((opts) => {
+  withLocationOptions(memory.command("scan").description("Print one line per note that needs attention (orphan, near-duplicate, dead file path, finished or " + "open work, cold, over its budget), the indexes to compact and the expired work notes. " + "Writes nothing.")).option("--all", "Include notes unchanged since the last mark.").option("--limit <n>", "Most flagged notes to print.", parseLimit, DEFAULT_LIMIT).option("--part <i/n>", "Print only share i of n of the flagged notes that need judging.", parsePart).action((opts) => {
     run(opts, (location) => {
       const report = scanMemory({ ...location, all: opts.all === true, now: new Date });
       const text = opts.part === undefined ? formatScan(report, opts.limit) : formatPart(report, opts.part.index, opts.part.of);
@@ -53178,22 +53249,38 @@ function registerMemoryCommands(program) {
 `);
     });
   });
-  withLocationOptions(memory.command("fix-index").description("Remove index lines pointing at nothing and link every orphan note. Edits indexes only.")).action((opts) => {
+  withLocationOptions(memory.command("fix-index").description("Remove index lines pointing at nothing and link every orphan note and unlinked sub-index. Edits " + "indexes only.")).option("--before <backup>", "Also name each file an index linked in this backup and none links now.").action((opts) => {
     run(opts, (location) => {
+      if (opts.before !== undefined && !existsSync10(join19(opts.before, "memory"))) {
+        process.stderr.write(`ac memory: no backup at ${opts.before}
+`);
+        process.exitCode = 2;
+        return;
+      }
       const { removed, added } = fixIndex(location.memoryDir);
-      const lines = [
+      const changes = [
         ...removed.map((change) => `removed ${change.index}: ${change.line}`),
         ...added.map((change) => `added ${change.index}: ${change.line}`)
       ];
-      process.stdout.write(`${lines.length === 0 ? "nothing to change" : lines.join(`
+      const lost = opts.before === undefined ? [] : lostPointers(location.memoryDir, opts.before);
+      const lines = [
+        ...changes.length === 0 ? ["nothing to change"] : changes,
+        ...lost.map((target) => `lost pointer: ${target}`)
+      ];
+      process.stdout.write(`${lines.join(`
 `)}
 `);
     });
   });
-  withLocationOptions(memory.command("mark").description("Record every note's content and current signals as audited, so scan skips them.")).option("--except <files...>", "Notes nobody judged, by file name; the next scan shows them again.").action((opts) => {
+  withLocationOptions(memory.command("mark").description("Record every note's content and current signals as audited, so scan skips them, and list what is " + "still over its budget.")).option("--except <files...>", "Notes nobody judged, by file name; the next scan shows them again.").action((opts) => {
     run(opts, (location) => {
-      const count = markAudited({ ...location, except: opts.except, now: new Date });
-      process.stdout.write(`marked ${count} notes as audited
+      const { marked, overBudget } = markAudited({ ...location, except: opts.except, now: new Date });
+      const lines = [
+        `marked ${marked} notes as audited`,
+        ...overBudget.length === 0 ? [] : ["still over budget or target:", ...overBudget]
+      ];
+      process.stdout.write(`${lines.join(`
+`)}
 `);
     });
   });
@@ -53730,10 +53817,10 @@ async function runExport(out, opts) {
     process.stderr.write(`skipped ${from}: ${ref} (${reason})
 `);
   }
-  print2(`exported ${report.items} items, ${report.decisions} decisions, ${report.files} files (${formatSize(report.bytes)}) to ${target}`);
+  print2(`exported ${report.items} items, ${report.decisions} decisions, ${report.files} files (${formatSize2(report.bytes)}) to ${target}`);
   print2(`open ${join22(target, "index.html")}`);
 }
-function formatSize(bytes) {
+function formatSize2(bytes) {
   const kilobytes = bytes / 1024;
   return kilobytes < 1024 ? `${kilobytes.toFixed(1)} KB` : `${(kilobytes / 1024).toFixed(1)} MB`;
 }
@@ -54454,7 +54541,7 @@ function ghFailed(deps, command, result) {
 
 // src/repo.ts
 import { spawn as spawn4 } from "node:child_process";
-import { existsSync as existsSync10, mkdirSync as mkdirSync10, renameSync as renameSync5, rmSync as rmSync4, writeFileSync as writeFileSync7 } from "node:fs";
+import { existsSync as existsSync11, mkdirSync as mkdirSync10, renameSync as renameSync5, rmSync as rmSync4, writeFileSync as writeFileSync7 } from "node:fs";
 import { tmpdir as tmpdir5 } from "node:os";
 import { dirname as dirname9, join as join24, resolve as resolve10 } from "node:path";
 var DEFAULT_MAX_MB = 200;
@@ -54469,7 +54556,7 @@ function defaultRepoDeps() {
     gh: (args) => runGh(args, GH_TIMEOUT_MILLIS2),
     extract: extractTarball,
     fs: {
-      exists: existsSync10,
+      exists: existsSync11,
       mkdir: (path) => {
         mkdirSync10(path, { recursive: true });
       },
@@ -55185,4 +55272,4 @@ registerReplaceCommands(program2);
 registerMemoryCommands(program2);
 await program2.parseAsync(process.argv);
 
-//# debugId=86B3369EBE4129F364756E2164756E21
+//# debugId=51A9AC1D7742C10064756E2164756E21

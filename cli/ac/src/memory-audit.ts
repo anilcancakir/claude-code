@@ -27,9 +27,8 @@ const UNSORTED_HEADER = "---\nname: index-unsorted\ndescription: \"Notes not yet
 const UNSORTED_POINTER = `- [Unsorted](${UNSORTED_FILE}) - Notes not yet filed under a theme`;
 const STATE_FILE = "memory-audit.json";
 
-// Past either limit, orphans move to the unsorted sub-index so the index stays cheap to load.
-const INDEX_MAX_LINES = 72;
-const INDEX_MAX_BYTES = 9216;
+// The index line of one note is a hook, not its content; past this it is worth shortening.
+const LONG_POINTER_BYTES = 200;
 
 /**
  * Cosine similarity from which two notes count as near-duplicate candidates. Tuned on the kodizm.com memory
@@ -44,8 +43,6 @@ const STALE_DONE_DAYS = 30;
 const COLD_DAYS = 60;
 const OPENED_WINDOW_DAYS = 30;
 const WORK_EXPIRY_DAYS = 14;
-const LONG_LINES = 40;
-const LONG_BYTES = 3072;
 
 const PREFERENCE_TYPES: ReadonlySet<string> = new Set(["user", "feedback"]);
 const FINISHED_WORD = /\b(?:shipped|merged|fixed|landed|completed|superseded|resolved|abandoned)\b/i;
@@ -77,7 +74,7 @@ export interface FlaggedNote {
     readonly type: string;
     readonly ageDays: number;
     readonly opened: number;
-    /** Every signal, `gone:` paths uncapped; only the printed line caps them. */
+    /** Every signal, or on a settled note the new ones only. Only the printed line caps the `gone:` paths. */
     readonly signals: readonly string[];
     readonly description: string;
 }
@@ -86,6 +83,23 @@ export interface WorkNote {
     readonly file: string;
     readonly ageDays: number;
     readonly description: string;
+}
+
+/** An index past 90% of its budget, or with pointer lines longer than a hook needs. */
+export interface HeavyIndex {
+    readonly file: string;
+    readonly lines: number;
+    readonly bytes: number;
+    /** Pointer lines over 200 bytes; 0 for a sub-index, which is not loaded into every session. */
+    readonly longLines: number;
+    readonly overTarget: boolean;
+}
+
+export interface MarkResult {
+    /** The number of notes recorded. */
+    readonly marked: number;
+    /** One line per note over its budget and per index over its target, judged or not. */
+    readonly overBudget: readonly string[];
 }
 
 export interface ScanReport {
@@ -98,6 +112,9 @@ export interface ScanReport {
     readonly auditedAt: string | undefined;
     /** `<index> -> <target>` for each index link whose target does not exist. */
     readonly deadPointers: readonly string[];
+    /** Sub-indexes no other index links, whose notes no session finds. */
+    readonly unlinkedIndexes: readonly string[];
+    readonly heavyIndexes: readonly HeavyIndex[];
     /** Most signal kinds first, then oldest. */
     readonly flagged: readonly FlaggedNote[];
     readonly expiredWork: readonly WorkNote[];
@@ -111,6 +128,11 @@ export interface IndexChange {
 export interface IndexRepair {
     readonly removed: readonly IndexChange[];
     readonly added: readonly IndexChange[];
+}
+
+interface Budget {
+    readonly lines: number;
+    readonly bytes: number;
 }
 
 interface Note {
@@ -161,14 +183,16 @@ function projectRoot(dir: string): string {
 
 /**
  * Part `part` (from 1) of `parts` near-equal shares of the flagged notes, so several readers can each take
- * one. A note stays with its flagged near-duplicates, because judging a pair takes both.
+ * one. A note stays with its flagged near-duplicates, because judging a pair takes both. Notes that are only
+ * long are in no share: whoever condenses one reads it anyway.
  */
 export function partOf(flagged: readonly FlaggedNote[], part: number, parts: number): FlaggedNote[] {
-    const byFile = new Map(flagged.map((note) => [note.file, note]));
-    const size = Math.ceil(flagged.length / parts);
+    const judged = flagged.filter((note) => !isOnlyLong(note));
+    const byFile = new Map(judged.map((note) => [note.file, note]));
+    const size = Math.ceil(judged.length / parts);
     const shares: FlaggedNote[][] = [[]];
     const placed = new Set<string>();
-    for (const first of flagged) {
+    for (const first of judged) {
         if (shares.at(-1)!.length >= size) {
             shares.push([]);
         }
@@ -179,7 +203,9 @@ export function partOf(flagged: readonly FlaggedNote[], part: number, parts: num
             }
             placed.add(note.file);
             shares.at(-1)!.push(note);
-            const partners = note.signals.filter((signal) => signal.startsWith("dup:")).map((signal) => signal.slice(4));
+            const partners = note.signals
+                .filter((signal) => signal.startsWith("dup:"))
+                .map((signal) => signal.slice(4));
             queue.push(...partners.flatMap((file) => byFile.get(file) ?? []));
         }
     }
@@ -187,7 +213,13 @@ export function partOf(flagged: readonly FlaggedNote[], part: number, parts: num
     return shares[part - 1] ?? [];
 }
 
-/** Flags the notes that need a model's judgement. Writes nothing. */
+/** True for a note that is over budget and shows nothing else but a missing index line, which `fixIndex` adds. */
+function isOnlyLong(note: FlaggedNote): boolean {
+    return note.signals.some((signal) => signal.startsWith("long:"))
+        && note.signals.every((signal) => signal.startsWith("long:") || signal === "orphan");
+}
+
+/** Flags the notes that need a model's judgement or condensing. Writes nothing. */
 export function scanMemory(options: ScanOptions): ScanReport {
     const memoryDir = resolve(options.memoryDir);
     const projectDir = resolve(options.projectDir);
@@ -197,18 +229,21 @@ export function scanMemory(options: ScanOptions): ScanReport {
         audit.notes.filter((note) => state?.notes[note.file]?.sha !== note.sha).map((note) => note.file),
     );
 
-    // 1. A settled note returns only for a signal not on record, or a near-duplicate partner that changed.
-    const isSettled = (note: Note, signals: readonly string[]): boolean => {
+    // 1. A settled note returns only with a signal not on record, or a near-duplicate partner that changed.
+    const unsettled = (note: Note, signals: readonly string[]): readonly string[] => {
+        if (options.all || changed.has(note.file)) {
+            return signals;
+        }
         const recorded = state?.notes[note.file]?.signals ?? [];
 
-        return !changed.has(note.file) && signals.every((signal) =>
-            signal === "orphan"
-            || (recorded.includes(signal) && !(signal.startsWith("dup:") && changed.has(signal.slice(4)))));
+        return signals.filter((signal) =>
+            signal !== "orphan"
+            && (!recorded.includes(signal) || (signal.startsWith("dup:") && changed.has(signal.slice(4)))));
     };
 
     const flagged = audit.notes.flatMap((note): FlaggedNote[] => {
-        const signals = audit.signals.get(note.file) ?? [];
-        if (signals.length === 0 || (!options.all && isSettled(note, signals))) {
+        const signals = unsettled(note, audit.signals.get(note.file) ?? []);
+        if (signals.length === 0) {
             return [];
         }
 
@@ -234,6 +269,8 @@ export function scanMemory(options: ScanOptions): ScanReport {
         orphans: [...audit.signals.values()].filter((signals) => signals.includes("orphan")).length,
         auditedAt: state?.audited_at,
         deadPointers: deadPointers(memoryDir, audit.indexes),
+        unlinkedIndexes: unlinkedIndexes(audit.indexes),
+        heavyIndexes: heavyIndexes(audit.indexes),
         flagged,
         expiredWork: expiredWorkNotes(join(dirname(memoryDir), "work"), options.now),
     };
@@ -242,8 +279,10 @@ export function scanMemory(options: ScanOptions): ScanReport {
 /** Plain text for a model to read: a header, one line per flagged note up to `limit`, then expired work. */
 export function formatScan(report: ScanReport, limit: number): string {
     return [
-        `notes ${report.notes}, changed ${report.changed}, flagged ${report.flagged.length}, `
-            + `orphans ${report.orphans}, last audit ${report.auditedAt?.slice(0, 10) ?? "never"}`,
+        `notes ${report.notes}, changed ${report.changed}, flagged ${report.flagged.length} `
+            + `(${report.flagged.filter(isOnlyLong).length} only long), `
+            + `orphans ${report.orphans}, last audit ${report.auditedAt?.slice(0, 10) ?? "never"}, `
+            + `note target ${formatSize(targetOf(noteBudget())) || "off"}`,
         ...scanBody(report, limit),
     ].join("\n");
 }
@@ -257,7 +296,10 @@ export function formatPart(report: ScanReport, part: number, parts: number): str
 
     return [
         `share ${part} of ${parts}: ${flagged.length} notes, all listed here`,
-        ...scanBody({ ...report, flagged, deadPointers: [], expiredWork: [] }, flagged.length),
+        ...scanBody(
+            { ...report, flagged, deadPointers: [], unlinkedIndexes: [], heavyIndexes: [], expiredWork: [] },
+            flagged.length,
+        ),
     ].join("\n");
 }
 
@@ -269,6 +311,10 @@ function scanBody(report: ScanReport, limit: number): string[] {
     if (report.deadPointers.length > 0) {
         lines.push(`dead pointers: ${report.deadPointers.join(", ")}`);
     }
+    lines.push(
+        ...report.unlinkedIndexes.map((file) => `unlinked index: ${file}`),
+        ...report.heavyIndexes.map((index) => `index ${formatIndex(index)}`),
+    );
     for (const note of report.flagged.slice(0, limit)) {
         lines.push(
             `${note.file} | ${note.type} | ${note.ageDays}d | opened ${note.opened} | ${formatSignals(note.signals)} | `
@@ -292,10 +338,11 @@ function scanBody(report: ScanReport, limit: number): string[] {
  * Records the hash and current signals of every topic note as audited, apart from the `except` files,
  * which nobody judged and the next scan therefore shows again.
  *
- * @returns the number of notes recorded.
  * @throws Error when an `except` file is not a note, because a typo would settle the note it meant.
  */
-export function markAudited(options: Omit<ScanOptions, "all"> & { readonly except?: readonly string[] }): number {
+export function markAudited(
+    options: Omit<ScanOptions, "all"> & { readonly except?: readonly string[] },
+): MarkResult {
     const memoryDir = resolve(options.memoryDir);
     const except = new Set(options.except);
     const audit = collectAudit(memoryDir, resolve(options.projectDir), options.now);
@@ -314,12 +361,19 @@ export function markAudited(options: Omit<ScanOptions, "all"> & { readonly excep
     };
     writeFileSync(join(dirname(memoryDir), STATE_FILE), `${JSON.stringify(state, null, 2)}\n`);
 
-    return judged.length;
+    const longNotes = audit.notes.flatMap((note) =>
+        (audit.signals.get(note.file) ?? [])
+            .filter((signal) => signal.startsWith("long:"))
+            .map((signal) => `${note.file} ${signal.slice("long:".length)}`));
+    const fullIndexes = heavyIndexes(audit.indexes).filter((index) => index.overTarget).map(formatIndex);
+
+    return { marked: judged.length, overBudget: [...longNotes, ...fullIndexes] };
 }
 
 /**
- * Removes index lines whose only link is dead, then links every orphan: from MEMORY.md while it stays
- * within its limits, else from `_index-unsorted.md`. Writes only files whose content changed.
+ * Removes index lines whose only link is dead, links every unlinked sub-index from MEMORY.md, then links
+ * every orphan: from MEMORY.md while it stays within 90% of its budget, else from `_index-unsorted.md`.
+ * Writes only files whose content changed.
  */
 export function fixIndex(memoryDir: string): IndexRepair {
     const before = readIndexes(memoryDir);
@@ -347,19 +401,20 @@ export function fixIndex(memoryDir: string): IndexRepair {
         after.set(index, kept.join("\n"));
     }
 
-    // 2. Link the orphans, all to one place.
+    // 2. Link the lost sub-indexes, or every note they list stays out of reach.
+    const unlinked = unlinkedIndexes(after).map((file) => pointerTo(readNote(join(memoryDir, file))));
+    if (unlinked.length > 0) {
+        after.set(INDEX_FILE, appendLines(after.get(INDEX_FILE) ?? "", unlinked));
+        added.push(...unlinked.map((line) => ({ index: INDEX_FILE, line })));
+    }
+
+    // 3. Link the orphans, all to one place.
     const orphans = findOrphans(readNotes(memoryDir), after);
     if (orphans.length > 0) {
-        const lines = orphans.map((note) => {
-            const description = note.description === "" ? "" : ` - ${cut(note.description)}`;
-
-            const target = /[()]/.test(note.file) ? `<${note.file}>` : note.file;
-
-            return `- [${note.name}](${target})${description}`;
-        });
+        const lines = orphans.map(pointerTo);
         const main = after.get(INDEX_FILE) ?? "";
         const candidate = appendLines(main, lines);
-        if (fitsIndexLimits(candidate)) {
+        if (!isOver(candidate, indexTarget())) {
             after.set(INDEX_FILE, candidate);
             added.push(...lines.map((line) => ({ index: INDEX_FILE, line })));
         } else {
@@ -379,6 +434,20 @@ export function fixIndex(memoryDir: string): IndexRepair {
     }
 
     return { removed, added };
+}
+
+/**
+ * The files an index of the backup linked, that still exist and that no index links now. `fixIndex` cannot
+ * see such a loss when another note links the file, or when it is not a note.
+ *
+ * @param backupDir a directory {@link backupMemory} created.
+ */
+export function lostPointers(memoryDir: string, backupDir: string): string[] {
+    const targets = (dir: string): string[] => [...readIndexes(dir).values()].flatMap(linkTargets);
+    const linked = new Set(targets(memoryDir));
+
+    return [...new Set(targets(join(backupDir, "memory")))]
+        .filter((target) => !linked.has(target) && targetExists(memoryDir, target));
 }
 
 /**
@@ -450,6 +519,7 @@ function collectAudit(memoryDir: string, projectDir: string, now: Date): Audit {
     const orphans = new Set(findOrphans(notes, indexes).map((note) => note.file));
     const duplicates = findDuplicates(notes);
     const exists = pathChecker(projectDir);
+    const budget = noteBudget();
 
     const signals = new Map(notes.map((note): [string, string[]] => {
         const preference = PREFERENCE_TYPES.has(note.type);
@@ -472,9 +542,9 @@ function collectAudit(memoryDir: string, projectDir: string, now: Date): Audit {
         if (!preference && age > COLD_DAYS && !opened.has(note.file)) {
             found.push("cold");
         }
-        // A long note costs tokens only when a session opens it; trimming an unread one never pays back.
-        if (opened.has(note.file) && isLong(note.content)) {
-            found.push("long");
+        // The size is part of the signal, so the caller sees how much has to go.
+        if (isOver(note.content, budget)) {
+            found.push(`long:${formatSize(sizeOf(note.content))}`);
         }
 
         return [note.file, found];
@@ -487,8 +557,81 @@ function ageInDays(modifiedMs: number, now: Date): number {
     return Math.floor((now.getTime() - modifiedMs) / DAY_MS);
 }
 
-function isLong(content: string): boolean {
-    return content.replace(/\n$/, "").split("\n").length > LONG_LINES || Buffer.byteLength(content) > LONG_BYTES;
+/**
+ * A limit from the environment, read as `posttooluse-memory-index-budget.sh` reads it: 0 turns the check off
+ * and anything but a whole number falls back to the default. Both have to agree, or the audit would leave
+ * notes that the hook then blocks on.
+ */
+function budgetLimit(name: string, fallback: number): number {
+    const value = process.env[name] ?? "";
+    const limit = /^[0-9]+$/.test(value) ? Number(value) : fallback;
+
+    return limit === 0 ? Infinity : limit;
+}
+
+function noteBudget(): Budget {
+    return {
+        lines: budgetLimit("AC_MEMORY_NOTE_MAX_LINES", 40),
+        bytes: budgetLimit("AC_MEMORY_NOTE_MAX_BYTES", 3072),
+    };
+}
+
+function indexTarget(): Budget {
+    return targetOf({
+        lines: budgetLimit("AC_MEMORY_INDEX_MAX_LINES", 80),
+        bytes: budgetLimit("AC_MEMORY_INDEX_MAX_BYTES", 10240),
+    });
+}
+
+/** 90% of a budget, the size the hook asks for, so the file can still grow a little after the audit. */
+function targetOf(budget: Budget): Budget {
+    return { lines: Math.floor(budget.lines * 0.9), bytes: Math.floor(budget.bytes * 0.9) };
+}
+
+function sizeOf(content: string): Budget {
+    return { lines: content.replace(/\n$/, "").split("\n").length, bytes: Buffer.byteLength(content) };
+}
+
+function isOver(content: string, budget: Budget): boolean {
+    const size = sizeOf(content);
+
+    return size.lines > budget.lines || size.bytes > budget.bytes;
+}
+
+/** `<lines>L/<bytes>B`, without a limit that is turned off. */
+function formatSize(size: Budget): string {
+    return [
+        ...(size.lines === Infinity ? [] : [`${size.lines}L`]),
+        ...(size.bytes === Infinity ? [] : [`${size.bytes}B`]),
+    ].join("/");
+}
+
+function heavyIndexes(indexes: ReadonlyMap<string, string>): HeavyIndex[] {
+    const target = indexTarget();
+
+    return [...indexes]
+        .map(([file, content]): HeavyIndex => ({
+            file,
+            ...sizeOf(content),
+            longLines: file === INDEX_FILE ? countLongPointers(content) : 0,
+            overTarget: isOver(content, target),
+        }))
+        .filter((index) => index.overTarget || index.longLines > 0);
+}
+
+function countLongPointers(index: string): number {
+    return index
+        .split("\n")
+        .filter((line) => linkTargets(line).length > 0 && Buffer.byteLength(line) > LONG_POINTER_BYTES)
+        .length;
+}
+
+function formatIndex(index: HeavyIndex): string {
+    return [
+        `${index.file} ${formatSize(index)}`,
+        ...(index.overTarget ? [`target ${formatSize(indexTarget())}`] : []),
+        ...(index.longLines > 0 ? [`${index.longLines} lines over ${LONG_POINTER_BYTES}B`] : []),
+    ].join(", ");
 }
 
 /** Names of the `*.md` files directly in `dir`, sorted; a missing directory holds none. */
@@ -513,6 +656,20 @@ function readIndexes(memoryDir: string): Map<string, string> {
             .filter(isIndexFile)
             .map((file) => [file, readFileSync(join(memoryDir, file), "utf8")]),
     );
+}
+
+function unlinkedIndexes(indexes: ReadonlyMap<string, string>): string[] {
+    const linked = new Set([...indexes].flatMap(([index, content]) =>
+        linkTargets(content).filter((target) => target !== index)));
+
+    return [...indexes.keys()].filter((file) => file !== INDEX_FILE && !linked.has(file));
+}
+
+function pointerTo(note: Note): string {
+    const description = note.description === "" ? "" : ` - ${cut(note.description)}`;
+    const target = /[()]/.test(note.file) ? `<${note.file}>` : note.file;
+
+    return `- [${note.name}](${target})${description}`;
 }
 
 function readNotes(memoryDir: string): Note[] {
@@ -881,9 +1038,4 @@ function appendLines(content: string, lines: readonly string[]): string {
     const base = content === "" || content.endsWith("\n") ? content : `${content}\n`;
 
     return `${base}${lines.join("\n")}\n`;
-}
-
-function fitsIndexLimits(content: string): boolean {
-    return content.replace(/\n$/, "").split("\n").length <= INDEX_MAX_LINES
-        && Buffer.byteLength(content) <= INDEX_MAX_BYTES;
 }
