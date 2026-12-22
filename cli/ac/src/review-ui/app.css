@@ -1437,7 +1437,8 @@ textarea:focus-visible {
 
 .rv-option-artifact {
     position: relative;
-    max-height: 560px;
+    /* One whole phone screen (844px and the frame's border), so a docked button is never cut off. */
+    max-height: 846px;
     margin-top: 12px;
     overflow: hidden;
     border-radius: var(--radius-m);

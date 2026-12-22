@@ -1,0 +1,92 @@
+import { afterEach, expect, test } from "bun:test";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { findChrome } from "./design-shot.ts";
+import { upsertDecision } from "./review-hub.ts";
+import { startReviewServer } from "./review-server.ts";
+import type { RunningReviewServer } from "./review-server.ts";
+import { ReviewStore } from "./review-store.ts";
+
+const CHROME = findChrome(process.env, existsSync);
+
+const roots: string[] = [];
+const servers: RunningReviewServer[] = [];
+
+afterEach(async () => {
+    await Promise.all(servers.splice(0).map((server) => server.close()));
+    for (const root of roots.splice(0)) {
+        rmSync(root, { force: true, recursive: true });
+    }
+});
+
+/** Bodies drawn at 390 CSS px, and the frame height the review page has to give each one. */
+const FRAMES = [
+    {
+        label: "screen",
+        body: "<main style=\"min-height:100vh\"><p>Question</p><button style=\"position:fixed;bottom:0\">Go</button></main>",
+        height: 844,
+    },
+    {
+        label: "tall",
+        body: "<div style=\"min-height:100vh\"><div style=\"height:1500px\">Long list</div></div>",
+        height: 1500,
+    },
+    {
+        label: "card",
+        body: "<div style=\"height:120px\">One component</div>",
+        height: 120,
+    },
+    // A part that grows with the frame has no document height to fit, so the frame keeps the screen's and scrolls.
+    {
+        label: "hero",
+        body: "<div style=\"height:100vh\">Hero</div><div style=\"height:500px\">More</div>",
+        height: 844,
+    },
+];
+
+test.skipIf(CHROME === undefined)("a live frame shows its document as a screen would", async () => {
+    const root = mkdtempSync(join(tmpdir(), "ac-review-ui-"));
+    roots.push(root);
+    const { store } = ReviewStore.init(root, { title: "T", lang: "en" });
+    for (const { label, body } of FRAMES) {
+        writeFileSync(join(root, `${label}.html`), `<!DOCTYPE html><body style="margin:0">${body}</body>`);
+    }
+    upsertDecision(store, {
+        id: "layout",
+        title: "Layout",
+        width: 390,
+        options: FRAMES.map(({ label }) => ({ label, kind: "html", src: `${label}.html` })),
+    });
+    const server = await startReviewServer({ root, port: 0 });
+    servers.push(server);
+
+    const dom = await renderedDom(CHROME ?? "", new URL("/review", server.url).href, join(root, "profile"));
+
+    const heights = Object.fromEntries(FRAMES.map(({ label }) => {
+        const frame = dom.match(new RegExp(`<iframe[^>]*src="[^"]*${label}\\.html[^>]*>`))?.[0] ?? "";
+        return [label, Number(frame.match(/height: (\d+)px/)?.[1])];
+    }));
+    expect(heights).toEqual(Object.fromEntries(FRAMES.map(({ label, height }) => [label, height])));
+}, 60_000);
+
+/** The page's DOM once its scripts and the frames' late measure (1 s) have run. */
+async function renderedDom(chrome: string, url: string, profile: string): Promise<string> {
+    const child = Bun.spawn(
+        [
+            chrome,
+            "--headless=new",
+            "--disable-gpu",
+            "--no-first-run",
+            "--window-size=2400,1400",
+            `--user-data-dir=${profile}`,
+            "--virtual-time-budget=5000",
+            "--dump-dom",
+            url,
+        ],
+        { stdout: "pipe", stderr: "ignore" },
+    );
+    const dom = await new Response(child.stdout).text();
+    await child.exited;
+    return dom;
+}

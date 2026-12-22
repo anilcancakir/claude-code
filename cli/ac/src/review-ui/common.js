@@ -993,11 +993,13 @@ const ReviewUI = (() => {
     }
 
     /**
-     * Live HTML surface: the iframe is sized to its document so it never scrolls, scaled down only when the
-     * column is narrower, and in pin mode a capture-phase click listener turns clicks into `element` pins.
+     * Live HTML surface: the iframe is sized to its document, measured at the height of a screen, so it scrolls
+     * only when the document has no height of its own. It is scaled down when the column is narrower, and in pin
+     * mode a capture-phase click listener turns clicks into `element` pins.
      */
     function liveSurface(ctx, item, host) {
         const width = item.width || DEFAULT_FRAME_WIDTH;
+        const screenHeight = Math.round(width * (width < PORTRAIT_BELOW ? PHONE_RATIO : WIDE_RATIO));
         const iframe = h("iframe", {
             src: fileUrl(item.src),
             title: item.name,
@@ -1030,7 +1032,7 @@ const ReviewUI = (() => {
 
         function showOpaque() {
             opaque = true;
-            height = Math.round(width * (width < PORTRAIT_BELOW ? PHONE_RATIO : WIDE_RATIO));
+            height = screenHeight;
             iframe.setAttribute("scrolling", "auto");
             fit();
         }
@@ -1045,18 +1047,39 @@ const ReviewUI = (() => {
             draw();
         }
 
+        /**
+         * The document's height, read synchronously at known frame heights: `100vh` follows the frame, so a frame
+         * that starts at 0 collapses a full-screen layout. `scrolls` marks a document that outgrows every frame
+         * fitted to it.
+         */
+        function documentSize(root) {
+            const contentAt = (frameHeight) => {
+                iframe.style.height = `${frameHeight}px`;
+                return root.scrollHeight;
+            };
+
+            // 1. Taller than a screen: fit it, unless a part of it grows with the frame.
+            const tall = contentAt(screenHeight);
+            if (tall > screenHeight) {
+                const scrolls = contentAt(tall) > tall;
+                return { height: scrolls ? screenHeight : tall, scrolls };
+            }
+
+            // 2. Shorter: shrink to it, unless it was laid out against the screen's height.
+            const natural = root.offsetHeight;
+            const settled = contentAt(natural);
+            return { height: root.offsetHeight < natural ? screenHeight : settled, scrolls: false };
+        }
+
         function measure() {
             const current = doc();
             if (!current || !current.documentElement) {
                 return;
             }
-            const next = current.documentElement.scrollHeight;
-            if (next !== height) {
-                height = next;
-                fit();
-            } else {
-                draw();
-            }
+            const size = documentSize(current.documentElement);
+            height = size.height;
+            iframe.setAttribute("scrolling", size.scrolls ? "auto" : "no");
+            fit();
         }
 
         function onFrameClick(event) {
@@ -1102,6 +1125,7 @@ const ReviewUI = (() => {
             // The observer has to come from the frame's own realm to watch its elements.
             docObserver = new iframe.contentWindow.ResizeObserver(() => measure());
             docObserver.observe(current.documentElement);
+            current.addEventListener("scroll", draw);
             if (ctx.editable) {
                 current.addEventListener("click", onFrameClick, true);
             }
@@ -1124,7 +1148,9 @@ const ReviewUI = (() => {
                 const rect = element ? element.getBoundingClientRect() : null;
                 const found = rect && (rect.width || rect.height);
                 const x = found ? rect.left + anchor.fx * rect.width : anchor.x * (root ? root.scrollWidth : width);
-                const y = found ? rect.top + anchor.fy * rect.height : anchor.y * (root ? root.scrollHeight : height);
+                const y = found
+                    ? rect.top + anchor.fy * rect.height
+                    : anchor.y * (root ? root.scrollHeight : height) - (root ? root.scrollTop : 0);
 
                 return pinDot(number, `${x * scale}px`, `${y * scale}px`, ghost);
             }));
