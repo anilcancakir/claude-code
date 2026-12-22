@@ -1,8 +1,8 @@
 # Hooks
 
-The `ac` plugin registers 41 hooks in `plugins/ac/hooks/hooks.json`, backed by 28 scripts under `plugins/ac/hooks/` (`iterm-agent-status.sh` is registered ten times, `session-lease-sweep.sh` three times, `posttooluse-cli-diagnostics.sh` twice). Hooks run code on your machine, so this page lists each one: when it fires, what it does, whether it can stop something, and how to turn it off.
+The `ac` plugin registers 31 hooks in `plugins/ac/hooks/hooks.json`, backed by 27 scripts under `plugins/ac/hooks/` (`session-lease-sweep.sh` is registered three times, `posttooluse-cli-diagnostics.sh` and `stop-keep-awake.sh` twice). Hooks run code on your machine, so this page lists each one: when it fires, what it does, whether it can stop something, and how to turn it off.
 
-Two guarantees hold for every hook. Many registrations are gated to the situation they serve: they do nothing unless an `ac` run owned by the current session is active in the project (`/ac:execute`, `/ac:auto`, `/ac:coordinate` or `ac:flow`), or the call comes from an `ac` subagent. The ten [iTerm2 tab status](#iterm2-tab-status) registrations do nothing until you opt in. The rest are registered for every session, among them the plan-mode block, the memory-file gate, the fork guard and the announce judge. Each also fails open: a missing tool (`jq`, `perl`, `rg`), an unreadable payload or marker, or any condition the script cannot evaluate lets the action through unchanged.
+Two guarantees hold for every hook. Many registrations are gated to the situation they serve: they do nothing unless an `ac` run owned by the current session is active in the project (`/ac:execute`, `/ac:auto`, `/ac:coordinate` or `ac:flow`), or the call comes from an `ac` subagent. The rest are registered for every session, among them the plan-mode block, the memory-file gate, the fork guard and the announce judge. Each also fails open: a missing tool (`jq`, `perl`, `rg`), an unreadable payload or marker, or any condition the script cannot evaluate lets the action through unchanged.
 
 "Can block" means different things per event. A `PreToolUse` hook can deny the tool call. A `Stop` or `SubagentStop` hook can keep the turn going once. A `SessionStart` or `PostToolUse` hook cannot stop anything: the latter runs after the tool has finished and can only hand Claude an instruction.
 
@@ -62,7 +62,7 @@ All four fire after the write or answer has happened, so none can undo it.
 
 ## Stop
 
-None of the six has a matcher. They fire when the main thread tries to end its turn; a subagent's end goes to `SubagentStop`. Blocking here keeps the turn going and hands Claude a reason. The five guards below can block; `session-lease-sweep.sh` never does.
+None of the seven has a matcher. They fire when the main thread tries to end its turn; a subagent's end goes to `SubagentStop`. Blocking here keeps the turn going and hands Claude a reason. The five guards below can block; `session-lease-sweep.sh` and `stop-keep-awake.sh` never do.
 
 All five guards allow the stop when the turn just scheduled a checkpoint (the last tool result in the transcript is the `ac-checkpoint` tool's `Checkpoint scheduled:`, with no compaction or typed prompt after it), because the mod compacts the session after the turn and starts the next step itself.
 
@@ -76,6 +76,7 @@ All five guards allow the stop without spending any budget when background work 
 | `stop-guard-announce.sh` | none | A turn ends in any interactive main-thread session, in any project, with no `/ac:execute` or `/ac:auto` marker of this session | Reads only the last paragraph of the reply (fenced and inline code removed). If it ends on an announced next step, an offer to continue, or a question asked in prose, a regex hit goes to a judge (see below); only a judge verdict of "keep working" continues the turn. At most 1 continuation per stall and 1 per prompt (`AC_ANNOUNCE_GUARD_MAX_BLOCKS`, `AC_ANNOUNCE_GUARD_MAX_TOTAL`). The continuation names a choice the user owes (an order the request left open, an outward action it did not name) as a case for AskUserQuestion, never for picking; it lists that case first for an offer or a question and the step the model owns first for an announced step. Skips headless and SDK runs, subagent stops, and the judge's own session. Registered with a 25 second timeout | Yes | `AC_ANNOUNCE_GUARD_MAX_BLOCKS=0` turns it off (default 1); `AC_ANNOUNCE_GUARD_MAX_TOTAL` (default 1); `AC_ANNOUNCE_JUDGE_MODEL` (default `sonnet`); `AC_ANNOUNCE_JUDGE_TIMEOUT` (seconds, default 20) |
 | `stop-guard-reply-language.sh` | none | A turn ends in an interactive main-thread session whose `language` setting is Turkish (read from the transcript's language attachment) | When the final reply carries no Turkish in its prose (fenced code, inline code, URLs and quotes left out) and runs past 160 characters, sends the turn back once and asks for the reply in Turkish, code and quoted output kept as they are; a requested artifact (commit message, PR or issue text, docs, a draft) gets one Turkish sentence instead of a translation. Once per turn: a typed prompt or an agent report starts one. A prompt in English prose or one that asks for English text is left alone. Marker under `${TMPDIR:-/tmp}/ac-reply-language/`. Registered with a 10 second timeout | Yes, once per turn | Remove or change the `language` setting |
 | `session-lease-sweep.sh` | none | A turn ends in any session | Looks for an orphaned test runner with one `ps` and one `awk` (about 60 ms): a process of yours reparented to launchd (ppid 1), at least 30 minutes old, whose command is a Flutter test binary or driver, `dart test`, `artisan test`, PHPUnit, Pest, ParaTest, `bun test`, Vitest, Jest or `playwright test`. Only on a hit it starts `ac lease reap` detached, which sends SIGTERM and, 5 seconds later, SIGKILL. Dev servers, queue workers, emulators and language servers are never matched; a runner orphaned in watch mode is | No | `ac lease reap --dry-run` lists what it would stop |
+| `stop-keep-awake.sh` | none, also on `SessionEnd` | A turn ends in any session, on macOS | While background work that will wake the session is running, holds one detached `caffeinate -i` so the Mac does not idle-sleep before the work reports. A stop with nothing in flight, and the end of the session, release it. The display still sleeps | No | `AC_KEEP_AWAKE=0`; `AC_KEEP_AWAKE_SECONDS` (default 21600) |
 
 The announce judge is an isolated `claude -p` call: no user settings or plugins (so none of these hooks load inside it), no MCP servers, no tools, no saved session, run from `$TMPDIR` under a perl `alarm`. It receives your last request (shortened to 1,500 characters) and the last 4,000 characters of the reply, and answers a yes or no. The turn ends normally on any timeout, error, unparsable answer, missing `claude` or `perl`, or when `ANTHROPIC_BASE_URL` is set (the `sonnet` alias would resolve to another provider's model, which was never measured). The guard also stays out of the way when the reply names something only you can supply (a credential, a login, a physical action).
 
@@ -92,12 +93,6 @@ The announce judge is an isolated `claude -p` call: no user settings or plugins 
 |---|---|---|---|---|---|
 | `session-lease-sweep.sh` | none | A session ends, except when the reason is `resume` | If this session recorded leases with `ac lease add`, runs `ac lease sweep` detached (it outlives the 1.5 second SessionEnd budget) to stop them. A lease is one of four kinds: a pid, an Android emulator, an iOS simulator or a Playwright session. Exits at once when jq, node, the bundle `cli/ac.js` or a lease file is missing | No | None |
 
-## iTerm2 tab status
-
-| Hook script | Matcher | Fires when | What it does | Can block | Switch or knob |
-|---|---|---|---|---|---|
-| `iterm-agent-status.sh` | none, on `SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `PermissionRequest`, `Notification`, `Stop`, `StopFailure`, `SubagentStop` and `SessionEnd` | Every one of those events, inside iTerm2, once `~/.config/iterm2/ac-agent-cookie` exists and iTerm2's Claude Code integration has installed `~/.config/iterm2/cc-status` | Passes the payload to iTerm2's `cc-status`, which sets the tab's status dot, with the cached API cookie in `ITERM2_COOKIE`, so `it2` does not start an `osascript` per hook (each one leaks WindowServer Mach ports). When the cache does not belong to the running iTerm2 it skips `cc-status` and asks for a reusable cookie in the background, at most once an hour; it also checks a cached cookie once an hour and drops it when iTerm2 refuses it. Lock and probe stamps sit next to the cache. Setup and the cookie's security tradeoff are in [Terminal setup](terminal-setup.md#tab-status-without-the-windowserver-leak) | No | Delete `~/.config/iterm2/ac-agent-cookie` |
-
 ## Network and processes
 
 No hook script contains a `curl`, `wget` or HTTP client call. The hits for `gh` and `http` in `plugins/ac/hooks` are patterns the guards match against commands (`pretooluse-bash-guard.sh`, `lib/wake-count.jq`) and URLs in comments.
@@ -113,7 +108,6 @@ Other hooks run local programs and make no connection themselves:
 
 - `session-lease-sweep.sh` starts `node` on the bundled CLI, which signals recorded pids and runs `adb`, `xcrun simctl` and `playwright-cli` for the leases a session recorded, and signals the orphaned test runners `ac lease reap` matches. `cli/ac/src/lease.ts` imports no network module.
 - `posttooluse-cli-diagnostics.sh` runs `php -l` and `dart analyze` on the edited file, through `perl hooks/lib/run-bounded.pl`, which starts them in a process group of their own. Those tools run your project's configuration and code; whether any of them touches the network is not verified. It keeps a slot directory and a pause marker per project under `$TMPDIR` (`ac-cli-diagnostics-*`), never in your repository.
-- `iterm-agent-status.sh` runs `pgrep`, `ps`, iTerm2's own `cc-status` and `it2` (which talk to iTerm2 over its local API socket), and, at most once an hour per iTerm2 process, one `osascript` that asks iTerm2 for a cookie. It writes only under `~/.config/iterm2/`.
 - `session-start-work-notes.sh` runs `git rev-parse`.
 - `session-start-plan-state.sh` runs `git log`; `session-start-working-rules.sh` runs `ps` (only with `AC_WORKING_RULES_APPENDED=1`) and writes `~/.claude/ac/working-rules.md`.
 - The `Bash` guards and budget hooks run `jq`, `awk`, `perl` and `rg` on the command text; none executes the command.
@@ -137,7 +131,7 @@ Set variables in `settings.json` under `env`; they reach hooks. `0` is the off v
 | Work notes context | `AC_WORK_NOTES=0` |
 | Memory audit reminder | `AC_MEMORY_REMINDER=0` |
 | Fork guard | `AC_FORK_GUARD=0` |
-| iTerm2 tab status (off by default) | delete `~/.config/iterm2/ac-agent-cookie` |
+| Keep awake | `AC_KEEP_AWAKE=0` |
 | Execute, auto and coordinate guards | `AC_STOP_GUARD_MAX_BLOCKS=0`, `AC_AUTO_MAX_BLOCKS=0`, `AC_COORDINATE_MAX_BLOCKS=0` (see the Stop table for what each leaves) |
 
 The explore call budget has only a limit (`AC_EXPLORE_MAX_CALLS`; `0` denies every call), not a switch. The other hooks have no per-hook switch: the plan-mode block, shell syntax guard, away guard, file-scope guard, subagent Bash guard search denials, explore read-only checks, subagent stop guard, plan state, PreCompact run state and lease sweep. Claude Code has no way to disable a single hook either; `"disableAllHooks": true` in settings turns off every hook, yours included, and disabling the plugin removes these.

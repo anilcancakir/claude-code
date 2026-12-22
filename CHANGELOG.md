@@ -18,6 +18,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The shell replace rule no longer denies a `sed -i` on `/dev/null`.
 
+### Removed
+
+- `iterm-agent-status.sh` and its ten registrations. iTerm2 3.7.10 sets the tab status through its own `it2 handle-agent-hook`, where we saw none of the `osascript` calls this hook existed to avoid, so with both installed every event updated the dot twice. If you followed the earlier terminal guide, run iTerm2's Claude Code integration installer again, because that guide removed its hooks and your tabs would have no status dot. Run `/reload-plugins` in open Claude Code sessions after the update, or restart them, since they keep calling the removed script until then. `docs/terminal-setup.md` says what to delete.
+
 ## [0.56.0] - 2026-12-22
 
 ### Changed
