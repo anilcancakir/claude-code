@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.57.0] - 2026-12-22
+
 ### Changed
 
 - `stop-guard-reply-language.sh` reads the transcript only when the reply is English. It used to scan the whole file at the end of every turn, 2.2 s on a 64 MB transcript, and ran into its 10 s timeout on long sessions. The same stop now takes about 0.1 s.
@@ -17,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - The shell replace rule no longer denies a `sed -i` on `/dev/null`.
+- Live frames in the review hub open at a screen's height. A frame that started at 0 collapsed every layout drawn against `100vh`, and a page with a part of that height grew without end.
 
 ### Removed
 
