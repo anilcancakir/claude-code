@@ -385,8 +385,8 @@ test("mcp proxy serves web-fetch and search-history without a bearer token", asy
 }, 30_000);
 
 test("mcp proxy dispatches search-history and serves the Claude Code instructions", async () => {
-    // search-history ingests the history root before it answers; an empty CLAUDE_CONFIG_DIR keeps the
-    // call off the developer's real ~/.claude/projects, whose size would otherwise set the test's runtime.
+    // search-history ingests every history source before it answers; empty roots keep the call off the
+    // developer's real Claude Code, Kiro and opencode sessions, whose size would otherwise set its runtime.
     const configDir = mkdtempSync(path.join(tmpdir(), "ac-mcp-history-"));
     const env = {
         ...Object.fromEntries(
@@ -395,6 +395,8 @@ test("mcp proxy dispatches search-history and serves the Claude Code instruction
                 .filter(([k]) => k !== "KODIZM_MCP_TOKEN"),
         ),
         CLAUDE_CONFIG_DIR: configDir,
+        KIRO_HOME: path.join(configDir, "kiro"),
+        XDG_DATA_HOME: path.join(configDir, "data"),
     };
 
     const transport = new StdioClientTransport(
