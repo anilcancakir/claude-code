@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.56.0] - 2026-12-22
+
 ### Changed
 
 - `/ac:memory` brings notes and indexes to their size budget. `ac memory scan` flags every note over the budget with its size, opened lately or not, and names each index past 90% of its budget and a `MEMORY.md` with pointer lines over 200 bytes. The skill condenses the notes you approve (a long list goes to `ac:plan-worker-junior`). It compacts the index without asking, because every note keeps its pointer: shorter lines first, then whole themes of a full `MEMORY.md` into `_index-<theme>.md`. `ac memory fix-index --before <backup>` names each pointer that went missing, `fix-index` also links a sub-index nothing points at, and `ac memory mark` lists what is still over. The limits come from the budget hook's `AC_MEMORY_NOTE_MAX_*` and `AC_MEMORY_INDEX_MAX_*` variables.
