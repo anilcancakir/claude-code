@@ -15,6 +15,7 @@ type World = {
     compactions: (string | undefined)[];
     commands: { command: string; args: string }[];
     prompts: { text: string; asUser: boolean }[];
+    contexts: (readonly string[])[];
     pendingWrites: unknown[];
     toasts: string[];
 };
@@ -24,7 +25,7 @@ type WorldOptions = {
     window?: number;
     compactWindow?: number;
     unknownCommand?: string;
-    agents?: AgentInfo['taskStatus'][];
+    agents?: (AgentInfo['taskStatus'] | 'idle')[];
     compact?: SessionCompactResult;
     env?: Readonly<Record<string, string>>;
     compactRefusals?: number;
@@ -67,6 +68,7 @@ function world(on: On, options: WorldOptions = {}): World {
         compactions: [],
         commands: [],
         prompts: [],
+        contexts: [],
         pendingWrites: [],
         toasts: [],
     }
@@ -126,6 +128,7 @@ function world(on: On, options: WorldOptions = {}): World {
         return { value: undefined }
     })
     on('prompt.submit', (_, e) => {
+        recorded.contexts.push(e.context ?? [])
         recorded.prompts.push({ text: e.text, asUser: e.origin.kind === 'plugin' && e.origin.asUser === true })
 
         return { text: e.text }
@@ -134,12 +137,15 @@ function world(on: On, options: WorldOptions = {}): World {
     return recorded
 }
 
-function agent(taskStatus: AgentInfo['taskStatus'], index: number): AgentInfo {
+function agent(state: AgentInfo['taskStatus'] | 'idle', index: number): AgentInfo {
+    // A teammate between turns: idle, while its task still counts as running.
+    const taskStatus = state === 'idle' ? 'running' : state
+
     return {
         id: `agent-${index}`,
         description: 'background work',
         type: 'general-purpose',
-        status: taskStatus === 'paused' ? 'idle' : taskStatus,
+        status: state === 'paused' ? 'idle' : state,
         kind: 'local_agent',
         taskStatus,
         label: 'background work',
@@ -406,6 +412,127 @@ test('a rejected resume toasts once and never compacts again', async ($, on) => 
     expect(seen.compactions).toEqual(['keep the plan path'])
     expect(seen.toasts).toHaveLength(1)
     expect(seen.toasts[0]).toContain('resume /nope y failed:')
+})
+
+test('a turn that ends while agents run compacts over the threshold and sends nothing', async ($, on) => {
+    const seen = world(on, { tokens: 300_000, compactWindow: 400_000, agents: ['running', 'completed', 'running'] })
+    await start($)
+
+    await $.turn.complete(turnEnd())
+    await seen.clock.settle()
+
+    expect(seen.compactions).toHaveLength(1)
+    expect(seen.compactions[0]).toContain('agent-0 (general-purpose): background work')
+    expect(seen.compactions[0]).toContain('agent-2 (general-purpose): background work')
+    expect(seen.compactions[0]).not.toContain('agent-1')
+    expect(seen.commands).toEqual([])
+    expect(seen.prompts).toEqual([])
+    expect(seen.toasts).toEqual([])
+})
+
+test('waiting for agents under the threshold does not compact', async ($, on) => {
+    const seen = world(on, { tokens: 200_000, compactWindow: 400_000, agents: ['running'] })
+    await start($)
+
+    await $.turn.complete(turnEnd())
+    await seen.clock.settle()
+
+    expect(seen.compactions).toEqual([])
+})
+
+test('a full context with no agent running and no checkpoint does not compact', async ($, on) => {
+    const seen = world(on, { agents: ['completed'] })
+    await start($)
+
+    await $.turn.complete(turnEnd())
+    await seen.clock.settle()
+
+    expect(seen.compactions).toEqual([])
+})
+
+test('an interrupted turn does not compact while agents run', async ($, on) => {
+    const seen = world(on, { agents: ['running'] })
+    await start($)
+
+    await $.turn.complete(turnEnd({ reason: 'aborted' }))
+    await $.turn.complete(turnEnd({ agentId: 'agent-0' }))
+    await seen.clock.settle()
+
+    expect(seen.compactions).toEqual([])
+})
+
+test('a report that arrives before the waiting compaction cancels it quietly', async ($, on) => {
+    const seen = world(on, { agents: ['running'], compactRefusals: 1 })
+    await start($)
+
+    await $.turn.complete(turnEnd())
+    await seen.clock.settle()
+    await $.prompt.submit({ text: 'agent-0 finished', wait: false, origin: { kind: 'task-notification' } })
+    await seen.clock.advance(1000)
+
+    expect(seen.compactions).toEqual([])
+    expect(seen.toasts).toEqual([])
+})
+
+test('a checkpoint keeps its instructions when an agent started after it', async ($, on) => {
+    const agents: WorldOptions['agents'] = []
+    const seen = world(on, { agents })
+    await start($)
+    await checkpoint($, '/x y', 'keep plan.md')
+    agents.push('running')
+
+    await $.turn.complete(turnEnd())
+    await seen.clock.settle()
+
+    expect(seen.compactions).toHaveLength(1)
+    expect(seen.compactions[0]).toContain('keep plan.md')
+    expect(seen.compactions[0]).toContain('/x y')
+    expect(seen.compactions[0]).toContain('agent-0')
+    expect(seen.commands).toEqual([])
+})
+
+test('an idle teammate is not a running agent', async ($, on) => {
+    const seen = world(on, { agents: ['idle'] })
+    await start($)
+
+    await $.turn.complete(turnEnd())
+    await seen.clock.settle()
+    expect(seen.compactions).toEqual([])
+
+    expect((await checkpoint($, '/x y')).startsWith('Checkpoint scheduled:')).toBe(true)
+})
+
+test('a second turn end replaces a compaction still waiting to run', async ($, on) => {
+    const seen = world(on, { agents: ['running'], compactRefusals: 1 })
+    await start($)
+
+    await $.turn.complete(turnEnd())
+    await seen.clock.settle()
+    await $.turn.complete(turnEnd({ turnId: 'turn-2' }))
+    await seen.clock.settle()
+    await seen.clock.advance(2000)
+
+    expect(seen.compactions).toHaveLength(1)
+})
+
+test('from half of the compaction window on, a prompt carries the fill', async ($, on) => {
+    const seen = world(on, { tokens: 248_000, compactWindow: 400_000 })
+    await start($)
+
+    await $.prompt.submit({ text: 'go on', wait: false, origin: { kind: 'composer' }, context: ['kept'] })
+
+    expect(seen.contexts).toHaveLength(1)
+    expect(seen.contexts[0]?.[0]).toBe('kept')
+    expect(seen.contexts[0]?.[1]).toContain('62% full (248000 of 400000 tokens')
+})
+
+test('under half of the compaction window a prompt is left alone', async ($, on) => {
+    const seen = world(on, { tokens: 120_000, compactWindow: 400_000 })
+    await start($)
+
+    await $.prompt.submit({ text: 'go on', wait: false, origin: { kind: 'composer' } })
+
+    expect(seen.contexts).toEqual([[]])
 })
 
 test('the turn answer passes through unchanged', async ($, on) => {
