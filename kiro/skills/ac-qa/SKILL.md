@@ -67,7 +67,7 @@ Merge the reports' `### Proposed learnings` and what you saw yourself (how the a
 
 ## Phase 6: Close
 
-Stop what you started and only that: check `ps -ww -o command= -p <pid>` still shows the boot command, then `kill $(cat "<run dir>/server.pid")`; a Tapir session you started stops with `"<run dir>/qa-tapir" stop` when that wrapper exists, else `dart run tapir stop`; `"<run dir>/qa-browser" close` when the agent-browser wrapper exists; `playwright-cli -s=<run id> close` when playwright-cli ran; never `close --all` or `close-all`. Delete `<run dir>/tmp/state.json` if it is there: it holds session cookies. Write the block below to `<run dir>/result.txt` and print it:
+Stop what you started and only that: check `ps -ww -o command= -p <pid>` still shows the boot command, then `kill $(cat "<run dir>/server.pid")`; a Tapir session you started stops with `"<run dir>/qa-tapir" stop` when that wrapper exists, else `dart run tapir stop`; `"<run dir>/qa-browser" close` when the agent-browser wrapper exists; `playwright-cli -s=<run id> close` when playwright-cli ran; never `close --all` or `close-all`. Then clear the scratch: delete every saved browser state under `<run dir>/tmp` whatever its name, because it holds session cookies (`tmp/tapir/state.json` is not one); move each other file under `tmp/` that `cases.md` or a report cites to `evidence/` and correct its path; when every stop succeeded, delete the rest with `cd "<run dir>" && rm -rf tmp`, else say in one line that it stays, since `tmp/tapir/state.json` is the only record of a tester session that may still run. Write the block below to `<run dir>/result.txt` and print it:
 
 ```
 QA result:

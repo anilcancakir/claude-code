@@ -101,7 +101,7 @@ Device emulation (user agent, touch, scale factor) and a bare resize are differe
 
     ```sh
     #!/bin/sh
-    exec "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless=new --window-size=1440,900 "$@"
+    exec "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless=new --window-size=1440,900 --disable-features=MacAppCodeSignClone "$@"
     ```
 
     On Linux the binary is `google-chrome`. A web start without `--cdp-port` opens a window of its own, whatever the project's skill says about it, so do not use it. A macOS app without `--background` comes to the front once, at launch, so reuse a live session instead of starting another.
