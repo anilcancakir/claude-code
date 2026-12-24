@@ -1,7 +1,7 @@
 {
     "$schema": "https://json.schemastore.org/claude-code-plugin-manifest.json",
     "name": "ac-checkpoint",
-    "version": "0.1.1",
+    "version": "0.2.0",
     "description": "Compacts a session at a safe point: through a checkpoint tool called at a boundary while context is large, after which the next step starts by itself, and on its own when a turn ends to wait for background agents.",
     "author": {
         "name": "Anilcan Cakir",

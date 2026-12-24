@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.58.0] - 2026-12-24
+
 ### Changed
 
 - "Plan this" now runs `ac:flow`, whatever the size of the work, and `/ac:plan` starts only when you name it. Past six slices the flow works in stages instead of asking whether to hand over to a bigger tool. `/ac:auto` starts a new request through `ac:flow` too, and carries a flow already under way with its plan as the frozen criteria.
