@@ -13,7 +13,7 @@ Take the first row that matches, unless the project's `CLAUDE.md` or `.ac/qa/lea
 | Web app or static site | agent-browser | playwright-cli |
 | CLI, API or library | the command itself, `curl`, the project's test runner | none |
 
-A Flutter app stays in Tapir, responsive cases included. A browser tool enters a Tapir run only for a web build, and only for what Tapir cannot do there: a security probe, real browser keys, or the network log. `ac:qa` prepares the agent-browser wrapper for such a run too and names it in `Tool`.
+A Flutter app stays in Tapir, the other responsive cases included. A browser tool enters a Tapir run only for a web build, and only for what Tapir cannot do there: the phone-width case, a security probe, real browser keys, or the network log. `ac:qa` prepares the agent-browser wrapper for every Tapir web run whose `Viewports` hold a phone, or that has one of the others, and names it in `Tool`.
 
 Record the result in `brief.md` as the tool name plus the exact invocations from the sections below, and add the `Project suites` command when the project has one.
 
@@ -23,6 +23,7 @@ The user keeps working while a run goes on, so a run takes neither their focus n
 
 - Browsers run headless. No `--headed`, no `open -a`, no `playwright-cli show`.
 - Never bring a window to the front: no `osascript ... activate`, no `Page.bringToFront`. A case that works only in the front window is BLOCKED with that reason.
+- Boot a simulator with `xcrun simctl boot <id>` and an emulator with `-no-window`, so neither opens a window.
 - One browser per run. A second one only for a case that needs two users at once, closed when that case ends.
 - Wait for a condition (`wait --text`, `tapir:wait_for`), never for a time: a `sleep` costs its full length even when the page was ready at once.
 - A snapshot is text and cheap; a screenshot you open costs far more. Open an image only to judge how something looks.
@@ -73,60 +74,62 @@ Device emulation (user agent, touch, scale factor) and a bare resize are differe
 
 ### Tapir
 
-- CLI: `./bin/dowel` when the project has it, else `dart run tapir`. The commands are the same; this section writes `dart run tapir`.
+- How to drive the app is in the project's own `tapir` skill, `.claude/skills/tapir/`. Read its `references/cli-commands.md` (every command, its flags, output and exit codes) before the first command, and its `SKILL.md` when an action is refused, a ref goes stale or a result is unclear. `ac:qa` puts both absolute paths in `Tool`. This section holds only what a QA run adds, and it wins where the two differ: booting, stopping, windows and evidence. A project without the skill has `<command> --help` and https://anilcancakir.com/tapir/docs/llms.txt.
+- The skill can be newer or older than the package the app runs, so `--help` decides whether a flag exists. One look at `dart run tapir tapir:tap --help` settles the driving flags: with `--find=<label>` there, act by label and skip the snapshot that only fetches a ref.
+- CLI: `./bin/dowel` when the project has it, else `dart run tapir`, from the app's project root (the directory holding `pubspec.yaml`), about 0.4 s a command. The commands are the same; this section writes `dart run tapir`.
 - Marker: `tapir` under `dependencies` in `pubspec.yaml` and `TapirPlugin.install()` in `lib/main.dart`. A `fluttersdk_dusk` entry instead is the predecessor package, which has no `tapir:*` commands: treat it as a Flutter app without Tapir, and add a `## Known gaps` bullet pointing at the migration guide (https://anilcancakir.com/tapir/docs/getting-started/migrating-from-fluttersdk-dusk.md).
-- Docs: https://anilcancakir.com/tapir/docs/llms.txt lists every command page. Every command is `dart run tapir <command>` from the app's project root (the directory holding `pubspec.yaml`), about 0.4 s each.
-- Boot: first `dart run tapir status`. It is this project's own session only with `"alive":true`, `"ownedByThisProject":true` and no `booting` (it falls back to a shared pointer naming whichever app started last, which may belong to another project), and then nothing is booted. Otherwise `ac:qa` runs `dart run tapir start --device=<id> --cdp-port=<port> --port=<port> --vm-service-port=<port> --timeout=240` in one foreground Bash call with `timeout: 330000`, the wait plus the time `start` needs to clean up.
+- Boot: first `dart run tapir status`. The session is this app's own only with `"alive":true` and a `projectRoot` equal to the app's root (`pwd -P` there), and then nothing is booted. `ownedByThisProject` is not enough: in a worktree inside the main checkout it is `true` for the main checkout's app, which runs other code. When the own session also shows `"booting":true`, never run `start` over it, because that orphans the app: repeat `dart run tapir tapir:get_routes` until it stops exiting 75 (still building); `status` alone never clears `booting`. Otherwise `ac:qa` runs `dart run tapir start --device=<id> --cdp-port=<port> --port=<port> --vm-service-port=<port> --timeout=240` in one foreground Bash call with `timeout: 540000`: with `--cdp-port` the wait applies twice, to the web server and to the VM Service.
   - Device: the one `CLAUDE.md` or `.ac/qa/learnings.md` names, else `chrome` when the project has `web/`, else a booted simulator or the host desktop from `flutter devices`. `--cdp-port` is what makes web screenshots and the viewport commands work and it removes `tapir_evaluate`, so leave it off for a native device.
-  - Window: `--cdp-port` opens a visible Chrome window. A macOS app opens in front once, at launch, so reuse a live session instead of starting another. Read `dart run tapir start --help` before a boot: add `--headless` (web) or `--background` (macOS) when it lists the flag.
+  - Window: read `dart run tapir start --help` first and add `--headless` (web) or `--background` (macOS) when it lists the flag. When it does not, a web start opens a Chrome window, so give it a headless one: write this to `<run dir>/tmp/chrome-headless`, `chmod +x` it and put `DOWEL_CHROME_BIN="<run dir>/tmp/chrome-headless"` before the `start` command. A session does not remember it: after a fix use `hot-restart`, and when only a full `restart` will do, give that command the same prefix.
+
+    ```sh
+    #!/bin/sh
+    exec "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless=new --window-size=1440,900 "$@"
+    ```
+
+    On Linux the binary is `google-chrome`. A web start without `--cdp-port` opens a window of its own, whatever the project's skill says about it, so do not use it. A macOS app without `--background` comes to the front once, at launch, so reuse a live session instead of starting another.
   - Ports: choose free ones (`lsof -nP -iTCP:<port> -sTCP:LISTEN`) rather than the defaults 3100 (web) and 8181 (VM service), which another session's app often holds; `--cdp-port` has no default. The session is keyed by the project root, so another project's session is not touched.
-  - `start` detaches, prints `✓ vmServiceUri=...` and exits 0 once the session is recorded. On the `--cdp-port` branch a failure stops what it launched. On a native device a first build (CocoaPods, Gradle) that outlasts `--timeout` exits 75 with `flutter run` still building and `booting: true` recorded: that is not a failure, so retry `dart run tapir status` until `booting` is gone (or boot with `--timeout=600`). Either way set `STARTED_SERVER`, because `dart run tapir stop` has to end whatever `start` launched. A cold web build can pass the 90 s default, hence `--timeout`. `dart run tapir logs` prints the captured `flutter run` log (Tapir writes no `server.log`), which a could-not-run report quotes. Never boot with `--release`: the plugin is guarded by `!kReleaseMode` and a release build registers nothing.
+  - `start` detaches, prints `✓ vmServiceUri=...` and exits 0 once the session is recorded. On the `--cdp-port` branch a failure stops what it launched. On a native device a first build (CocoaPods, Gradle) that outlasts `--timeout` exits 75 with `flutter run` still building and `booting: true` recorded: that is not a failure, so repeat `dart run tapir tapir:get_routes` until it stops exiting 75. Either way set `STARTED_SERVER`, because `dart run tapir stop` has to end whatever `start` launched. A cold web build can pass the 90 s default, hence `--timeout`. `dart run tapir logs` prints the captured `flutter run` log (Tapir writes no `server.log`), which a could-not-run report quotes. Never boot with `--release`: the plugin is guarded by `!kReleaseMode` and a release build registers nothing.
 - Stop: `dart run tapir stop` ends `flutter run` and its Chrome and removes the session. The detached `flutter run` outlives the shell, so lease it as a crash net with `lease add --kind pid --pid <pid from dart run tapir status> --match flutter`. A sweep signals that pid alone (it is not a process group leader), so `frontend_server` and Chrome can survive it; a web session leases `chromePid` too (`--match remote-debugging-port`, not tried). Release the leases after `dart run tapir stop`.
 - Existing suite: the project's own `flutter test` (`testing.command` in `CLAUDE.md`) as the regression case. Tapir has no suite of its own.
 - Throwaway spec: none. A case is a few commands or one `dart run tapir tapir:run "<step>" "<step>"` batch (steps are verbs such as `tap --ref=q4`, and the last step's output is printed in full); a batch worth rerunning in the retest goes in `<run dir>/specs/<case id>.sh`.
-- Preflight: `dart run tapir tapir:doctor` exits 0 with a `✓ Semantics tree forced on` row. Exit 1 means no `ext.tapir.*` is registered or the Semantics tree is off: one `dart run tapir hot-restart` and a second doctor run tell a missing `TapirPlugin.install()` from a stale session. A command that exits 75 right after a restart only needs a retry. Then `dart run tapir tapir:snap --interactiveOnly` prints refs. A failure falls back as the table at the top says.
-- Driving, with evidence going into `<run dir>/evidence/`:
-
-  ```bash
-  dart run tapir tapir:snap --interactiveOnly            # only nodes with refs, no plain text; drop the flag, or add --grep=<regex> / --within=<eN>, to read result text
-  dart run tapir tapir:tap --ref=e8                      # a ref belongs to the snapshot that issued it
-  dart run tapir tapir:fill --ref=e1 --text="value"      # focus, clear, type in one call
-  dart run tapir tapir:find --text="Save"                # a q<N> handle that survives rebuilds
-  dart run tapir tapir:wait_for --text="Saved"           # --textGone, --timeoutMs (default 5000)
-  dart run tapir tapir:navigate --route=/settings        # tapir:get_routes prints the current location
-  dart run tapir tapir:screenshot --output=<run dir>/evidence/<case-id>-<slug>.png
-  dart run tapir tapir:exceptions --since=<iso8601>      # cumulative, so note the time before the action
-  dart run tapir tapir:console --limit=20
-  dart run tapir tapir:reset_overlays                    # between cases: pops dialogs and sheets
-  dart run tapir hot-restart                             # drops Dart state, keeps the process; persisted storage (login, prefs) survives
-  ```
-
+- Preflight: `dart run tapir tapir:doctor` exits 0 with a `✓ Semantics tree forced on` row. Exit 1 means no `ext.tapir.*` is registered or the Semantics tree is off: one `dart run tapir hot-restart` and a second doctor run tell a missing `TapirPlugin.install()` from a stale session. A command that exits 75 right after a restart only needs a retry. When doctor warns that the page is hidden, stop here: see the already open session below. Then `dart run tapir tapir:snap` prints refs; that is the proof, because a doctor row that says `Skipped` still exits 0. When a web app's Tapir fails preflight, `ac:qa` (never the tester) falls back to agent-browser: it stops the session this run started with `dart run tapir stop`, then boots the build with `flutter run -d web-server`, so that Tapir's Chrome does not stay open, unused, beside the browser that tests.
+- Evidence: `tapir:screenshot --output="<run dir>/evidence/<case-id>-<slug>.png"`, or the output of the acting command redirected into a `.txt`. `tapir:exceptions --since=<iso8601>` is cumulative, so note the time before the action.
 - Fewer calls (each call is a turn):
-  - Setup goes in one batch: `dart run tapir tapir:run "reset_overlays" "navigate --route=/settings" "snap"`. It stops at the first failing step and prints the last step's output in full. `resize_viewport`, `device_profile` and `doctor` do not run inside a batch.
-  - Act and observe in one call: `tapir:tap --ref=e8 --snapshot=diff` returns only the lines the tap changed. It compares with the last unfiltered `tapir:snap`, so take one first; a snap with `--interactiveOnly`, `--grep` or `--within` does not move that baseline. `fill`, `type`, `navigate` and `scroll` take the flag too.
-  - Wait with `tapir:wait_for --text="Saved"`, which exits 1 when the text never comes. `tapir:tap --until="Saved"` exits 0 either way: read `untilMatched` in its output.
-- Fresh state on a web session: close overlays, go back to the start route, and only then `hot-restart`, because a restart keeps the route in the URL. Poll with `tapir:snap` afterwards; a `wait_for` sent during the restart can get lost. In a script (eight of eight starts in a live check, 2 to 5 s each):
+  - Setup goes in one `tapir:run` batch. `resize_viewport`, `device_profile` and `doctor` do not run inside one.
+  - Act and check in one call: `--snapshot=diff` on the action (after one unfiltered `tapir:snap` as its baseline), or the action and a `tapir:wait_for --text` behind it.
+  - `--until=<text>` acts and waits in one command. Read `untilMatched`, and `alreadyPresent` where it is printed: a text that was there before the action proves nothing. Rely on its exit code only when `tapir:tap --help` lists `--find`; before that it exits 0 when the text never came.
+- Fresh state on a web session: close overlays, go back to the start route, and only then `hot-restart`, because a restart keeps the route in the URL. `hot-restart` returns before the restart happens, which takes seconds on a larger app, so wait for its line in the log: until then a snapshot shows the old state. Then poll with `tapir:snap`; a `wait_for` sent during the restart can get lost. In a script:
 
   ```bash
   T() { dart run tapir "$@" 2>&1; }
+  ref() {     # the first match; a warning on stderr when the label is not unique
+    T tapir:snap | grep -F -- "- $1" | sed -nE 's/.*\[ref=(e[0-9]+)\].*/\1/p' |
+      awk -v l="$1" 'NR == 1 { print } END { if (NR > 1) print "AMBIGUOUS: " NR " x " l > "/dev/stderr" }'
+  }
+  restarts() { T logs | grep -c '^Restarted application'; }
+  tap() { T tapir:tap --ref="$(ref "button \"$1\"")" --snapshot=diff; }      # with --find: T tapir:tap --find="$1" --snapshot=diff
+  fill() { T tapir:fill --ref="$(ref "textbox \"$1\"")" --text="$2"; }
   fresh() {   # $1: a text only the untouched start page shows
     T tapir:reset_overlays > /dev/null
-    for i in 1 2 3 4 5; do T tapir:get_routes | grep -q '"location": "/"' && break; T tapir:navigate_back > /dev/null; done
-    T hot-restart > /dev/null
+    for i in 1 2 3 4 5; do T tapir:get_routes | grep -qE '"(location|uri)": "/"' && break; T tapir:navigate_back > /dev/null; done
+    T tapir:get_routes | grep -qE '"uri": "/[^"]' && T tapir:navigate --route=/ > /dev/null      # an app with a Router
+    n=$(restarts); T hot-restart > /dev/null
+    for i in $(seq 1 60); do [ "$(restarts)" -gt "$n" ] && break; done
+    [ "$(restarts)" -gt "$n" ] || { echo "NOT RESTARTED"; return 1; }
     for i in $(seq 1 15); do T tapir:snap | grep -q "$1" && return 0; done
     echo "NOT FRESH"; return 1
   }
   fresh "Total: 30.00" && case_f01      # a case whose start failed does not run its steps
   ```
 
-  `tapir:navigate --route=/` pushes a second copy of the start page instead of going back to the first. Leave the restart out when no Dart state has to go: one sometimes leaves the headless page drawing without end, which slows every later command.
+  Without a Router, `tapir:navigate --route=/` pushes a second copy of the start page instead of going back to the first. Leave the restart out when no Dart state has to go: one sometimes leaves the headless page drawing without end, which slows every later command.
 - One browser on the app at a time: while a second browser has a Tapir session's URL open, every `tapir:*` command times out after about 11 s, and it works again once that browser is closed. So run the cases that need `qa-browser` together, after the Tapir cases, and `close` it before the next Tapir command. Never `open` or `reload` the tab Tapir drives through `--cdp`: that can cut its debug connection, and the app stops.
-- Focus ring in a headless Chrome that Tapir or Dowel started: the page may not hold the browser's focus, and Flutter then draws no focused field at all. When no field shows focus, not even a plain text field after `tapir:focus`, report the focus cases as BLOCKED instead of filing a missing ring.
-- Keys on macOS while another app is in front: tap, fill, snap and screenshot work. `tapir:press_key` reaches the app only when a widget holds focus, so tap or `tapir:focus` the target first; the case is BLOCKED only when the key still has no effect.
-- Responsive: on a web session with `--cdp-port`, `dart run tapir tapir:resize_viewport --width=375 --height=812 --mobile --hold` in a background Bash call (the override ends with the command, and `--hold` kept a 375 by 812 screenshot in a live check), then snapshot and screenshot, then stop that call with `TaskStop`. `tapir:resize_viewport --reset` clears it. `tapir:device_profile --preset=<name>` emulates a device only while its own command runs and leaves just the window size behind, so use `resize_viewport` for the cases and `--reset` after a profile. The app still sees a desktop browser there and lays out desktop-sized controls, which hid a real overflow at 375 px in a live check. So take the phone case of a web session in `qa-browser` after the Tapir cases: `set device "Pixel 9"`, `open <url>`, wait for a text, `set viewport 375 812`, then read `console` for `overflowed` and take the screenshot. A native device has no viewport command: one responsive case per device.
+- Focus: a page in a headless Chrome, and a macOS app behind another one, may not hold the focus. Tap or `tapir:focus` the target before `tapir:press_key`. When no field shows focus at all, not even a plain text field after `tapir:focus`, or the key still has no effect, the case is BLOCKED instead of a missing ring or a dead key.
+- A visible web session that was already open: run `dart run tapir tapir:doctor` before the first driving command and again at the start of each script, since the user may switch tabs. When it reports the page as hidden, the cases are BLOCKED, because `snap`, `tap`, `fill` and the other driving commands bring that tab to the front by themselves.
+- Responsive: on a web session with `--cdp-port`, hold the size from inside the script that runs the cases, because the override ends with the command: `dart run tapir tapir:resize_viewport --width=768 --height=1024 --hold > /dev/null 2>&1 & h=$!`, then snapshot and screenshot, then `kill $h`. `tapir:resize_viewport --reset` clears it. `tapir:device_profile --preset=<name>` emulates a device only while its own command runs and leaves just the window size behind, so use `resize_viewport` for the cases and `--reset` after a profile. The app still sees a desktop browser there and lays out desktop-sized controls, which hid a real overflow at 375 px in a live check. So take the phone case of a web session in `qa-browser` after the Tapir cases: `set device "Pixel 9"`, `open <url>`, wait for a text, `set viewport 375 812`, then read `console` for `overflowed` and take the screenshot. A native device has no viewport command: one responsive case per device.
 - Reading the output:
   - A `✓` line is dispatch, not effect: judge by the `--snapshot=diff` output or a new snapshot. Read the versions in `pubspec.lock`: below tapir 1.1.0 or dowel 1.0.5, take a separate `tapir:snap` after every action, because there an unknown ref on a web session prints `✓ Tapped e99` and exits 0 (https://github.com/anilcancakir/tapir/issues/94) and `(no observable change)` can follow a tap that opened a dialog (https://github.com/anilcancakir/tapir/issues/95). A case that expects no change (a forbidden or disabled control) needs proof that the action reached the widget: a ref from the latest snapshot and no `not_found` in the `--json` body, else the case is BLOCKED.
-  - A stale ref after a rebuild needs a new snapshot. A text field snapshots as nested `textbox` nodes: use the ref marked `typeable: true`, or `tapir:fill`.
   - A snapshot starts with `⚠ N render error(s) captured` when the screen threw; `tapir:exceptions` has the detail, and it is a finding.
 
 ### agent-browser
@@ -134,7 +137,7 @@ Device emulation (user agent, touch, scale factor) and a bare resize are differe
 The default for every web page that is not a Flutter app with Tapir. One small native client talks to a headless browser that stays open for the run, so a command costs milliseconds.
 
 - Marker: `command -v agent-browser` succeeds. When it is missing, use the playwright-cli fallback and add a `## Known gaps` bullet naming `npm i -g agent-browser`; do not install it.
-- Prepare (`ac:qa` does this once): `sh <this skill's directory>/scripts/agent-browser-setup.sh <run dir> <run id>`. It writes the wrapper `<run dir>/qa-browser`, which pins this run's session and a headless config, and prints which browser it will start: `chrome-headless-shell` when Playwright has downloaded one (about a quarter of full Chrome's memory on a plain page), else the installed Chrome, headless as well. Exit 2 means agent-browser is missing. A browser nobody closed stops by itself after ten idle minutes, so it needs no lease.
+- Prepare (`ac:qa` does this once): `sh "<this skill's directory>/scripts/agent-browser-setup.sh" "<run dir>" <run id>`. It writes the wrapper `<run dir>/qa-browser`, which pins this run's session and a headless config, and prints which browser it will start: `chrome-headless-shell` when Playwright has downloaded one (about a quarter of full Chrome's memory on a plain page), else the installed Chrome, headless as well. Exit 2 means agent-browser is missing. A browser nobody closed stops by itself after ten idle minutes, so it needs no lease.
 - Call the wrapper by its full, quoted path every time. A variable set in one Bash call is empty in the next, and an empty `$b open <url>` is the macOS `open` command, which puts the page in the user's own browser.
 - Preflight: `"<run dir>/qa-browser" open <url>` prints the page title, then `"<run dir>/qa-browser" snapshot -i` prints refs. A failure falls back to playwright-cli.
 - Commands, each written after the wrapper path:
@@ -158,7 +161,7 @@ The default for every web page that is not a Flutter app with Tapir. One small n
   network requests --filter /api/
   cookies --json                           httpOnly, secure and sameSite; redact the values
   dialog accept                            or dialog dismiss: a confirm() or prompt() blocks every other command until then
-  screenshot --full <run dir>/evidence/<case-id>-<slug>.png
+  screenshot --full "<run dir>/evidence/<case-id>-<slug>.png"
   ```
 
 - One call for several steps: `batch --bail` stops at the first failing step and exits 1. Pass each step as one quoted argument. The batch strips one level of quotes, so an `eval` needs its own: `"eval \"document.querySelector('#count').textContent\""`.
@@ -185,7 +188,7 @@ The default for every web page that is not a Flutter app with Tapir. One small n
 
 - Breakpoints: all sizes of a page fit in one batch, with `set viewport`, the overflow `eval` and `screenshot` for each.
 - Phone: `set device`, then `open` or `reload` the page, because touch starts with the next navigation. The device's own width (393 for "iPhone 15") is the phone case; as its last step `set viewport 375 812` and run the overflow `eval` once more, because a narrower phone can overflow where 393 fits. That call drops touch and the scale factor but keeps the phone's user agent, so `close` before the next size.
-- Fresh state per case: `close`, then `open <url>` starts with no cookies and no storage. To sign in once, run `state save <run dir>/tmp/state.json` after the login and `state load <run dir>/tmp/state.json` before `open` in each case that needs it. The file holds session cookies, so delete it before the report.
+- Fresh state per case: `close`, then `open <url>` starts with no cookies and no storage. To sign in once, run `state save "<run dir>/tmp/state.json"` after the login and `state load "<run dir>/tmp/state.json"` before `open` in each case that needs it. The file holds session cookies, so delete it before the report.
 - Two users at once: `S=b "<run dir>/qa-browser" open <url>` drives a second, separate browser. Close it with `S=b "<run dir>/qa-browser" close`.
 - A Flutter web build without Tapir is one canvas until its semantics are on: click `flt-semantics-placeholder` first (seen with playwright-cli, not tried here).
 - Cleanup: `"<run dir>/qa-browser" close` at the end of every run, a failed one included. Never `close --all`: it reaches the sessions of other runs.
@@ -205,9 +208,9 @@ For a web target when agent-browser is missing or fails preflight, and for a cas
 - Every command starts a Node process, about half a second of CPU, so put a whole case in one script under `<run dir>/specs/` and run it in one call:
 
   ```bash
-  playwright-cli -s=<run id> open --config=<run dir>/playwright.json <url>      # phone case: add --device="iPhone 15"
-  playwright-cli -s=<run id> --raw run-code --filename=<run dir>/specs/<case-id>.js
-  playwright-cli -s=<run id> snapshot --filename=<run dir>/evidence/<case-id>-<slug>.yaml
+  playwright-cli -s=<run id> open --config="<run dir>/playwright.json" <url>      # phone case: add --device="iPhone 15"
+  playwright-cli -s=<run id> --raw run-code --filename="<run dir>/specs/<case-id>.js"
+  playwright-cli -s=<run id> snapshot --filename="<run dir>/evidence/<case-id>-<slug>.yaml"
   playwright-cli -s=<run id> close                       # last command of the run
   ```
 
@@ -238,7 +241,7 @@ A browser suite the project ships runs once, as the regression case, in its own 
 | Cypress | `cypress.config.*` or `cypress` in `package.json` | `npx cypress run` | `npx cypress verify` exits 0; it does not start the app |
 | Laravel Dusk | `laravel/dusk` in `composer.json` and `tests/Browser/` | `php artisan dusk` | the checks below |
 | Pest browser | `pestphp/pest-plugin-browser` in `composer.json` | `./vendor/bin/pest tests/Browser` | `npx playwright --version` exits 0 |
-| Flutter integration_test | `integration_test` under `dev_dependencies` and an `integration_test/` directory | `flutter test integration_test -d <device id>` | the device is in `flutter devices`; on a desktop device it opens the app window. That command refuses a web device: there it is `flutter drive --driver=test_driver/integration_test.dart --target=integration_test/<name>_test.dart -d web-server` with ChromeDriver on port 4444 |
+| Flutter integration_test | `integration_test` under `dev_dependencies` and an `integration_test/` directory | `flutter test integration_test -d <device id>` | the device is in `flutter devices`; on a desktop device it opens the app window, so there the case is SKIPPED unless the user asked for that suite. That command refuses a web device: there it is `flutter drive --driver=test_driver/integration_test.dart --target=integration_test/<name>_test.dart -d web-server` with ChromeDriver on port 4444 |
 
 Dusk needs all of these:
 

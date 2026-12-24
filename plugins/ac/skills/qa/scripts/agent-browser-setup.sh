@@ -36,8 +36,9 @@ fi
 
 {
     printf '#!/bin/sh\n'
-    # These override the config file, so a value in the user's environment could open a window.
-    printf 'unset AGENT_BROWSER_EXECUTABLE_PATH AGENT_BROWSER_HEADED AGENT_BROWSER_AUTO_CONNECT\n'
+    # The user's own variables override the config file: one could open a window, attach to their browser
+    # (AGENT_BROWSER_CDP) or carry a profile into a case that must start fresh, so none of them gets through.
+    printf '%s\n' 'for v in $(env | sed -n "s/^\(AGENT_BROWSER_[A-Z0-9_]*\)=.*/\1/p"); do unset "$v"; done'
     printf 'export AGENT_BROWSER_DEFAULT_TIMEOUT=8000\n'
     printf 'export AGENT_BROWSER_CONFIG="%s/agent-browser.json" AGENT_BROWSER_NO_VERSION_CHECK=1\n' "$run"
     printf 'exec agent-browser --session "%s${S:+-$S}" "$@"\n' "$id"
