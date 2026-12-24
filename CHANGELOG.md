@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.59.0] - 2026-12-25
+
 ### Added
 
 - `ac tmp sweep` deletes the temp directories a killed `flutter` command leaves behind, about 90 MB each. `session-lease-sweep.sh` starts it in the background on startup and at a turn end, about once in 30 minutes. A directory goes only when it is yours, at least 30 minutes old, named by no running process or open file, and no running `flutter` tool could own it; when `ps` or `lsof` fails, nothing goes. `ac tmp sweep --dry-run` prints the verdict and the reason for each directory, and `AC_TMP_SWEEP=0` turns the hook part off.
