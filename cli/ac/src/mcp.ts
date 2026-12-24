@@ -713,7 +713,7 @@ const UPSTREAM_LIST_ATTEMPTS = 3;
 const UPSTREAM_RETRY_DELAY_MS = 500;
 
 /**
- * Several clients starting at once (a coordinator and its parallel lanes) have been seen to lose one upstream
+ * Several clients starting at once (several sessions) have been seen to lose one upstream
  * connect to a transient "fetch failed", so a failed attempt is retried before the caller gives up.
  */
 async function listUpstreamTools(remote: RemoteHandle): Promise<Tool[]> {

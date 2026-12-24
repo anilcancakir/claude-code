@@ -25,20 +25,14 @@
 # reporting a criterion unmet is a complete and legitimate ending for the run. So this hook
 # reads six marker fields (slug, session_id, started_at, phase, source, source_ref) plus the
 # existence of one file, and never opens the criteria file at all. Phase only scopes the block
-# budget and the wording; source and source_ref only locate the run. Nothing below is allowed to
+# budget and the wording; source and source_ref only pick the wording. Nothing below is allowed to
 # grow into a satisfaction test.
 #
 # One owner per phase. An ac:auto marker is the away mode over whatever run is going, so it often
-# coexists with another run marker this session owns, and two guards demanding different things at
-# once leaves the model picking between them:
-#   - source coordinate: while this session's active-coordinate.json exists, stop-guard-coordinate.sh
-#     owns every stop (its phases, status lines and gate), and this guard exits 0. The coordinator's
-#     .ac/coord/<source_ref>/verdict.md is the away run's verdict, and the 72 h coordinator age bound
-#     applies. Once that marker is gone with no verdict, the run closed early and this guard owns the
-#     stop, asking for the gate.
-#   - any other source: stop-guard.sh owns the stop while a plan runs, and this guard's planning and
-#     executing wording defers to it; from `gating` on, this guard owns it, and its predicate is
-#     .ac/auto/<slug>/verdict.md.
+# coexists with an execute marker this session owns, and two guards demanding different things at
+# once leaves the model picking between them: stop-guard.sh owns the stop while a plan runs, and this
+# guard's planning and executing wording defers to it; from `gating` on, this guard owns it, and its
+# predicate is .ac/auto/<slug>/verdict.md.
 #
 # Why a hook and not a skill rule: after compaction Claude Code re-attaches the most recent
 # invocation of each skill and keeps only the first 5,000 tokens of each, so the auto body's
@@ -112,27 +106,11 @@ marker_session="$(jq -r '.session_id // empty' "$marker" 2>/dev/null)"
 [ -n "$marker_session" ] || exit 0
 [ "$hook_session" = "$marker_session" ] || exit 0
 
-# 2a. The source run decides the run directory, the age bound and who owns the stop. An away run over a
-#     coordinator run keeps no directory of its own: the coordinator's verdict is its verdict, and
-#     while this session's coordinator marker lives, stop-guard-coordinate.sh owns every stop.
+# 2a. The run directory holds the verdict and the counter.
 slug="$(jq -r '.slug // empty' "$marker" 2>/dev/null)"
 [ -n "$slug" ] || exit 0
 run_dir="$project_dir/.ac/auto/$slug"
-max_age=86400
-source_ref=""
 source="$(jq -r '.source // empty' "$marker" 2>/dev/null)"
-if [ "$source" = "coordinate" ]; then
-    source_ref="$(jq -r '.source_ref // empty' "$marker" 2>/dev/null)"
-    [ -n "$source_ref" ] || exit 0
-    case "$source_ref" in *[!A-Za-z0-9._-]*) exit 0 ;; esac
-    coord_marker="$project_dir/.ac/state/active-coordinate.json"
-    if [ -f "$coord_marker" ] \
-        && [ "$(jq -r '.session_id // empty' "$coord_marker" 2>/dev/null)" = "$hook_session" ]; then
-        exit 0
-    fi
-    run_dir="$project_dir/.ac/coord/$source_ref"
-    max_age=259200
-fi
 verdict_rel="${run_dir#"$project_dir"/}/verdict.md"
 counter_rel="${run_dir#"$project_dir"/}/stop-guard-auto.json"
 
@@ -151,7 +129,7 @@ started_epoch="$(date -u -d "$started_at" +%s 2>/dev/null)" \
 age=$((now_epoch - started_epoch))
 # A model-written local time with a trailing Z reads as up to 14h in the future (UTC+14 is the
 # widest offset); accept that skew rather than going inert for the run.
-{ [ "$age" -ge -50400 ] && [ "$age" -le "$max_age" ]; } || exit 0
+{ [ "$age" -ge -50400 ] && [ "$age" -le 86400 ]; } || exit 0
 
 # 3a. A question that timed out armed the latch (lib/question-wait.sh): the turn ends to wait for the
 #     answer, which is correct, so allow. The latch is read, never consumed, because the other two
@@ -260,9 +238,7 @@ write_counter "$blocks" false || exit 0
 # Both reasons reach the model together (measured). A fixed "hand off to the gate now" here would
 # contradict it during planning and execution, and obeying this one would gate a half-finished
 # run, whose verdict then releases this guard for good.
-# The stage picks the wording. A coordinator source reaching here has lost its marker with no
-# verdict: with frozen criteria the gate is owed, without them the coordinator aborted before its
-# roadmap lock and the away run ends too. An execute source has ended once its own marker,
+# The stage picks the wording. An execute source has ended once its own marker,
 # .ac/state/execute/<source_ref>.json, is gone and this session owns no other execute marker: while
 # another of its plans still runs, stop-guard.sh blocks this same stop for it, and a "gate now"
 # wording here would contradict that block.
@@ -280,29 +256,14 @@ execute_source_running() {
 }
 
 stage="$phase"
-if [ "$phase" != "closing" ]; then
-    if [ -n "$source_ref" ]; then
-        stage="coordinate-aborted"
-        [ -f "$run_dir/criteria.md" ] && stage="coordinate-closed"
-    elif [ "$source" = "execute" ] && ! execute_source_running; then
-        stage="source-ended"
-    fi
+if [ "$phase" != "closing" ] && [ "$source" = "execute" ] && ! execute_source_running; then
+    stage="source-ended"
 fi
 case "$stage" in
     closing)
         next_action="The verdict exists, so what is left is the close: run the named outward actions its status allows,
 delete .ac/state/active-auto.json and the counter $counter_rel, and report (ac:auto Phase 4).
 The marker still arms the away guards, so do not end the turn with it on disk."
-        ;;
-    coordinate-closed)
-        next_action="The coordinator run this away run carries has closed without a verdict. Set the marker's phase
-to gating, run the read-only gate against ${run_dir#"$project_dir"/}/criteria.md now and write its body
-to $verdict_rel, then close the away run. A verdict reporting something unmet is a complete ending."
-        ;;
-    coordinate-aborted)
-        next_action="The coordinator run this away run carries ended before its roadmap lock, so there are no frozen
-criteria to gate against. Delete .ac/state/active-auto.json and report what happened and what is
-recorded under ## Blocked in the decisions file."
         ;;
     source-ended)
         next_action="The execute run this away run carries has ended (its marker is gone). Set the marker's phase to

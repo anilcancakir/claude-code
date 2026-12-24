@@ -23,22 +23,20 @@ normal case, not a conflict: never refuse because of it, and for sources (a) to 
 second marker or a new branch. Only a marker owned by another session refuses (0a).
 
 **No questions while away.** Do not call `AskUserQuestion`, and do not let a flow you carry call it either: the user
-is gone. The plugin's away guard
-denies the call while the marker lives (`${CLAUDE_PLUGIN_ROOT}/hooks/pretooluse-bash-guard.sh`). Where a flow would ask,
+is gone. The plugin's away guard denies
+the call while the marker lives (`${CLAUDE_PLUGIN_ROOT}/hooks/pretooluse-bash-guard.sh`). Where a flow would ask,
 take the option it marks Recommended (a flow gate's default), apply it, and add one line under `## Decisions` in the
 decisions file: `time | source | question | chosen option | why | not user-approved`. An `ac:plan` interview still
 open locks its remaining nodes through its 3d Force-finalize, which the marker `note` triggers (1c).
 
 **True blockers stop only their part.** A destructive or irreversible action, an outward action the user did not
-name, a finding that the plan or roadmap is wrong, and a missing secret or credential are not decided for the user.
+name, a finding that the plan is wrong, and a missing secret or credential are not decided for the user.
 Add one line under `## Blocked` in the decisions file (`time | source | what | why blocked`), take the option
-that stops only that part (leave the step unchecked and skip its dependents, keep a lane's bundle in its queue),
-and continue every independent part. When nothing independent remains, the source has reached its end.
+that stops only that part (leave the step or slice open and skip its dependents), and continue every independent part. When nothing independent remains, the source has reached its end.
 
 **Outward actions only when named.** The marker's `allowed_outward` (1c) lists what the user's words allowed, out
 of `push`, `merge`, `pr`, `release` and `deploy`. Perform an outward action only when its value is listed, and only
-after the gate: at Phase 4, or under a coordinator source at its Phase 8, which publishes in place of `Push?`. No
-other flow publishes while away: `ac:commit` skips its push under this marker. The same guard enforces the git and
+after the gate, at Phase 4. No flow you carry publishes while away: `ac:commit` skips its push under this marker. The same guard enforces the git and
 gh verbs and always denies force pushes and remote deletes, `git reset --hard`, `git clean` outside a dry run,
 whole-tree checkouts and restores, `rm -rf`, `sed -i` and `perl -i`; a deploy command is project-specific, so only
 this rule gates it. A denied command is recorded under `## Blocked` as deferred, never worked around.
@@ -47,14 +45,12 @@ this rule gates it. A denied command is recorded under `## Blocked` as deferred,
 the marker first; or a one-line wait status while subagents or background work you started still run (each
 notification starts the next turn; never wait with `sleep` or a polling loop). While the marker exists and the
 verdict does not, the auto Stop guard (`${CLAUDE_PLUGIN_ROOT}/hooks/stop-guard-auto.sh`) blocks any other ending,
-3 blocks per phase; over a coordinator run that run's own guard owns the stop until its marker is gone. Never end
-a turn by describing what you would do next, and never hand the rest to a fresh session.
+3 blocks per phase. Never end a turn by describing what you would do next, and never hand the rest to a fresh session.
 
 **Budgets are the user's.** A criteria file this skill writes carries `turn_budget` (default 40) and
 `failure_budget` (default 0.2, a fraction of plan steps), or the numbers the user stated; never invent another.
 Increment the marker's `turns_used` at each control point you regain. Reaching the turn budget, or failed steps
-exceeding the failure budget, stops new work: record it under `## Blocked` and go to the gate. A coordinator
-source carries no budgets of its own; its slot and attempt bounds are the bounds.
+exceeding the failure budget, stops new work: record it under `## Blocked` and go to the gate.
 
 **A stop needs a name.** A part that cannot proceed names its class: a fact you cannot obtain, a decision only the
 user can make, or a gate you cannot pass. Context pressure is none of them: compaction summarises and the run goes
@@ -68,12 +64,11 @@ the one exception is removing a file with `Bash: rm -f <path>`. Per-turn prose i
 report.
 
 <scope>
-You write the marker `.ac/state/active-auto.json`, the decisions file `.ac/away/<slug>/decisions.md`, and for every
-source but (a) the run directory `.ac/auto/<slug>/` with `criteria.md` and `verdict.md`; the shapes are in
-`${CLAUDE_SKILL_DIR}/references/criteria-schema.md`, which you read first. A coordinator run keeps its own
-directory, criteria and verdict under `.ac/coord/<slug>/`. Everything else belongs to the flow you carry: plans to
-`ac:plan`, `.ac/state/execute/` and source code to `ac:execute` and its workers, `.ac/coord/` to
-`ac:coordinate`. Under (d) the work in the conversation is yours to finish, as it was before the user left.
+You write the marker `.ac/state/active-auto.json`, the decisions file `.ac/away/<slug>/decisions.md`, and the run
+directory `.ac/auto/<slug>/` with `criteria.md` and `verdict.md`; the shapes are in
+`${CLAUDE_SKILL_DIR}/references/criteria-schema.md`, which you read first. Everything else belongs to the flow you
+carry: `.ac/flow/` and `.ac/state/flow.json` to `ac:flow`, plans to `ac:plan`, `.ac/state/execute/` to
+`ac:execute`, and source code to them and their workers. Under (d) the work in the conversation is yours to finish, as it was before the user left.
 </scope>
 
 ## Phase 0: Re-entry and source
@@ -87,8 +82,7 @@ Read `.ac/state/active-auto.json` if it exists:
   marker's `phase`, reading its `note`. `executing` invokes nothing while the source still runs in context (its
   own marker exists, or under (d) the work is unfinished); once it has ended, refresh the marker to `gating` and
   go to Phase 3.
-- **Owned by another session**: when its `started_at` is past the hooks' age bound (24 hours, 72 with
-  `source: coordinate`), every hook already treats it as dead: overwrite it at 1c and log one `## Decisions` line
+- **Owned by another session**: when its `started_at` is past the hooks' age bound (24 hours), every hook already treats it as dead: overwrite it at 1c and log one `## Decisions` line
   naming the stale slug, because refusing would strand a user who has already left. Otherwise refuse in one line
   naming its slug: a live run in another window and an abandoned one look the same, so do not delete it.
 - **Absent**: continue.
@@ -99,11 +93,11 @@ Take the first match, in this order, so the most specific running flow wins:
 
 | Source | Evidence | Criteria | Continue with | Branch |
 |---|---|---|---|---|
-| (a) coordinate | `.ac/state/active-coordinate.json` owned by this session | its `.ac/coord/<slug>/criteria.md`, frozen at its `Roadmap?` lock | the coordinator run, from its `state.json` | current |
-| (b) execute | a `.ac/state/execute/<slug>.json` owned by this session; its slug is `source_ref` (several owned: the one the conversation is running) | the plan, 1b | the run in context; invoke nothing | current |
+| (a) execute | a `.ac/state/execute/<slug>.json` owned by this session; its slug is `source_ref` (several owned: the one the conversation is running) | the plan, 1b | the run in context; invoke nothing | current |
+| (b) flow | `.ac/state/flow.json` owned by this session, its plan readable; `source_ref` is its slug | the flow plan, 1b | the run in context, in the phase its plan names | current |
 | (c) plan | an `ac:plan` run in this conversation: a checkpoint, a review in flight, or a written plan with an unchecked step and no `report.md` | the plan, 1b | Phase 2 | current |
 | (d) ad-hoc | unfinished work in the conversation, none of the above | the conversation goal, 1b | the work, in context | current |
-| (e) new | nothing above unfinished; the arguments name a task | the request, through admission (1a) | `ac:plan --auto` | `auto/<slug>` |
+| (e) new | nothing above unfinished; the arguments name a task | the request, through admission (1a) | `ac:flow` | `auto/<slug>` |
 
 A marker of either kind owned by another session is that session's run: it is not a source, and (a) or (b) does
 not match on it. When the conversation's work is already complete and the arguments name no new task, there is
@@ -113,10 +107,9 @@ nothing to carry: end on a closing report of what is done, with no marker and no
 
 ### 1a. Slug, allowed outward, admission
 
-- **Slug**: the coordinator slug under (a), the plan slug under (b) and (c), otherwise kebab-case from the goal or
-  request, at most 6 words. Outside (a), when `.ac/auto/<slug>/` exists append `-2`, then `-3`.
+- **Slug**: the plan slug under (a), (b) and (c), otherwise kebab-case from the goal or request, at most 6 words. When `.ac/auto/<slug>/` exists append `-2`, then `-3`.
 - **`allowed_outward`**: the values the user's words name, read from the `/ac:auto` arguments and from the source
-  run's own request (the coordinator's request, the plan's request, the conversation's ask), in any language:
+  run's own request (the plan's request, the conversation's ask), in any language:
   "push" allows `push`; "PR" or "pull request" allows `pr` and `push`; a release or tag allows `release`; "merge
   edip deploy et" allows `merge` and `deploy`. Then add what a named action needs to land: `merge` adds `push`, and
   `pr` too when the repository merges through pull requests (otherwise the merge is a local `git merge` into the
@@ -130,23 +123,29 @@ nothing to carry: end on a closing report of what is done, with no marker and no
 
 ### 1b. Run directory, criteria and digest
 
-Under (a) skip this step: the coordinator froze its criteria at its lock with this same digest. Otherwise create
+Create
 `.ac/auto/<slug>/` first, because the Stop guard and the question-timeout hook both treat a marker without its
 directory as malformed and go inert. Then `Write` `criteria.md` in the schema's exact shape with
 `criteria_sha256: "pending"`, from the source:
 
-- **(b) and (c), a plan file**: copy every `### Definition of Done` item and every step's `Done when` command
+- **(a) and (c), a plan file**: copy every `### Definition of Done` item and every step's `Done when` command
   verbatim, one criterion each, with `anchor: "<plan path>:<line>"` and `adopted_from: execute` or `plan`. A shell
   command becomes `verification: command` with the exit code its wording states (a "prints nothing" `rg` passes on
   exit 1); prose becomes `judgment`. Do not merge, reword, narrow or drop one: copied text with its anchor is what
   shows a criterion predates the work. When (c) is still an interview, write the directory and the marker now and
   `criteria.md` as soon as the plan file exists, before its first wave runs.
+- **(b), a flow plan**: copy its `Done when:` line and every row's `Done when` cell verbatim the same way (an M has
+  only the line), and add one `judgment` criterion per entry of `## Requests` not marked left out, in the user's own
+  words; `adopted_from: flow`. Those judged entries cap the verdict at `human_needed`, which still lets the named
+  outward actions run. Copy only from a finished plan: an M with its steps, an L whose `Review:` line says `applied`,
+  because the review corrects `Done when` cells. Before that, write the directory and the marker now, with a `note`
+  that says criteria.md is still to be copied from the plan before the first edit or worker.
 - **(d)**: the conversation's goal written as the request, `adopted_from: adhoc`; the gate caps it at
   `human_needed`, because the session that did part of the work also wrote what done means.
 - **(e)**: the admission draft from 1a.
 
 Budgets per the Standing rule. Then compute the digest over the frontmatter minus its own line and patch that one
-line with `Edit`. Use this recipe as written (`ac:auto-verifier` and `ac:coordinate` recompute with the identical
+line with `Edit`. Use this recipe as written (`ac:auto-verifier` recomputes with the identical
 bytes; implementations disagree on a trailing newline):
 
 ```bash
@@ -166,10 +165,11 @@ No `python3` is a gate you cannot pass: delete what you wrote and stop; never im
 
 `Write` `.ac/state/active-auto.json` with the schema's fields: `slug`, `session_id` (exactly
 `${CLAUDE_SESSION_ID}`, which scopes every guard to this session), `started_at` (`date -u +%Y-%m-%dT%H:%M:%SZ`,
-never refreshed), `turns_used: 0`, `phase` (`planning` for (c) and (e) before a plan exists, otherwise
-`executing`), `source` (`coordinate`, `execute`, `plan`, `adhoc` or `new`), `source_ref` (the coordinator or plan
+never refreshed), `turns_used: 0`, `phase` (`planning` for (b), (c) and (e) before a plan exists, otherwise
+`executing`), `source` (`execute`, `flow`, `plan`, `adhoc` or `new`), `source_ref` (the plan
 slug, omitted for (d) and (e)), `allowed_outward`, `decisions: ".ac/away/<slug>/decisions.md"`, and a `note`
-that starts `away: no questions; plan questions lock through 3d Force-finalize.` so `ac:plan` asks nothing.
+that starts `away: no questions; take the recommended option.`, and under (c) goes on `Plan questions lock through
+3d Force-finalize.` so `ac:plan` asks nothing.
 
 Then `Write` the decisions file:
 
@@ -197,31 +197,32 @@ One heartbeat line: the source, the slug, the budgets, `allowed_outward`.
 
 The flow you carry keeps its own procedure; these rules ride on top of it.
 
-- **(a) coordinate.** Continue from `state.json` at the marker's phase; when its body is no longer in context,
-  re-invoke `ac:coordinate`, whose Phase 0 resumes an owned run. A `Roadmap?`, `TDD?` or bundle decision takes its
-  Recommended option. `Lane block?`, `Conflict?`, `Relock?` and `Add bundle?` are true blockers: record them, keep
-  the bundle in `owner_queue`, and keep dispatching and integrating the rest. Its Phase 7 is this run's gate, and
-  its `Push?` is not asked: unless its verdict is `gaps_found`, apply `Push + PR` when `allowed_outward` holds
-  `pr` or `merge`, `Push` when it holds only `push`; otherwise `Keep local`, the push recorded as deferred. Its
-  Phase 8 close follows, then Phase 4 here for whatever remains (a merge, a deploy).
-- **(b) execute.** Never invoke `ac:execute`: a second invocation restarts its wave loop and loses the failure
+- **(a) execute.** Never invoke `ac:execute`: a second invocation restarts its wave loop and loses the failure
   history that lives in context. It keeps `AUTO_MODE` once your
   marker appears, and its final commit goes `--no-push` because the marker exists.
+- **(b) flow.** Carry on in the phase its plan's `Phase:` line names; when the skill body is no longer in context,
+  invoke `Skill: skill "ac:flow", args "resume <slug>"`. Each question of its phase 3, 4 or 7 takes its
+  recommendation as a line under `## Decisions`, there and here. Its report is not the end of the turn: this gate is.
 - **(c) plan.** A checkpoint: `Skill: skill "ac:plan", args "--auto <checkpoint slug>"`, the slug verbatim and never
   the topic (`ac:plan` re-derives the slug from its argument). A plan whose
   reviewer is still running: wait for it and continue the plan's own flow; never adopt a plan before its review
   lands. A written plan nobody executed: `Skill: skill "ac:execute", args "<slug> --auto"`, the one invocation of
   execute this skill makes, because no plan run exists to chain it.
 - **(d) ad-hoc.** Finish the work in context under the project's working rules, against the frozen criteria.
-- **(e) new.** `Skill: skill "ac:plan", args "--auto <request>"`; its Stage 6a chains `ac:execute`, so never invoke
-  execute yourself.
+- **(e) new.** `Skill: skill "ac:flow", args "<request>"`. It plans, has an L plan reviewed, builds, verifies and
+  reviews the result itself, so invoke nothing after it. The criteria are the ones frozen at 1b, not the plan's.
 
 When the source reaches its terminal state (its report or verdict written, its marker gone, or no independent part
 left), refresh the marker to `phase: "gating"`.
 
 ## Phase 3: Gate
 
-Under (a) the coordinator's Phase 7 already ran the gate; go to Phase 4. Otherwise recompute the digest with the
+**Commit first.** `ac:flow` and ad-hoc work leave their changes uncommitted, and a push or pull request in Phase 4
+would then carry nothing. Under (e) always, and under (b) and (d) when `allowed_outward` is not empty, invoke
+`Skill: skill "ac:commit", args "--skip-preflight --no-push"` for this run's files once its review is done, and
+leave out edits the run did not make.
+
+Recompute the digest with the
 1b recipe and compare it to `criteria_sha256`. A mismatch means the contract changed after it was fixed: delete
 the marker, name the mismatch and stop rather than gate against a file of unknown provenance. A decision taken
 while away that diverges from a criterion is one line of prose below the delimiter, never a frontmatter edit.
@@ -249,8 +250,8 @@ what the gate did, never `passed`. A verdict reporting gaps is a complete ending
    deploy the request or the project's docs name (none found is a missing fact, recorded under `## Blocked`). On a
    `gaps_found` verdict none runs: each is recorded as deferred. Report each command's result.
 2. **Close.** Delete `.ac/state/active-auto.json` and the Stop guard's counter `stop-guard-auto.json` in the run
-   directory (`.ac/auto/<slug>/`, or `.ac/coord/<slug>/` under (a)), so the next run starts with a fresh budget.
-3. **Report.** What finished (steps or bundles, the branch and its head); the verdict's `status`, criteria met
+   directory, so the next run starts with a fresh budget.
+3. **Report.** What finished (steps or slices, the branch and its head); the verdict's `status`, criteria met
    against total, each gap in one line and the verdict path; every line under `## Decisions`, one each; every line
    under `## Blocked`, deferred outward actions included; what was pushed, merged or deployed. A
    `proposed_overrides` entry stays a suggestion until the user answers it; only their answer fills `accepted_by`.

@@ -334,6 +334,8 @@ function distillKiroLine(line: string, ctx: DistillContext, transcript: Classifi
 /** Kiro CLI V3 sessions under {@link resolveKiroSessionsRoot}; pass as `format` to `syncArchive`. */
 export const kiroTranscriptFormat: HistoryTranscriptFormat = {
     source: "kiro",
+    // Copies of the project files each session touched: 26,662 of the 27,870 directories on one machine.
+    skippedDirectories: new Set(["snapshots"]),
     classify: classifyKiroTranscript,
     resolveMeta: resolveKiroMeta,
     distillLine: distillKiroLine,

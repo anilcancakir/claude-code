@@ -26,3 +26,7 @@ plugins/ac/evals/results/
 
 # playwright-cli page snapshots; untracked files under cli/ac would also void the verify gate's record.
 .playwright-cli/
+
+# Staging directories of `bun run build`, left behind only by a failed build.
+plugins/ac/.cli-build/
+plugins/ac-lsp/.bin-build/

@@ -11,6 +11,7 @@ import {
     resolveArchivePaths,
 } from "./history-store.ts";
 import type { HistoryIngestResult, HistoryResultRow, HistorySource, HistoryStore } from "./history-store.ts";
+import type { HistoryRetention } from "./history-retention.ts";
 import type { DistillRow } from "./history-distill.ts";
 import type { HistoryQueryFilters } from "./history-query.ts";
 import {
@@ -46,10 +47,15 @@ function tempArchiveDir(): string {
 }
 
 /** Opens a store against a fresh temp directory and registers it for cleanup. */
-async function openTempStore(overrides: { dir?: string; busyTimeoutMs?: number } = {}): Promise<HistoryStore> {
+async function openTempStore(overrides: {
+    dir?: string;
+    busyTimeoutMs?: number;
+    retention?: HistoryRetention;
+} = {}): Promise<HistoryStore> {
     const store = await openHistoryStore({
         dir: overrides.dir ?? tempArchiveDir(),
         busyTimeoutMs: overrides.busyTimeoutMs,
+        retention: overrides.retention,
     });
     stores.push(store);
 
@@ -437,7 +443,7 @@ test("re-reads the manifest cursor inside the transaction and skips a delta anot
         rows: [makeRow("QLMT-FIRST-PASS body")],
     });
     assert.equal(first.skipped, false);
-    assert.deepEqual(store.getManifestEntry("session-a"), { cursor: 100, headFingerprint: "fingerprint-a" });
+    assert.partialDeepStrictEqual(store.getManifestEntry("session-a"), { cursor: 100, headFingerprint: "fingerprint-a" });
 
     // A competing sync advances the cursor past our delta between our decision and our write.
     const raw = new DatabaseSync(store.databasePath);
@@ -485,7 +491,7 @@ test("a full re-read after a head-fingerprint change resets the cursor rather th
     });
 
     assert.equal(rewritten.skipped, false);
-    assert.deepEqual(store.getManifestEntry("session-a"), { cursor: 120, headFingerprint: "fingerprint-b" });
+    assert.partialDeepStrictEqual(store.getManifestEntry("session-a"), { cursor: 120, headFingerprint: "fingerprint-b" });
 });
 
 test("upserts a session row and looks its title up by id", async () => {
@@ -871,4 +877,112 @@ test("a source-filtered search reaches turns through an index, never a full tabl
             `expected no full scan of turns: ${details.join(" / ")}`,
         );
     }
+});
+
+const DAY_MS = 86_400_000;
+
+/** One row of each kind and age, bodies named after both so a search says which ones are left. */
+function agedRows(now: number): DistillRow[] {
+    return [5, 40, 200].flatMap((days) => [
+        makeRow(`QVTOOL${days} call`, { kind: "tool_use", role: "assistant", ts: now - days * DAY_MS }),
+        makeRow(`QVREPLY${days} text`, { role: "assistant", ts: now - days * DAY_MS }),
+        makeRow(`QVPROMPT${days} text`, { ts: now - days * DAY_MS }),
+    ]);
+}
+
+function indexed(store: HistoryStore, word: string): number {
+    return count(store, "SELECT count(*) AS c FROM turns_fts WHERE turns_fts MATCH ?", `"${word}"*`);
+}
+
+test("prune deletes each kind past its own age, from the table and from the index", async () => {
+    const dir = tempArchiveDir();
+    const now = Date.now();
+    ingestOnce(await openTempStore({ dir }), agedRows(now));
+
+    const store = await openTempStore({ dir, retention: { tools: 30, replies: 60, all: 90 } });
+    assert.deepEqual(store.prune(), { removed: 4, finished: true });
+
+    const left = store.select({ sql: "SELECT body FROM turns ORDER BY id", params: [] }).map((row) => row["body"]);
+    assert.deepEqual(left, ["QVTOOL5 call", "QVREPLY5 text", "QVPROMPT5 text", "QVREPLY40 text", "QVPROMPT40 text"]);
+    assert.equal(indexed(store, "QVTOOL"), 1);
+    assert.equal(indexed(store, "QVREPLY"), 2);
+    // Raises when the index and the table disagree.
+    const db = new DatabaseSync(store.databasePath);
+    db.exec("INSERT INTO turns_fts(turns_fts, rank) VALUES ('integrity-check', 1)");
+    db.close();
+});
+
+test("prune runs once per interval and goes on after a pass that ran out of time", async () => {
+    const dir = tempArchiveDir();
+    const now = Date.now();
+    ingestOnce(await openTempStore({ dir }), agedRows(now));
+    const store = await openTempStore({ dir, retention: { tools: 30, replies: 0, all: 0 } });
+
+    assert.deepEqual(store.prune({ maxMillis: 0, minIntervalMillis: DAY_MS }), { removed: 0, finished: false });
+    assert.deepEqual(store.prune({ minIntervalMillis: DAY_MS }), { removed: 2, finished: true });
+
+    ingestOnce(await openTempStore({ dir }), [makeRow("QVLATE", { kind: "tool_use", ts: now - 40 * DAY_MS })], 200);
+    assert.equal(store.prune({ minIntervalMillis: DAY_MS }).removed, 0);
+    assert.equal(store.prune({ minIntervalMillis: DAY_MS, now: now + 2 * DAY_MS }).removed, 1);
+});
+
+test("an expired turn read again from its transcript does not come back", async () => {
+    const store = await openTempStore({ retention: { tools: 30, replies: 60, all: 90 } });
+
+    const result = ingestOnce(store, agedRows(Date.now()));
+
+    assert.equal(result.rowsAdded, 5);
+    assert.equal(result.rowsIgnored, 4);
+});
+
+test("compact drops the skill texts an older build indexed and shrinks the file", async () => {
+    const store = await openTempStore();
+    const text = "Base directory for this skill: /skills/x\n\n" + "QVSKILL rule ".repeat(2000);
+    const bodies = [
+        text,
+        `<command-message>x</command-message>\n<command-name>x</command-name>\n<skill-format>true</skill-format>\n${text}`,
+        `why does it say "${text.slice(0, 60)}"?`,
+        "<command-message>x</command-message>\n<command-name>/x</command-name>",
+    ];
+    ingestOnce(store, Array.from({ length: 50 }, () => bodies.map((body) => makeRow(body))).flat());
+    const before = Number(firstRow(store.select({ sql: "PRAGMA page_count", params: [] }))["page_count"]);
+
+    ingestOnce(store, [makeRow(`${text}\n\nWhy does this fail?`)], 300);
+
+    assert.deepEqual(store.compact(), { removed: 100, shrunk: true });
+
+    assert.equal(count(store, "SELECT count(*) AS c FROM turns"), 101);
+    assert.equal(indexed(store, "fail"), 1);
+    assert.ok(Number(firstRow(store.select({ sql: "PRAGMA page_count", params: [] }))["page_count"]) < before / 4);
+});
+
+test("prune gives up quickly while another process writes, and restores its own lock wait", async () => {
+    const dir = tempArchiveDir();
+    ingestOnce(await openTempStore({ dir }), agedRows(Date.now()));
+    const store = await openTempStore({ dir, retention: { tools: 30, replies: 0, all: 0 } });
+    const idle = await openTempStore({ dir, retention: { tools: 0, replies: 0, all: 0 } });
+    const blocker = new DatabaseSync(store.databasePath);
+    blocker.exec("BEGIN IMMEDIATE");
+
+    const startedAt = Date.now();
+    assert.deepEqual(store.prune({ maxMillis: 1000 }), { removed: 0, finished: false });
+    assert.deepEqual(idle.prune({ maxMillis: 1000 }), { removed: 0, finished: false }, "the stamp meets the lock too");
+    assert.ok(Date.now() - startedAt < 1500);
+    assert.equal(firstRow(store.select({ sql: "PRAGMA busy_timeout", params: [] }))["timeout"], 5000);
+
+    blocker.exec("ROLLBACK");
+    blocker.close();
+    assert.equal(store.prune({ maxMillis: 1000 }).removed, 2);
+});
+
+test("prune keeps the index whole for a body that holds a NUL", async () => {
+    const store = await openTempStore({ retention: { tools: 0, replies: 0, all: 90 } });
+    ingestOnce(store, [makeRow("QVNUL head\u0000QVTAIL tail", { ts: Date.now() - 80 * DAY_MS })]);
+
+    assert.equal(store.prune({ now: Date.now() + 20 * DAY_MS }).removed, 1);
+
+    assert.equal(indexed(store, "QVTAIL"), 0);
+    const db = new DatabaseSync(store.databasePath);
+    db.exec("INSERT INTO turns_fts(turns_fts, rank) VALUES ('integrity-check', 1)");
+    db.close();
 });

@@ -15,10 +15,6 @@
 # of read as context. Directives live in the skill bodies and in stop-guard.sh's `reason`
 # field, which is the documented channel for them.
 #
-# An /ac:coordinate run whose marker this session owns adds its slug, phase and note after the plan
-# block, and stands alone when no plan is in progress. On the compact source those coordinator
-# lines also state the 5,000-token retention for the ac:coordinate body.
-#
 # An ac:flow run whose marker .ac/state/flow.json this session owns (under 24 hours old, plan file
 # readable) adds one header line naming the plan, and on the compact source the plan itself, capped
 # at 6,000 characters, since after a compaction the plan is the record of which slice comes next.
@@ -42,46 +38,27 @@ payload_dir="$(printf '%s' "$input" | jq -r '.cwd // empty' 2>/dev/null)"
 project_dir=""
 for _cand in "$payload_dir" "${CLAUDE_PROJECT_DIR:-}"; do
     [ -n "$_cand" ] || continue
-    if [ -e "$_cand/.ac/plans" ] || [ -e "$_cand/.ac/state/active-coordinate.json" ] \
-        || [ -e "$_cand/.ac/state/flow.json" ]; then
+    if [ -e "$_cand/.ac/plans" ] || [ -e "$_cand/.ac/state/flow.json" ]; then
         project_dir="$_cand"
         break
     fi
 done
 [ -n "$project_dir" ] || project_dir="${payload_dir:-${CLAUDE_PROJECT_DIR:-$PWD}}"
 
-# 0. A live coordinator run this session owns. The slug names a directory in the note, so its
-#    charset is checked before it is used; a marker that cannot be read or is not ours adds nothing.
-coord_note=""
-coord_marker="$project_dir/.ac/state/active-coordinate.json"
 hook_session="$(printf '%s' "$input" | jq -r '.session_id // empty' 2>/dev/null)"
-if [ -n "$hook_session" ] && [ -f "$coord_marker" ] && jq -e . "$coord_marker" >/dev/null 2>&1; then
-    coord_session="$(jq -r '.session_id // empty' "$coord_marker" 2>/dev/null)"
-    coord_slug="$(jq -r '.slug // empty' "$coord_marker" 2>/dev/null)"
-    case "$coord_slug" in '' | *[!A-Za-z0-9._-]*) coord_slug="" ;; esac
-    if [ "$coord_session" = "$hook_session" ] && [ -n "$coord_slug" ]; then
-        coord_phase="$(jq -r '.phase // empty' "$coord_marker" 2>/dev/null)"
-        coord_text="$(jq -r '.note // empty' "$coord_marker" 2>/dev/null)"
-        coord_note="- Marker .ac/state/active-coordinate.json reports an /ac:coordinate run '$coord_slug' in phase ${coord_phase:-unknown}, owned by this session; its state lives in .ac/coord/$coord_slug/state.json."
-        [ -n "$coord_text" ] && coord_note="$coord_note
-- Coordinator marker note: $coord_text"
-        [ "$source_kind" = "compact" ] && coord_note="$coord_note
-- A re-attached skill keeps only its first 5,000 tokens, and the ac:coordinate body runs past that, so its later sections (the later lane-loop steps, gate, push and close, terminal branches) are no longer in context. Its opening Standing rules block is written to fit inside the surviving 5,000 and is the part you can still rely on. Re-invoking ac:coordinate restores its full body."
-    fi
-fi
 
-# 0b. A live ac:flow run this session owns. The marker is trusted only while its session_id is ours,
-#     its started_at is under 24 hours old and its plan file is readable inside the project
-#     (lib/flow-marker.sh decides, so the PreCompact hook agrees); the plan content itself follows
-#     on the compact source only, because after a compaction the plan is the one record of which
-#     slice comes next. An unreadable lib means no flow note.
+# 0. A live ac:flow run this session owns. The marker is trusted only while its session_id is ours,
+#    its started_at is under 24 hours old and its plan file is readable inside the project
+#    (lib/flow-marker.sh decides, so the PreCompact hook agrees); the plan content itself follows
+#    on the compact source only, because after a compaction the plan is the one record of which
+#    slice comes next. An unreadable lib means no flow note.
 flow_note=""
 flow_lib="$(dirname "$0")/lib/flow-marker.sh"
 if [ -r "$flow_lib" ]; then
     . "$flow_lib"
     if flow_marker_run "$project_dir" "$hook_session"; then
         flow_note="Active ac:flow run $FLOW_RUN_SLUG: plan at $FLOW_RUN_PLAN; re-read it before acting, \
-continue at the first slice whose Status is not done, unless the user has moved on since (then delete .ac/state/flow.json)."
+continue in the phase its Phase line names, at the first row whose Status is not done, unless the user has moved on since (then delete .ac/state/flow.json)."
         if [ "$source_kind" = "compact" ]; then
             flow_text="$(jq -Rrs 'if length > 6000
                 then .[:6000] + "\n[plan cut at 6000 characters; read the file for the rest]" else . end' \
@@ -103,11 +80,8 @@ emit() {
     exit 0
 }
 
-# Where there is no plan to report, the coordinator and flow notes are all there is.
+# Where there is no plan to report, the flow note is all there is.
 exit_without_plan() {
-    [ -n "$coord_note" ] && emit "ac coordinator state for this repository:
-$coord_note${flow_note:+
-$flow_note}"
     [ -n "$flow_note" ] && emit "ac:flow state for this repository:
 $flow_note"
     exit 0
@@ -191,8 +165,6 @@ if [ "$source_kind" = "compact" ]; then
 - A re-attached skill keeps only its first 5,000 tokens, and both the ac:plan and ac:execute bodies run well past that, so each one's later sections (loop bounds, terminal branches, error handling, deliver phase) are no longer in context. Their opening Standing rules block is written to fit inside the surviving 5,000 and is the part you can still rely on. Re-invoking the relevant skill restores its full body."
 fi
 
-[ -n "$coord_note" ] && context="$context
-$coord_note"
 [ -n "$flow_note" ] && context="$context
 $flow_note"
 

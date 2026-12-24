@@ -61,6 +61,8 @@
             "2",
             "--idle",
             "600000",
+            "--profile",
+            "dart",
             "--",
             "dart",
             "language-server",
@@ -115,6 +117,8 @@
             "2",
             "--idle",
             "600000",
+            "--profile",
+            "python",
             "--",
             "pyrefly",
             "lsp"
@@ -150,6 +154,8 @@
             "2",
             "--idle",
             "600000",
+            "--profile",
+            "go",
             "--",
             "gopls"
         ],

@@ -59,5 +59,5 @@ Next steps:
 - On a later plugin release, run `claude plugin marketplace update ac` and `claude plugin update ac@ac`, restart, then `/ac:install --upgrade`; it asks only what this run did not.
 - Run `/mcp` to verify the ac MCP tools are reachable.
 - When the output style was set, open `/config` after the restart and confirm the active style reads `ac:concise`. A value that does not resolve produces no warning, so the written key is not evidence that the style is live.
-- Try entering native plan mode and confirm it is blocked with the `/ac:plan` steer.
+- Try entering native plan mode and confirm it is blocked with the `ac:flow` steer.
 - The two skills load in every session with no restart.

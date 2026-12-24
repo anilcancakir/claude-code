@@ -910,6 +910,8 @@ export interface NoiseRule {
      * A server rooted at a worktree never sees the checkout above it, so that checkout's `vendor` must not count.
      */
     withinProject?: boolean;
+    /** The rule applies only when some diagnostic of the same publish has a message matching this. */
+    alongside?: RegExp;
     /**
      * The rule applies only to a file outside the project the server is rooted in, such as a worktree
      * opened from the main checkout: the server indexed the other project, so every symbol the file's own
@@ -920,6 +922,33 @@ export interface NoiseRule {
 
 /** An Intelephense type mismatch whose value is a builtin type, which no missing class hierarchy can explain. */
 const PHP_BUILTIN_MISMATCH: RegExp = /\. Found '(?:int|float|string|bool|true|false|null|array|callable|iterable|object|mixed|void)'\.$/;
+
+/** What the Dart analyzer reports about names it would have found behind a `package:` import that does not resolve. */
+const DART_UNRESOLVED_CODES: readonly string[] = [
+    "undefined_annotation",
+    "undefined_class",
+    "undefined_constructor_in_initializer",
+    "undefined_function",
+    "undefined_getter",
+    "undefined_identifier",
+    "undefined_method",
+    "undefined_operator",
+    "undefined_setter",
+    "undefined_super_member",
+    "cast_to_non_type",
+    "const_initialized_with_non_constant_value",
+    "creation_with_non_type",
+    "extends_non_class",
+    "implements_non_class",
+    "mixin_of_non_class",
+    "mixin_with_non_class_superclass",
+    "non_type_as_type_argument",
+    "non_type_in_catch_clause",
+    "override_on_non_overriding_member",
+    "super_formal_parameter_without_associated_named",
+    "super_formal_parameter_without_associated_positional",
+    "type_test_with_undefined_name",
+];
 
 /**
  * Rule sets chosen with `--profile`. Each names diagnostics that are symptoms of a missing environment
@@ -951,12 +980,52 @@ export const NOISE_PROFILES: Readonly<Record<string, readonly NoiseRule[]>> = {
             foreignProject: true,
         },
     ],
+    // dart language-server: until `pub get` writes .dart_tool/package_config.json, no `package:` import resolves,
+    // Flutter's own included, so every name behind one is undefined. A relative import that cannot be found
+    // stays an error, because that one is a typo, and so does an undefined name in a file whose imports resolve.
+    dart: [
+        {
+            message: /^(?:Target of URI doesn't exist: 'package:|The URI 'package:)/,
+            requires: ["pubspec.yaml"],
+            missing: [".dart_tool/package_config.json"],
+            withinProject: true,
+        },
+        {
+            codes: DART_UNRESOLVED_CODES,
+            alongside: /^Target of URI doesn't exist: 'package:/,
+            requires: ["pubspec.yaml"],
+            missing: [".dart_tool/package_config.json"],
+            withinProject: true,
+        },
+    ],
+    // pyrefly: it reads the packages of one interpreter, and a script often runs in another (`uv run --with`,
+    // Blender's own Python, a second project's environment), so a module it cannot find says nothing about the
+    // code. A project's own .venv is no signal: the ones measured did not hold what their scripts import. A
+    // misspelt import fails the first time the file runs.
+    python: [
+        {
+            codes: ["missing-import", "missing-source-for-stubs"],
+        },
+    ],
+    // gopls: a file of a module outside the workspace is checked on its own, so every name its package defines in
+    // another file is undefined and no dependency is found. A go.work can bring that module into the workspace.
+    go: [
+        {
+            codes: ["UndeclaredName", "BrokenImport", "MissingFieldOrMethod"],
+            message: /^This file is within module .* which is not included in your workspace/,
+            missing: ["go.work"],
+            foreignProject: true,
+        },
+    ],
     // tsserver: every bare import and every Node global is an error until a node_modules exists above
     // the file, which is where it resolves them from. A relative import that cannot be found stays an
     // error, because that one is a typo.
     typescript: [
         {
-            codes: ["2307", "2792", "7016", "2688", "2580", "2591", "2581", "2592", "2582", "2593", "7026"],
+            codes: [
+                "2307", "2792", "7016", "2688", "2580", "2591", "2581",
+                "2592", "2582", "2593", "2867", "2868", "7026",
+            ],
             keep: /module '[./]/,
             missing: ["node_modules"],
         },
@@ -1011,7 +1080,12 @@ function isForeignProject(path: string, options: DiagnosticFilterOptions): boole
     return inside.startsWith("..") || isAbsolute(inside) || isIgnoredPath(inside);
 }
 
-function isNoise(diagnostic: LspDiagnostic, path: string, options: DiagnosticFilterOptions): boolean {
+function isNoise(
+    diagnostic: LspDiagnostic,
+    published: readonly LspDiagnostic[],
+    path: string,
+    options: DiagnosticFilterOptions,
+): boolean {
     const severity = typeof diagnostic.severity === "number" ? diagnostic.severity : 1;
     if (severity > options.maxSeverity) {
         return true;
@@ -1022,6 +1096,10 @@ function isNoise(diagnostic: LspDiagnostic, path: string, options: DiagnosticFil
     return options.rules.some((rule) => {
         const matched = rule.codes?.includes(code) === true || rule.message?.test(message) === true;
         if (!matched || rule.keep?.test(message) === true) {
+            return false;
+        }
+        const { alongside } = rule;
+        if (alongside !== undefined && !published.some((other) => alongside.test(String(other.message ?? "")))) {
             return false;
         }
         if (rule.foreignProject === true && !isForeignProject(path, options)) {
@@ -1056,7 +1134,7 @@ export function filterDiagnostics(
         return undefined;
     }
     const diagnostics = params.diagnostics as LspDiagnostic[];
-    const kept = diagnostics.filter((diagnostic) => !isNoise(diagnostic, path, options));
+    const kept = diagnostics.filter((diagnostic) => !isNoise(diagnostic, diagnostics, path, options));
     return kept.length === diagnostics.length ? undefined : {
         ...params,
         diagnostics: kept,
@@ -1475,6 +1553,21 @@ export function publishMessage(body: Buffer): PublishMessage | undefined {
     }
 }
 
+/**
+ * The proxy's working directory, or the path it was started with when that directory is already gone, such as a
+ * worktree removed before the session first touched a file there; `process.cwd()` throws for one.
+ */
+function workingDirectory(): string {
+    try {
+        return process.cwd();
+    } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+            throw error;
+        }
+        return process.env.PWD ?? homedir();
+    }
+}
+
 /** Where the server child is in an idle stop and restart; always `running` without `--idle`. */
 type ServerState = "running" | "stopping" | "stopped" | "starting";
 
@@ -1485,6 +1578,15 @@ const SHUTDOWN_GRACE_MS: number = 5000;
 
 /** How long a stopping server gets after SIGTERM before SIGKILL, in ms. */
 const TERMINATE_GRACE_MS: number = 3000;
+
+/** How many times a server may die on its own within `SERVER_DEATH_WINDOW_MS` before the proxy gives up on it. */
+const MAX_SERVER_DEATHS: number = 3;
+
+/** The span server deaths are counted over, in ms. */
+const SERVER_DEATH_WINDOW_MS: number = 600_000;
+
+/** LSP `RequestFailed`: a valid request the server could not carry out. */
+const REQUEST_FAILED: number = -32803;
 
 /**
  * Runs the proxy: `[--watch-root] [--git-root] [--composer-php] [--ext .php]... [--settle <ms>] [--max-hold <ms>]
@@ -1498,14 +1600,17 @@ const TERMINATE_GRACE_MS: number = 3000;
  * it also turns changes under the workspace root into batched `workspace/didChangeWatchedFiles`.
  * Server output is forwarded byte for byte too, except `textDocument/publishDiagnostics`: diagnostics
  * less severe than `--max-severity` or matched by a `--profile` are removed, and the gate drops sets
- * for deleted files and holds the rest until the project goes quiet. Server stderr passes through untouched; the proxy exits with the server's exit code,
- * or 1 when the server dies on a signal or cannot be spawned, and 2 on a bad command line.
+ * for deleted files and holds the rest until the project goes quiet. Server stderr passes through untouched; the
+ * proxy exits with the server's exit code, or 1 when the server dies on a signal or cannot be spawned, and 2 on
+ * a bad command line.
  *
  * With `--idle`, a server that has had no client message for that long, owes no answer and is not busy
  * is shut down while the proxy stays: Claude Code never restarts a server that exits cleanly, so the
  * next client message starts a new one, which is sent the stored initialize, initialized, configuration
  * and a didOpen per open document before the queued messages. While no server runs, a client shutdown
- * is answered by the proxy and exit, stdin end or a signal end the proxy with 0.
+ * is answered by the proxy and exit, stdin end or a signal end the proxy with 0. A server that dies on its own
+ * is treated the same way: its open requests are answered with an error and the next client message starts a new
+ * one, until it has died more than `MAX_SERVER_DEATHS` times in `SERVER_DEATH_WINDOW_MS`.
  */
 export function runLspProxy(argv: string[]): void {
     let options: ProxyOptions;
@@ -1545,6 +1650,10 @@ export function runLspProxy(argv: string[]): void {
     let killTimer: NodeJS.Timeout | undefined;
     let serverBusy = false;
     let clientEnded = false;
+    // Set once the session itself is ending, so the server's exit is expected and ends the proxy.
+    let ending = false;
+    let serverDeaths: number[] = [];
+    const launchDirectory = workingDirectory();
     // Ids the other side has yet to answer; a server is never stopped while either set holds one.
     const clientRequests = new Set<unknown>();
     const serverRequests = new Set<unknown>();
@@ -1879,6 +1988,32 @@ export function runLspProxy(argv: string[]): void {
         }
     };
 
+    // Claude Code shows a non-zero exit as a crash and never restarts a server that exits with 0, so a server that
+    // was killed, or fell over once, is replaced behind the proxy. One that keeps dying is Claude Code's to report.
+    const survivesServerDeath = (): boolean => tracksIdle
+        && !ending
+        && initializedFrame !== undefined
+        && !passthrough()
+        && serverParser.failure === undefined
+        && serverDeaths.filter((at) => Date.now() - at < SERVER_DEATH_WINDOW_MS).length < MAX_SERVER_DEATHS;
+
+    const recoverFromServerDeath = (cause: string): void => {
+        serverDeaths = [...serverDeaths.filter((at) => Date.now() - at < SERVER_DEATH_WINDOW_MS), Date.now()];
+        process.stderr.write(`${LOG_PREFIX} the language server died (${cause}); the next client message restarts it\n`);
+        for (const id of clientRequests) {
+            toClient(frameMessage(JSON.stringify({
+                jsonrpc: "2.0",
+                id,
+                error: {
+                    code: REQUEST_FAILED,
+                    message: "The language server stopped before it answered. Try again.",
+                },
+            })));
+        }
+        initializeId = undefined;
+        serverStopped();
+    };
+
     const recordSession = (raw: Buffer, message: ClientMessage): void => {
         if (message.id !== undefined && message.method === undefined) {
             serverRequests.delete(message.id);
@@ -1886,7 +2021,9 @@ export function runLspProxy(argv: string[]): void {
             clientRequests.add(message.id);
         }
         // Copies: `raw` is a view into the parser's buffer, which would otherwise stay alive for the session.
-        if (message.method === "initialize") {
+        if (message.method === "shutdown" || message.method === "exit") {
+            ending = true;
+        } else if (message.method === "initialize") {
             initializeParams = message.params;
         } else if (message.method === "initialized") {
             initializedFrame = Buffer.from(raw);
@@ -1905,12 +2042,12 @@ export function runLspProxy(argv: string[]): void {
         //    configuration answer given the project's PHP version by --composer-php; only a client message counts
         //    as activity.
         if (message?.method === "initialize") {
-            const rerooted = options.gitRoot ? rootAtProject(message.params, process.cwd(), existsSync) : undefined;
+            const rerooted = options.gitRoot ? rootAtProject(message.params, launchDirectory, existsSync) : undefined;
             if (rerooted !== undefined) {
                 message.params = rerooted;
                 raw = frameMessage(JSON.stringify(message));
             }
-            const workspaceRoot = resolveWorkspaceRoot(message.params, process.cwd());
+            const workspaceRoot = resolveWorkspaceRoot(message.params, launchDirectory);
             filterOptions.workspaceProject = projectOfDirectory(workspaceRoot, existsSync);
             phpVersion = options.composerPhp ? readComposerPhpVersion(workspaceRoot) : undefined;
             const stored = phpVersion === undefined
@@ -1955,7 +2092,7 @@ export function runLspProxy(argv: string[]): void {
             return;
         }
         if (message.method === "initialize" && pendingRoot === undefined && rootWatcher === undefined) {
-            pendingRoot = resolveWorkspaceRoot(message.params, process.cwd());
+            pendingRoot = resolveWorkspaceRoot(message.params, launchDirectory);
         } else if (message.method === "initialized" && pendingRoot !== undefined) {
             watchRoot(pendingRoot);
             pendingRoot = undefined;
@@ -1980,6 +2117,10 @@ export function runLspProxy(argv: string[]): void {
         // A reply is neither a request nor a notification, so the new server may have it before initialize is done.
         if (state === "starting" && message?.method === undefined && serverRequests.has(message?.id)) {
             relayClient(event, message);
+            return;
+        }
+        // Any other reply answers a server that is gone, and its id could match a request of the new one.
+        if (state === "starting" && message?.method === undefined && message?.id !== undefined) {
             return;
         }
         if (state !== "stopped") {
@@ -2020,6 +2161,7 @@ export function runLspProxy(argv: string[]): void {
     });
     process.stdin.on("end", () => {
         const rest = parser.drain();
+        ending = true;
         if (state === "stopped") {
             finish(0);
             return;
@@ -2157,9 +2299,9 @@ export function runLspProxy(argv: string[]): void {
     };
 
     // A server being stopped ends its output too, but the gate stays open for the next one; the tail of
-    // a frame it never finished is dropped with it.
+    // a frame it never finished is dropped with it. The same holds for a dead server that will be replaced.
     const endServerOutput = (): void => {
-        if (state === "stopping") {
+        if (state === "stopping" || survivesServerDeath()) {
             return;
         }
         closeGate();
@@ -2169,22 +2311,35 @@ export function runLspProxy(argv: string[]): void {
         }
     };
 
-    // Exits are by the server's own code while one runs; a stopping or stopped server is not the session ending.
-    const serverClosed = (code: number | null): void => {
+    // Exits are by the server's own code once it cannot be replaced; a stopping server is not the session ending.
+    const serverClosed = (code: number | null, signal: NodeJS.Signals | null): void => {
         if (state === "stopping") {
             serverStopped();
             return;
         }
-        if (state === "starting") {
-            log("restart-failed", "the restarted language server exited before answering initialize");
-            finish(1);
+        if (survivesServerDeath()) {
+            recoverFromServerDeath(signal ?? `exit code ${code}`);
             return;
         }
-        finish(code ?? 1);
+        if (state === "starting") {
+            log("restart-failed", "the restarted language server exited before answering initialize");
+        }
+        // A server that quit for good is never reported as 0, which Claude Code would neither show nor restart.
+        finish(tracksIdle && !ending ? code || 1 : code ?? 1);
+    };
+
+    // The launch directory can be a worktree that was removed since; a server with no working directory dies at start.
+    const serverDirectory = (): string => {
+        let directory = launchDirectory;
+        while (!existsSync(directory)) {
+            directory = dirname(directory);
+        }
+        return directory;
     };
 
     const startServer = (): void => {
         server = spawn(options.command, options.args, {
+            cwd: serverDirectory(),
             stdio: [
                 "pipe",
                 "pipe",
@@ -2192,6 +2347,7 @@ export function runLspProxy(argv: string[]): void {
             ],
         });
         serverParser = new FrameParser();
+        gateClosed = false;
         server.stdin.on("drain", () => process.stdin.resume());
         server.stdin.on("error", (error) => {
             log("server-stdin", `writing to the server failed: ${errorMessage(error)}`);
@@ -2207,6 +2363,7 @@ export function runLspProxy(argv: string[]): void {
 
     // With no server left to stop, the proxy itself is all that remains to end.
     const terminate = (signal: NodeJS.Signals): void => {
+        ending = true;
         if (state === "stopped") {
             finish(0);
             return;

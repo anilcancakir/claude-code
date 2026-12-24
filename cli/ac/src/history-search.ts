@@ -35,6 +35,9 @@ import type {
     HistoryCellValue,
     HistoryIngestRequest,
     HistoryIngestResult,
+    HistoryCompactResult,
+    HistoryPruneRequest,
+    HistoryPruneResult,
     HistoryResultRow,
     HistorySessionRecord,
     HistorySource,
@@ -92,6 +95,10 @@ const SESSION_ID_MAX_LENGTH = 128;
 
 const BUSY_NOTICE = "Note: another writer held the archive lock, so this search ran against the last "
     + "committed snapshot; the newest turns may be missing until the next call.";
+
+/** The archive drops its expired turns once a day, a slice per search until it is through. */
+const PRUNE_INTERVAL_MS = 24 * 60 * 60 * 1000;
+const PRUNE_BUDGET_MS = 1000;
 
 const READ_ONLY_NOTICE = "Note: this archive was written by a newer build of ac, so it was searched "
     + "without syncing; upgrade ac to keep it current.";
@@ -277,6 +284,14 @@ async function syncBeforeSearch(deps: HistorySearchDeps): Promise<string[]> {
         }
     }
 
+    // Housekeeping never costs the caller an answer: the search still runs, and the notice says what is wrong.
+    try {
+        deps.store.prune({ minIntervalMillis: PRUNE_INTERVAL_MS, maxMillis: PRUNE_BUDGET_MS });
+    } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        notices.push(`Note: expired turns could not be deleted from the archive (${message}).`);
+    }
+
     if (observed.wasBusy()) {
         notices.push(BUSY_NOTICE);
     }
@@ -326,6 +341,8 @@ function observeBusyWrites(store: HistoryStore): { store: HistoryStore; wasBusy:
                 return result;
             },
             upsertSession: (record: HistorySessionRecord): void => store.upsertSession(record),
+            prune: (request?: HistoryPruneRequest): HistoryPruneResult => store.prune(request),
+            compact: (): HistoryCompactResult => store.compact(),
             lookupSessions: (sessionIds: readonly string[]): Map<string, HistorySessionRecord> => (
                 store.lookupSessions(sessionIds)
             ),

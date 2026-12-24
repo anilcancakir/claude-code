@@ -9,10 +9,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- "Plan this" now runs `ac:flow`, whatever the size of the work, and `/ac:plan` starts only when you name it. Past six slices the flow works in stages instead of asking whether to hand over to a bigger tool. `/ac:auto` starts a new request through `ac:flow` too, and carries a flow already under way with its plan as the frozen criteria.
+- `ac:flow` writes its plan before the research and keeps every request in it in your own words, messages sent during the run included. The closing report answers each one.
+- `ac:flow` has a large plan reviewed before anything is built. `ac:plan-reviewer` reads a flow plan by its own short checklist: does each request have a slice, what else in the repository uses the code a slice changes, can a worker start from the row, do parallel slices share files, can each check fail. On a real plan with seven planted defects it found all seven in about three minutes.
+- `ac:product` writes a spec out of the conversation. After a discussion, "write this up as a spec" is enough: it collects the decisions and the rejected options, asks only what is still open, and writes one file for a fresh agent session, with the existing code, a check per requirement and a build order. It no longer writes `.ac/tasks/` files, and touches the roadmap only when the project has one or you ask.
+- Fewer slices go to the Opus worker. `ac:flow` and `/ac:plan` now send a slice to `senior` only for a named reason: a decision about state that has to survive a failure, concurrency or time, a security, money or data-loss decision, or an open design or unknown cause. File count, layer count and the word migration no longer count, and everything else heavier than `junior` goes to `junior-high`. In replays of 14 past senior slices on the 5.6 models, Opus was better on most work with such a reason and close to equal on most work without one, at 1.4 to 2.3 times the cost.
+- Plans have a new tier rule, `rule-6-state`, and `ac:plan-reviewer` flags a senior step with no reason as well as a cheaper step that hides one.
+- The four plan workers say in their descriptions what they are for, so a worker started outside a plan is picked by the same rule.
+- Tests cost the machine less during a build. The plan workers run all their test files in one command instead of one call per file: on the same four Flutter files that took 12 to 14 s of CPU against 28 to 37 s, and calls started side by side in one checkout often failed tests that pass alone.
+- `pretooluse-subagent-bash-guard.sh` denies a plan worker's whole test suite once per agent and points at the related tests, because the orchestrator runs the suite after the build. `AC_SUITE_GUARD=0` turns it off.
+- `ac-lsp` reports less that is not about the code. New `dart`, `python` and `go` profiles drop unresolved packages before `pub get` has run, modules the Python interpreter does not hold, and undefined names in a Go module outside the session's project. Replayed over two weeks of delivered diagnostics, Dart went from 2,649 to 1,464, Go from 1,731 to 33 and Python from 2,491 to 723. The `typescript` profile also covers the missing Bun types (TS2867, TS2868).
+- `ac-checkpoint` compacts by itself when a turn ends to wait for background agents and the context is over the threshold (500,000 tokens or 70% of the compaction window). The agents keep running, their ids and tasks go into the summary, and the first report starts the next turn. From half of the window on, each prompt and agent report also tells the model how full the context is.
+- The history archive has an age limit. `search-history` now deletes tool calls after 14 days, agent replies after 30 and everything after 90, a slice per search until it is through, once a day. `AC_HISTORY_RETENTION=tools=30,replies=180,all=365` changes the ages in days, and `0` keeps a kind for good. Claude Code deletes its own transcripts too, so what the archive drops cannot be read again: set the variable before you update if you want to keep more.
+- `search-history` starts faster: a transcript that has not changed since the last search is no longer opened.
+- The history archive no longer stores the skill texts Claude Code loads into a conversation. They were thousands of copies of the same files.
 - `/ac:qa` tests normal web pages with [agent-browser](https://www.npmjs.com/package/agent-browser), always headless, and falls back to playwright-cli where it is not installed (`npm i -g agent-browser`). The same 13 steps took 0.17 s of CPU against 5.6 s. On an app with 12 seeded bugs the old and the new tester both found all 12, at about the same time and cost.
 - `/ac:qa` runs a project's own Playwright, Cypress, Dusk or Pest browser suite once, as a regression case, and no longer writes new cases in it.
 - `/ac:qa` has tested rules for Tapir web sessions: a fresh start that goes back to the first page before `hot-restart`, no second browser on the app while Tapir drives it, and the phone case in a browser with a phone user agent, because `resize_viewport --mobile` keeps the desktop layout.
 - `/ac:qa` drives a Flutter app the way the project's installed `tapir` skill says, starts a Tapir web session without a visible Chrome window, and stops an unusable session before it falls back to a browser.
+
+### Removed
+
+- `/ac:coordinate`, the `ac:lane` agent, its Stop guard, and the `--lane` and `--revise` modes of `/ac:plan` and `/ac:execute`. Large work runs in `ac:flow` stages. `ac cost` still prices past lane runs.
+
+### Added
+
+- `ac history prune` applies the archive's age limits at once, removes the repeated skill texts stored earlier and shrinks the file.
+
+### Fixed
+
+- `ac-lsp` no longer shows `LSP server ... crashed with exit code 1` when a language server is killed or exits on its own. The proxy stays, answers the open requests with an error and starts a new server on the next message; a server that dies more than three times in ten minutes is still reported.
+- A language server restarted after an idle stop starts in the nearest directory that exists when the session's launch directory has been deleted. Pyrefly and Dart used to exit at start there.
+- `bun run build` replaces the bundles file by file instead of deleting their directories first, so a session that starts the MCP server or a language server during a build no longer finds the file missing.
 
 ## [0.57.0] - 2026-12-22
 

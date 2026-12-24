@@ -606,6 +606,31 @@ function projectOfDirectory(directory, exists) {
   return findProjectRoot(join(directory, "_"), exists);
 }
 var PHP_BUILTIN_MISMATCH = /\. Found '(?:int|float|string|bool|true|false|null|array|callable|iterable|object|mixed|void)'\.$/;
+var DART_UNRESOLVED_CODES = [
+  "undefined_annotation",
+  "undefined_class",
+  "undefined_constructor_in_initializer",
+  "undefined_function",
+  "undefined_getter",
+  "undefined_identifier",
+  "undefined_method",
+  "undefined_operator",
+  "undefined_setter",
+  "undefined_super_member",
+  "cast_to_non_type",
+  "const_initialized_with_non_constant_value",
+  "creation_with_non_type",
+  "extends_non_class",
+  "implements_non_class",
+  "mixin_of_non_class",
+  "mixin_with_non_class_superclass",
+  "non_type_as_type_argument",
+  "non_type_in_catch_clause",
+  "override_on_non_overriding_member",
+  "super_formal_parameter_without_associated_named",
+  "super_formal_parameter_without_associated_positional",
+  "type_test_with_undefined_name"
+];
 var NOISE_PROFILES = {
   php: [
     {
@@ -621,9 +646,51 @@ var NOISE_PROFILES = {
       foreignProject: true
     }
   ],
+  dart: [
+    {
+      message: /^(?:Target of URI doesn't exist: 'package:|The URI 'package:)/,
+      requires: ["pubspec.yaml"],
+      missing: [".dart_tool/package_config.json"],
+      withinProject: true
+    },
+    {
+      codes: DART_UNRESOLVED_CODES,
+      alongside: /^Target of URI doesn't exist: 'package:/,
+      requires: ["pubspec.yaml"],
+      missing: [".dart_tool/package_config.json"],
+      withinProject: true
+    }
+  ],
+  python: [
+    {
+      codes: ["missing-import", "missing-source-for-stubs"]
+    }
+  ],
+  go: [
+    {
+      codes: ["UndeclaredName", "BrokenImport", "MissingFieldOrMethod"],
+      message: /^This file is within module .* which is not included in your workspace/,
+      missing: ["go.work"],
+      foreignProject: true
+    }
+  ],
   typescript: [
     {
-      codes: ["2307", "2792", "7016", "2688", "2580", "2591", "2581", "2592", "2582", "2593", "7026"],
+      codes: [
+        "2307",
+        "2792",
+        "7016",
+        "2688",
+        "2580",
+        "2591",
+        "2581",
+        "2592",
+        "2582",
+        "2593",
+        "2867",
+        "2868",
+        "7026"
+      ],
       keep: /module '[./]/,
       missing: ["node_modules"]
     }
@@ -647,7 +714,7 @@ function isForeignProject(path, options) {
   const inside = relative(workspace, project);
   return inside.startsWith("..") || isAbsolute(inside) || isIgnoredPath(inside);
 }
-function isNoise(diagnostic, path, options) {
+function isNoise(diagnostic, published, path, options) {
   const severity = typeof diagnostic.severity === "number" ? diagnostic.severity : 1;
   if (severity > options.maxSeverity) {
     return true;
@@ -657,6 +724,10 @@ function isNoise(diagnostic, path, options) {
   return options.rules.some((rule) => {
     const matched = rule.codes?.includes(code) === true || rule.message?.test(message) === true;
     if (!matched || rule.keep?.test(message) === true) {
+      return false;
+    }
+    const { alongside } = rule;
+    if (alongside !== undefined && !published.some((other) => alongside.test(String(other.message ?? "")))) {
       return false;
     }
     if (rule.foreignProject === true && !isForeignProject(path, options)) {
@@ -681,7 +752,7 @@ function filterDiagnostics(params, options) {
     return;
   }
   const diagnostics = params.diagnostics;
-  const kept = diagnostics.filter((diagnostic) => !isNoise(diagnostic, path, options));
+  const kept = diagnostics.filter((diagnostic) => !isNoise(diagnostic, diagnostics, path, options));
   return kept.length === diagnostics.length ? undefined : {
     ...params,
     diagnostics: kept
@@ -988,8 +1059,21 @@ function publishMessage(body) {
     return;
   }
 }
+function workingDirectory() {
+  try {
+    return process.cwd();
+  } catch (error) {
+    if (error.code !== "ENOENT") {
+      throw error;
+    }
+    return process.env.PWD ?? homedir();
+  }
+}
 var SHUTDOWN_GRACE_MS = 5000;
 var TERMINATE_GRACE_MS = 3000;
+var MAX_SERVER_DEATHS = 3;
+var SERVER_DEATH_WINDOW_MS = 600000;
+var REQUEST_FAILED = -32803;
 function runLspProxy(argv) {
   let options;
   try {
@@ -1024,6 +1108,9 @@ function runLspProxy(argv) {
   let killTimer;
   let serverBusy = false;
   let clientEnded = false;
+  let ending = false;
+  let serverDeaths = [];
+  const launchDirectory = workingDirectory();
   const clientRequests = new Set;
   const serverRequests = new Set;
   const queued = [];
@@ -1299,13 +1386,33 @@ function runLspProxy(argv) {
       acceptClient(entry.event, entry.message);
     }
   };
+  const survivesServerDeath = () => tracksIdle && !ending && initializedFrame !== undefined && !passthrough() && serverParser.failure === undefined && serverDeaths.filter((at) => Date.now() - at < SERVER_DEATH_WINDOW_MS).length < MAX_SERVER_DEATHS;
+  const recoverFromServerDeath = (cause) => {
+    serverDeaths = [...serverDeaths.filter((at) => Date.now() - at < SERVER_DEATH_WINDOW_MS), Date.now()];
+    process.stderr.write(`${LOG_PREFIX} the language server died (${cause}); the next client message restarts it
+`);
+    for (const id of clientRequests) {
+      toClient(frameMessage(JSON.stringify({
+        jsonrpc: "2.0",
+        id,
+        error: {
+          code: REQUEST_FAILED,
+          message: "The language server stopped before it answered. Try again."
+        }
+      })));
+    }
+    initializeId = undefined;
+    serverStopped();
+  };
   const recordSession = (raw, message) => {
     if (message.id !== undefined && message.method === undefined) {
       serverRequests.delete(message.id);
     } else if (message.id !== undefined) {
       clientRequests.add(message.id);
     }
-    if (message.method === "initialize") {
+    if (message.method === "shutdown" || message.method === "exit") {
+      ending = true;
+    } else if (message.method === "initialize") {
       initializeParams = message.params;
     } else if (message.method === "initialized") {
       initializedFrame = Buffer.from(raw);
@@ -1318,12 +1425,12 @@ function runLspProxy(argv) {
       skipUri: message === undefined ? undefined : syncedUri(message)
     });
     if (message?.method === "initialize") {
-      const rerooted = options.gitRoot ? rootAtProject(message.params, process.cwd(), existsSync) : undefined;
+      const rerooted = options.gitRoot ? rootAtProject(message.params, launchDirectory, existsSync) : undefined;
       if (rerooted !== undefined) {
         message.params = rerooted;
         raw = frameMessage(JSON.stringify(message));
       }
-      const workspaceRoot = resolveWorkspaceRoot(message.params, process.cwd());
+      const workspaceRoot = resolveWorkspaceRoot(message.params, launchDirectory);
       filterOptions.workspaceProject = projectOfDirectory(workspaceRoot, existsSync);
       phpVersion = options.composerPhp ? readComposerPhpVersion(workspaceRoot) : undefined;
       const stored = phpVersion === undefined ? undefined : withPhpVersionStorage(message.params, phpVersion, intelephenseConfigHome());
@@ -1361,7 +1468,7 @@ function runLspProxy(argv) {
       return;
     }
     if (message.method === "initialize" && pendingRoot === undefined && rootWatcher === undefined) {
-      pendingRoot = resolveWorkspaceRoot(message.params, process.cwd());
+      pendingRoot = resolveWorkspaceRoot(message.params, launchDirectory);
     } else if (message.method === "initialized" && pendingRoot !== undefined) {
       watchRoot(pendingRoot);
       pendingRoot = undefined;
@@ -1383,6 +1490,9 @@ function runLspProxy(argv) {
     }
     if (state === "starting" && message?.method === undefined && serverRequests.has(message?.id)) {
       relayClient(event, message);
+      return;
+    }
+    if (state === "starting" && message?.method === undefined && message?.id !== undefined) {
       return;
     }
     if (state !== "stopped") {
@@ -1420,6 +1530,7 @@ function runLspProxy(argv) {
   });
   process.stdin.on("end", () => {
     const rest = parser.drain();
+    ending = true;
     if (state === "stopped") {
       finish(0);
       return;
@@ -1536,7 +1647,7 @@ function runLspProxy(argv) {
     armGate();
   };
   const endServerOutput = () => {
-    if (state === "stopping") {
+    if (state === "stopping" || survivesServerDeath()) {
       return;
     }
     closeGate();
@@ -1545,20 +1656,30 @@ function runLspProxy(argv) {
       toClient(rest);
     }
   };
-  const serverClosed = (code) => {
+  const serverClosed = (code, signal) => {
     if (state === "stopping") {
       serverStopped();
       return;
     }
-    if (state === "starting") {
-      log("restart-failed", "the restarted language server exited before answering initialize");
-      finish(1);
+    if (survivesServerDeath()) {
+      recoverFromServerDeath(signal ?? `exit code ${code}`);
       return;
     }
-    finish(code ?? 1);
+    if (state === "starting") {
+      log("restart-failed", "the restarted language server exited before answering initialize");
+    }
+    finish(tracksIdle && !ending ? code || 1 : code ?? 1);
+  };
+  const serverDirectory = () => {
+    let directory = launchDirectory;
+    while (!existsSync(directory)) {
+      directory = dirname(directory);
+    }
+    return directory;
   };
   const startServer = () => {
     server = spawn(options.command, options.args, {
+      cwd: serverDirectory(),
       stdio: [
         "pipe",
         "pipe",
@@ -1566,6 +1687,7 @@ function runLspProxy(argv) {
       ]
     });
     serverParser = new FrameParser;
+    gateClosed = false;
     server.stdin.on("drain", () => process.stdin.resume());
     server.stdin.on("error", (error) => {
       log("server-stdin", `writing to the server failed: ${errorMessage(error)}`);
@@ -1579,6 +1701,7 @@ function runLspProxy(argv) {
     server.on("close", serverClosed);
   };
   const terminate = (signal) => {
+    ending = true;
     if (state === "stopped") {
       finish(0);
       return;

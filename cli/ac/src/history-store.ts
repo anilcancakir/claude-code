@@ -3,6 +3,8 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { redact } from "./history-redact.ts";
 import type { RedactKind } from "./history-redact.ts";
+import { KEEP_FOREVER, cutoffOf, isExpired } from "./history-retention.ts";
+import type { HistoryRetention } from "./history-retention.ts";
 import type { HistoryManifestEntry } from "./history-cursor.ts";
 import type { DistillRow } from "./history-distill.ts";
 import type { SqlStatement } from "./history-query.ts";
@@ -29,7 +31,7 @@ import type { SqlStatement } from "./history-query.ts";
  *
  * **The archive outlives its own source data.** Claude Code's `cleanupPeriodDays` removes a
  * transcript after about 30 days, so once a turn is ingested the archive is the only copy. That is
- * why redaction runs here rather than at read time, and why a `user_version` newer than this build's
+ * why redaction runs here rather than at read time, why only {@link HistoryStore.prune} deletes a turn, and why a `user_version` newer than this build's
  * refuses writes instead of guessing at a schema.
  */
 
@@ -139,6 +141,12 @@ const SCHEMA_STATEMENTS: readonly string[] = [
         raw TEXT NOT NULL,
         UNIQUE(source_path, raw)
     )`,
+    // When each recurring job last finished. An older build neither reads nor needs it, so it came without a
+    // version bump, which would have made every running `ac mcp` process read-only.
+    `CREATE TABLE IF NOT EXISTS maintenance (
+        job TEXT PRIMARY KEY,
+        finished_at INTEGER NOT NULL
+    )`,
 ];
 
 // Version 1 to 2. Runs BEFORE `SCHEMA_STATEMENTS`, whose `turns_source_ts` index needs the column,
@@ -200,6 +208,8 @@ export interface HistoryStoreOptions {
     readonly home?: string;
     /** Lock-wait in millis. Defaults to {@link DEFAULT_BUSY_TIMEOUT_MS}; tests lower it to stay fast. */
     readonly busyTimeoutMs?: number;
+    /** Ages past which {@link HistoryStore.prune} deletes and an ingest ignores a turn. Defaults to none. */
+    readonly retention?: HistoryRetention;
 }
 
 /** A cell as sqlite returns it. Exported so callers can narrow without re-deriving the union. */
@@ -273,6 +283,28 @@ export interface HistoryIngestResult {
     readonly busy: boolean;
 }
 
+/** How much one {@link HistoryStore.prune} call may do; everything absent means all of it, now. */
+export interface HistoryPruneRequest {
+    /** Stops between batches after this many milliseconds; the next call goes on from there. */
+    readonly maxMillis?: number;
+    /** Does nothing when the last complete prune is younger than this. */
+    readonly minIntervalMillis?: number;
+    /** Clock for the ages. Defaults to `Date.now()`. */
+    readonly now?: number;
+}
+
+/** `finished` is false when time ran out or another process held the lock; the rest waits for the next call. */
+export interface HistoryPruneResult {
+    readonly removed: number;
+    readonly finished: boolean;
+}
+
+/** `shrunk` is false when a reader held the file, which then shrinks once that process closes it. */
+export interface HistoryCompactResult {
+    readonly removed: number;
+    readonly shrunk: boolean;
+}
+
 /** The archive, open and ready. Every method is synchronous; only opening is async. */
 export interface HistoryStore {
     readonly databasePath: string;
@@ -284,6 +316,13 @@ export interface HistoryStore {
     ingest(request: HistoryIngestRequest): HistoryIngestResult;
     upsertSession(record: HistorySessionRecord): void;
     lookupSessions(sessionIds: readonly string[]): Map<string, HistorySessionRecord>;
+    /** Deletes the turns past their age. The file keeps its size: sqlite reuses the space for later turns. */
+    prune(request?: HistoryPruneRequest): HistoryPruneResult;
+    /**
+     * Deletes the repeated skill texts an older build indexed, then rewrites the file to its real size. Takes
+     * minutes on a large archive, and other processes cannot write meanwhile.
+     */
+    compact(): HistoryCompactResult;
     select(statement: SqlStatement): readonly HistoryResultRow[];
     /** Idempotent: the CLI closes its own store while the handle may close the same one again. */
     close(): void;
@@ -355,7 +394,7 @@ export async function openHistoryStore(options: HistoryStoreOptions = {}): Promi
     const observedVersion = readUserVersion(db);
     const schemaVersion = observedVersion <= HISTORY_SCHEMA_VERSION ? createSchema(db) : observedVersion;
 
-    return createStore(db, paths.databasePath, schemaVersion, schemaVersion <= HISTORY_SCHEMA_VERSION);
+    return createStore(db, paths.databasePath, schemaVersion, options.retention ?? KEEP_FOREVER, busyTimeoutMs);
 }
 
 /** Wraps {@link openHistoryStore} in the open-once memoization described on {@link HistoryStoreHandle}. */
@@ -533,6 +572,30 @@ const INSERT_TURN_SQL = `INSERT OR IGNORE INTO turns
 
 const INSERT_TURN_INDEX_SQL = "INSERT INTO turns_fts(rowid, body) VALUES (?, ?)";
 
+/** Skill texts indexed before the distiller learned to skip them; its `isSkillBody` is the same test. */
+const SKILL_BODY_CONDITION = `kind = 'prose' AND role = 'user' AND (
+    body GLOB 'Base directory for this skill: *'
+    OR (body GLOB '<command-message>*' AND instr(substr(body, 1, 500),
+        '<skill-format>true</skill-format>' || char(10) || 'Base directory for this skill: ') > 0)
+)`;
+
+/**
+ * Only a text stored more than once: a row does not say whether the host or the user put it there, and what the
+ * user pasted with a question of their own is there once.
+ */
+const REPEATED_SKILL_BODIES_CONDITION = `${SKILL_BODY_CONDITION} AND body IN (
+    SELECT body FROM turns WHERE ${SKILL_BODY_CONDITION} GROUP BY body HAVING count(*) > 1
+)`;
+
+/** Lock wait during the daily prune: a search must not stand behind another writer for housekeeping. */
+const BACKGROUND_BUSY_TIMEOUT_MS = 100;
+
+/** Turns one prune transaction deletes: small enough that a waiting writer never reaches its busy timeout. */
+const PRUNE_BATCH_SIZE = 500;
+
+/** Turns one prune scan lists, so a first prune of millions never holds every id at once. */
+const PRUNE_SCAN_SIZE = 50_000;
+
 const INSERT_QUARANTINE_SQL = `INSERT OR IGNORE INTO quarantine
     (session_id, project_path, source_path, seen_at, raw)
     VALUES (?, ?, ?, ?, ?)`;
@@ -558,7 +621,7 @@ const UPSERT_MANIFEST_SQL = `INSERT INTO manifest
         head_fingerprint = excluded.head_fingerprint,
         updated_at = excluded.updated_at`;
 
-const SELECT_MANIFEST_SQL = "SELECT cursor, head_fingerprint FROM manifest WHERE transcript_key = ?";
+const SELECT_MANIFEST_SQL = "SELECT cursor, head_fingerprint, updated_at FROM manifest WHERE transcript_key = ?";
 
 /** A body already run through {@link redact}, paired with the row it belongs to. */
 interface RedactedRow {
@@ -570,8 +633,11 @@ function createStore(
     db: SqliteDatabase,
     databasePath: string,
     schemaVersion: number,
-    writable: boolean,
+    retention: HistoryRetention,
+    busyTimeoutMs: number,
 ): HistoryStore {
+    const writable = schemaVersion <= HISTORY_SCHEMA_VERSION;
+
     // Tracked here rather than through `DatabaseSync.isTransaction`, which only exists from Node
     // 22.16.0 while this feature's floor is 22.13.0; on the versions in between the getter reads
     // `undefined` and a rollback would be skipped, leaving a write transaction open for good.
@@ -629,6 +695,7 @@ function createStore(
         return {
             cursor: Number(row["cursor"]),
             headFingerprint: String(row["head_fingerprint"]),
+            updatedAt: Number(row["updated_at"]),
         };
     }
 
@@ -657,7 +724,9 @@ function createStore(
         //    rows, and holding the lock through it would stall every other `ac` process for no
         //    reason. Counts cover every redacted row, including ones a duplicate uuid then ignores.
         const redactions: Record<string, number> = {};
-        const rows: RedactedRow[] = request.rows.map((row) => ({
+        const now = Date.now();
+        const live = request.rows.filter((row) => !isExpired(row, retention, now));
+        const rows: RedactedRow[] = live.map((row) => ({
             row,
             body: redactInto(row.body, redactions),
         }));
@@ -775,7 +844,7 @@ function createStore(
 
         return {
             rowsAdded,
-            rowsIgnored: rows.length - rowsAdded,
+            rowsIgnored: request.rows.length - rowsAdded,
             quarantined: quarantinedCount,
             redactions,
             skipped: false,
@@ -783,10 +852,141 @@ function createStore(
         };
     }
 
+    /**
+     * Deletes the turns `listed` finds, in short transactions so no other `ac` process waits long for the lock.
+     *
+     * The index row goes first and with the body it was built from: sqlite does not maintain an external-content
+     * index, and a turn deleted without this leaves its words matching a row that is gone. SQL copies the body
+     * itself, because older `node:sqlite` builds cut a text at its first NUL on the way through JavaScript.
+     *
+     * `condition` is checked again on each delete: another process may have pruned the listed turn meanwhile, and
+     * sqlite hands a freed id to the next turn ingested.
+     */
+    function deleteTurns(condition: SqlStatement, deadline: number, listed = condition): HistoryPruneResult {
+        const deleteIndex = db.prepare(
+            "INSERT INTO turns_fts(turns_fts, rowid, body) "
+            + `SELECT 'delete', id, body FROM turns WHERE id = ? AND (${condition.sql})`,
+        );
+        const deleteTurn = db.prepare(`DELETE FROM turns WHERE id = ? AND (${condition.sql})`);
+        let removed = 0;
+
+        for (;;) {
+            const ids = db.prepare(`SELECT id FROM turns WHERE ${listed.sql} LIMIT ${PRUNE_SCAN_SIZE}`)
+                .all(...listed.params);
+            for (let start = 0; start < ids.length; start += PRUNE_BATCH_SIZE) {
+                if (Date.now() >= deadline) {
+                    return { removed, finished: false };
+                }
+
+                let batch = 0;
+                try {
+                    begin();
+                    for (const { id } of ids.slice(start, start + PRUNE_BATCH_SIZE)) {
+                        deleteIndex.run(Number(id), ...condition.params);
+                        batch += Number(deleteTurn.run(Number(id), ...condition.params).changes);
+                    }
+                    commit();
+                    removed += batch;
+                } catch (error) {
+                    rollback();
+                    if (!isBusyError(error)) {
+                        throw error;
+                    }
+
+                    return { removed, finished: false };
+                }
+            }
+
+            if (ids.length < PRUNE_SCAN_SIZE) {
+                return { removed, finished: true };
+            }
+        }
+    }
+
+    function prune(request: HistoryPruneRequest = {}): HistoryPruneResult {
+        assertWritable();
+        if (request.maxMillis === undefined) {
+            return pruneAll(request);
+        }
+
+        db.exec(`PRAGMA busy_timeout = ${BACKGROUND_BUSY_TIMEOUT_MS}`);
+        try {
+            return pruneAll(request);
+        } finally {
+            db.exec(`PRAGMA busy_timeout = ${busyTimeoutMs}`);
+        }
+    }
+
+    function pruneAll(request: HistoryPruneRequest): HistoryPruneResult {
+        const now = request.now ?? Date.now();
+        const deadline = request.maxMillis === undefined ? Infinity : Date.now() + request.maxMillis;
+
+        // 1. Once a day is enough, and the stamp is shared by every process on this archive.
+        const last = db.prepare("SELECT finished_at FROM maintenance WHERE job = 'prune'").get()?.["finished_at"];
+        if (request.minIntervalMillis !== undefined && Number(last ?? 0) > now - request.minIntervalMillis) {
+            return { removed: 0, finished: true };
+        }
+
+        // 2. One pass per age limit, each reaching its turns through an index.
+        let removed = 0;
+        for (const { where, days } of [
+            { where: "kind = 'tool_use' AND ts < ?", days: retention.tools },
+            { where: "kind = 'tool_error' AND ts < ?", days: retention.tools },
+            { where: "kind = 'prose' AND ts < ? AND role = 'assistant'", days: retention.replies },
+            { where: "ts < ?", days: retention.all },
+        ]) {
+            const cutoff = cutoffOf(days, now);
+            if (cutoff === undefined) {
+                continue;
+            }
+
+            const pass = deleteTurns({ sql: where, params: [cutoff] }, deadline);
+            removed += pass.removed;
+            if (!pass.finished) {
+                return { removed, finished: false };
+            }
+        }
+
+        // 3. Stamped only when every limit is met, so a pass cut short goes on with the next search.
+        try {
+            db.prepare(
+                "INSERT INTO maintenance (job, finished_at) VALUES ('prune', ?) "
+                + "ON CONFLICT(job) DO UPDATE SET finished_at = excluded.finished_at",
+            ).run(now);
+        } catch (error) {
+            if (!isBusyError(error)) {
+                throw error;
+            }
+
+            return { removed, finished: false };
+        }
+
+        return { removed, finished: true };
+    }
+
+    function compact(): HistoryCompactResult {
+        assertWritable();
+        const { removed, finished } = deleteTurns(
+            { sql: SKILL_BODY_CONDITION, params: [] },
+            Infinity,
+            { sql: REPEATED_SKILL_BODIES_CONDITION, params: [] },
+        );
+        if (!finished) {
+            throw new Error("another process is writing to the history archive; try again");
+        }
+        db.exec("INSERT INTO turns_fts(turns_fts) VALUES ('optimize')");
+        db.exec("VACUUM");
+        const checkpoint = db.prepare("PRAGMA wal_checkpoint(TRUNCATE)").get();
+
+        return { removed, shrunk: checkpoint?.["busy"] === 0 };
+    }
+
     return {
         databasePath,
         schemaVersion,
         writable,
+        prune,
+        compact,
         getManifestEntry: readManifest,
         ingest,
         upsertSession: (record: HistorySessionRecord): void => {

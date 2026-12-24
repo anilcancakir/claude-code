@@ -21,6 +21,19 @@ import { createHash } from "node:crypto";
 export interface HistoryManifestEntry {
     readonly cursor: number;
     readonly headFingerprint: string;
+    /** Epoch milliseconds of the write that stored this entry, always after the file was read. */
+    readonly updatedAt?: number;
+}
+
+/**
+ * True when a stat alone proves there is nothing to read: the file ends where the last sync stopped and was not
+ * written since. Without it every pass opens every transcript to hash its head, 450 MB over 7,000 files.
+ */
+export function isUntouched(
+    entry: HistoryManifestEntry | undefined,
+    stat: { readonly size: number; readonly mtimeMs: number },
+): boolean {
+    return entry?.updatedAt !== undefined && stat.size === entry.cursor && stat.mtimeMs < entry.updatedAt;
 }
 
 /**

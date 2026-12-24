@@ -20,7 +20,7 @@ The section says the project's CI runs the test suite and the lint on its own ru
 
 CI rarely covers everything the project checks locally, and only the project knows where the line falls. So the section also names what this file cannot: the checks CI does not run, which stay local and are run as it says; how to read a failed job when it is not a GitHub Actions run; a regex for the checks that are not a gate (a review bot) for `--ignore`; and a bootstrap command to run once in a fresh worktree, when the project's own check script is what creates its untracked files.
 
-The mode is for an interactive run. Under an `ac:auto` marker the push belongs to the away run and its `allowed_outward` list (`ac:commit` skips its push under that marker, and the Bash guard denies `git push` and `gh pr create` until the list names them), and under `/ac:coordinate` lanes the coordinator owns the push order. Both keep the local full run.
+The mode is for an interactive run. Under an `ac:auto` marker the push belongs to the away run and its `allowed_outward` list (`ac:commit` skips its push under that marker, and the Bash guard denies `git push` and `gh pr create` until the list names them). It keeps the local full run.
 
 In the mode the last row of the table changes and the rest stays: the per-file layer, the wave layer and the build run as before. The final review becomes:
 
@@ -45,6 +45,8 @@ Use the project's own scripts (`composer`, `package.json`, `Makefile`, CLAUDE.md
 | Laravel, PHP | `vendor/bin/pint --test <files>`; `php -l <file>`; `vendor/bin/phpstan analyse --no-progress <files>` | `vendor/bin/pest <test file>`, `--filter=<name>`; `php artisan test <file>` | `--parallel --processes=N` (Pest, `artisan test` with paratest); Pint `--parallel` 1.23+ | `vendor/bin/phpstan analyse --no-progress`; `vendor/bin/pint --test` |
 | Dart, Flutter | `dart format -o none --set-exit-if-changed <files>`; `dart analyze --fatal-infos <files>` | `flutter test test/<x>_test.dart`, `--plain-name <name>` (map `lib/x.dart` to `test/x_test.dart`; Flutter has no related-tests selector) | `flutter test -j <n>` | `flutter analyze` or `dart analyze --fatal-infos` |
 | TypeScript, JS | `eslint --cache --max-warnings 0 <files>` (drop `--cache` with type-aware rules); `prettier --check <files>`; `biome check <files>` | `vitest related --run <src files>`; `jest --findRelatedTests <files>`; `bun test ./<file>` | Vitest and Jest run files in parallel by default; `bun test --parallel` | `tsc -b` or `tsc --noEmit -p <tsconfig>`; there is no per-file type check |
+
+Give the test runner every file of a run in one command: never one call per file, and never two `flutter test` calls of your own side by side in one checkout. Each `flutter test` starts its own compiler, and one run took about 1 GB of memory. Measured 2026-12-24 on the same four test files: one call took 12 to 14 s of CPU and passed in all four rounds; a call per file took 28 to 37 s in the rounds that passed, and three of the four rounds that overlapped such calls failed, while the same files passed one after the other. Another worker in the same checkout can overlap your run without your seeing it, so rerun a failure you cannot explain once on its own before you look for a cause in the code.
 
 Caveats: Pest `--dirty` picks changed test files, not the tests of changed source. A PHPStan run on a path list starts with a cold result cache, and reports only errors in the listed files. Vitest `related` follows static imports only.
 

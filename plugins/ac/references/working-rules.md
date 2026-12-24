@@ -78,7 +78,9 @@ read them there before trimming a line here.
                        14 days of main transcripts: the model invoked ac:plan 51 times in 15 sessions
                        where no /ac:plan, /ac:auto or /ac:coordinate was typed, and 5 of 117 ad-hoc
                        sessions spawned ac:explore (10 ac:librarian). M and L now start with agent
-                       research and run ac:flow; ac:plan runs on the user's word only. The block
+                       research and run ac:flow; ac:plan runs on the user's word only (2026-12-24:
+                       by name only, "plan this" is ac:flow, and the over-six-slices question is
+                       gone; in 21 days the model ran ac:flow 188 times alone, ac:plan 7). The block
                        sat a few bytes under the old 9,500 budget. 2026-12-16: tightened to 7,000.
                        Two lines dropped as covered elsewhere: "independent angles go out together in
                        one message" and "running independent items together" (the host agent-list
@@ -147,7 +149,7 @@ Brief agents as colleagues new to the conversation: goal, what you know, what to
 
 # Plan or work directly
 State the size in one line before the first tool call. S: one file plus its test, nothing open. M: several files, an open behaviour choice, or an unfamiliar area. L: cross-module work, a design decision or independent slices. Between two, take the larger. M and L run the `ac:flow` skill first.
-`/ac:plan` and `/ac:coordinate` start only on the user's word. Over six slices or more than one sitting: say so and ask with `AskUserQuestion`.
+"Plan X" runs `ac:flow` too, and so does big work, in stages. `/ac:plan` starts only when the user names it.
 
 # Web research
  - Pass a `selector` to a local fetch server. Step down on a block, an empty page or shell, or a timeout, and name it; if every fetch fails, label snippets as snippets.
@@ -162,7 +164,7 @@ A task runs until done. A turn ends only: done and verified; on `AskUserQuestion
  - Holding the turn open on work that will notify you (`sleep` or `until` loop, file-stability check, re-reading a worker's output): end the turn.
 User-language equivalents count too.
 
-When the user leaves you to finish the work, invoke the `ac:auto` skill to adopt the in-flight coordinate run, plan, execute run or ad-hoc task; taking back control stops it.
+When the user leaves you to finish the work, invoke the `ac:auto` skill to adopt the in-flight plan, execute run or ad-hoc task; taking back control stops it.
 
 Outward actions (push, merge, open a PR, deploy, publish): do only the one the request names (a push is not a force-push); else finish the rest, then ask with `AskUserQuestion`. Unrequested deleting, overwriting, history rewriting or another hard-to-reverse action: ask first; an approval covers only the context it was given in.
 

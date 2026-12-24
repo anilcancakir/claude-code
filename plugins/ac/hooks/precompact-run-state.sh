@@ -2,9 +2,9 @@
 # PreCompact hook: tell the compaction summary to keep an ac run's state.
 #
 # A summary of a long run drops the file paths, slugs and step numbers the resuming model needs, and
-# the user compacts by hand often. When this session owns an ac run (an ac:execute marker, ac:flow,
-# ac:auto or ac:coordinate), print summary instructions: the four-part handoff shape and the run's
-# state paths to keep verbatim. PreCompact stdout becomes extra summary instructions
+# the user compacts by hand often. When this session owns an ac run (an ac:execute marker, ac:flow
+# or ac:auto), print summary instructions: the four-part handoff shape and the run's state paths to
+# keep verbatim. PreCompact stdout becomes extra summary instructions
 # (https://code.claude.com/docs/en/hooks.md, "PreCompact output"; capped at 10,000 characters).
 #
 # Never blocks: exit 0 on every path, silent when no run is owned, inside a subagent, on a
@@ -86,14 +86,6 @@ if owned_marker "$auto_marker"; then
         case "$decisions" in '' | /* | *..* | *[!A-Za-z0-9._/-]*) decisions=".ac/away/$slug/decisions.md" ;; esac
         add_run "ac:auto $slug: marker .ac/state/active-auto.json, decisions $decisions, \
 criteria .ac/auto/$slug/criteria.md"
-    fi
-fi
-
-# 4. ac:coordinate: owned marker; the run's state lives in its coord directory.
-coord_marker="$project_dir/.ac/state/active-coordinate.json"
-if owned_marker "$coord_marker"; then
-    if slug="$(safe_slug "$(marker_field "$coord_marker" slug)")"; then
-        add_run "ac:coordinate $slug: marker .ac/state/active-coordinate.json, state .ac/coord/$slug/"
     fi
 fi
 

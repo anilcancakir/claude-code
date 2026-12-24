@@ -15,7 +15,7 @@
 # window), so the deny carries that form: a refusal alone would send the agent to retry the same
 # search in a new spelling.
 #
-# What it denies, for ac agents (`ac:<name>`, or one of the thirteen bare names for an agent installed
+# What it denies, for ac agents (`ac:<name>`, or one of the twelve bare names for an agent installed
 # unprefixed) unless a rule names a wider scope:
 #   a. `find`, recursive `grep`, `rg` or `fd` whose search root is `/` or the home directory, unless
 #      `-maxdepth` (find) or `--max-depth`/`-d` (rg, fd) limits the walk to 2 levels or fewer.
@@ -49,6 +49,13 @@
 #      file all pass. The deny fires once per class (read, search, write) per agent: a marker under
 #      ${TMPDIR:-/tmp}/ac-bash-file-guard/, keyed on agent id (session id on the main thread), lets the
 #      agent's later commands of that class run. AC_BASH_FILE_GUARD=0 turns this rule off.
+#   g. for the four plan workers, a whole test suite: `flutter test`, `php artisan test`, `pest`, `phpunit`,
+#      `paratest` or `composer test` with no file, directory or filter. In the four days to 2026-12-24 senior
+#      workers sent about 120 `flutter test` commands that named no test path, on a machine that was already
+#      paging; the orchestrator runs that suite. Only flags known to keep the run whole are read past: any
+#      other flag, a variable, a heredoc or a backtick passes. Denied once per agent, so a
+#      brief that asks for the suite still gets it: a marker under ${TMPDIR:-/tmp}/ac-suite-guard/.
+#      AC_SUITE_GUARD=0 turns this rule off.
 #
 # How it reads the command. Command words and separators are found on the quote-blanked text
 # (lib/blank-quotes.sh), so `rg -n "find / -name" docs` is a search for a string and not a root
@@ -333,6 +340,44 @@ scan_src='
     return @ops == 1 ? one_file($ops[0]) : undef;
   }
 
+  # Rule g. True when a test runner is called with nothing that narrows it.
+  sub whole_suite {
+    my ($cmd, $args) = @_;
+    my @a = @$args;
+    if ($cmd eq "php") {
+      while (@a && $a[0]{b} =~ /^-/) { shift @a if $a[0]{b} eq "-d"; shift @a; }
+      return 0 unless @a;
+      $cmd = shift(@a)->{b};
+      $cmd =~ s{.*/}{};
+    }
+    return 0 unless $cmd =~ /^(?:flutter|artisan|composer|pest|phpunit|paratest)$/;
+    if ($cmd =~ /^(?:flutter|artisan|composer)$/) {
+      return 0 unless @a && shift(@a)->{b} eq "test";
+    }
+    # Flags that leave the run whole, with a value (inline or as the next word) and without one.
+    my $takes = $cmd eq "flutter"
+      ? qr/^(?:-j|--concurrency|-r|--reporter|--file-reporter|--timeout|-d|--device-id|--coverage-path|--dart-define)$/
+      : qr/^(?:-c|--configuration|-p|--processes|-d|--bootstrap|--order-by|--log-junit|--colors)$/;
+    my $bare = $cmd eq "flutter"
+      ? qr/^(?:-j\d+|-v|--verbose|--(?:no-)?pub|--(?:no-)?color|--coverage|--branch-coverage|--fail-fast|--machine)$/
+      : qr/^(?:-p\d+|-v|--parallel|--compact|--colors|--no-progress|--no-coverage|--coverage|--testdox|--bail|--stop-on-(?:failure|error|defect)|--(?:no-)?ansi|--no-interaction|--profile)$/;
+    while (@a) {
+      my $t = shift @a;
+      my $b = $t->{b};
+      if ($b =~ /^-/) {
+        next if $b =~ $bare;
+        my ($name, $value) = $t->{r} =~ /^(--[a-z-]+)=(.*)$/s ? ($1, $2) : ($b, undef);
+        return 0 unless $name =~ $takes;
+        $value = @a ? shift(@a)->{r} : "" unless defined $value;
+        # Another PHPUnit configuration usually selects part of the suite.
+        return 0 if $cmd ne "flutter" && $name =~ /^(?:-c|--configuration)$/ && $value !~ m{^(?:\./)?phpunit\.xml(?:\.dist)?$};
+        next;
+      }
+      return 0 unless $t->{r} =~ m{^(?:\./)?tests?/?$};
+    }
+    return 1;
+  }
+
   my (@segs, @segc, @toks);
   my $start = -1;
   my $n = length $blank;
@@ -413,6 +458,12 @@ scan_src='
     my $cmd = $w[$k]{b};
     $cmd =~ s{.*/}{};
     my @args = @w[$k + 1 .. $#w];
+
+    # A heredoc body and a backtick operand both reach this loop as if they were commands.
+    if ($blank !~ /<<|\x60/ && whole_suite($cmd, \@args)) {
+      push @found, join("\t", "SUITE", $cmd, "-");
+      next;
+    }
 
     if ($cmd =~ /^g?sed$/ || $cmd eq "perl") {
       my $file = $bulk ? undef : $cmd =~ /^g?sed$/ ? sed_target(\@args) : perl_target(\@args);
@@ -786,6 +837,18 @@ Replace FILE with $path and NEEDLE with the literal text. Widen the window only 
             deny "ac subagent guard: make this replacement in $path with the Edit tool rather than a '$name' write. Edit shows the change as a diff, refuses to write over a file that changed since you read it, and keeps the checks that run after an edit in step; a shell write skips all three. Read the file first if you have not; the Edit tool requires it.
 
 If this writes a new file, an output elsewhere, or rewrites many files, send the same command again and it runs." ;;
+        SUITE)
+            [ "$worker" = 1 ] || continue
+            [ "${AC_SUITE_GUARD:-1}" = 0 ] && continue
+            owner="$(printf '%s' "$input" | jq -r '.agent_id // empty' 2>/dev/null)"
+            case "$owner" in '' | *[!A-Za-z0-9_-]*) continue ;; esac
+            marker_dir="${TMPDIR:-/tmp}/ac-suite-guard"
+            marker="$marker_dir/$owner"
+            [ -e "$marker" ] && continue
+            { mkdir -p "$marker_dir" && : > "$marker"; } 2>/dev/null || continue
+            deny "ac subagent guard: this runs the whole test suite, which the orchestrator runs once after the build. Other workers share this machine, and tests run several times slower while it is busy.
+
+Run the tests you wrote or edited and the ones that cover the files you changed, all of them in one command (flutter test a_test.dart b_test.dart), never one call per file. This is denied once per agent: when your briefing asks for the whole suite, or the command already covers only what you changed, send it again and it runs." ;;
         FILE)
             # ac:auto-verifier runs each criterion's command exactly as written, its exit code being the verdict.
             case "$agent_type" in auto-verifier | ac:auto-verifier) continue ;; esac

@@ -421,3 +421,23 @@ test("a skipped search call does not suppress the other blocks on its line", () 
     expect(outcome.rows.some((row) => row.kind === "prose")).toBe(true);
     expect(outcome.rows.some((row) => row.kind === "tool_use")).toBe(false);
 });
+
+// The host loads the same skill file into thousands of conversations; a copy of it is not past work.
+test("a skill body the host loaded is skipped, a user quoting one is not", () => {
+    const line = (content: unknown, isMeta?: true): string => JSON.stringify({
+        type: "user",
+        isMeta,
+        uuid: "00000000-0000-4000-8000-000000000901",
+        sessionId: "s",
+        message: { role: "user", content },
+    });
+    const body = "Base directory for this skill: /skills/x\n\n# X\nrules";
+    const preload = "<command-message>x</command-message>\n<command-name>x</command-name>\n"
+        + `<skill-format>true</skill-format>\n${body}`;
+
+    expect(distillLine(line([{ type: "text", text: body }], true), CTX).outcome).toBe("skipped");
+    expect(distillLine(line(preload, true), CTX).outcome).toBe("skipped");
+    expect(distillLine(line(`${body}\n\nWhy does this fail?`), CTX).outcome).toBe("rows");
+    expect(distillLine(line(`why is there "${body}"?`), CTX).outcome).toBe("rows");
+    expect(distillLine(line("<command-message>x</command-message>\n<command-name>/x</command-name>"), CTX).outcome).toBe("rows");
+});

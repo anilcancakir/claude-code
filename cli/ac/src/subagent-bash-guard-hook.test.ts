@@ -284,7 +284,7 @@ test("the same denied commands pass from the main thread and from another agent"
     }
 });
 
-test("all thirteen bare ac agent names are in scope", () => {
+test("all twelve bare ac agent names are in scope", () => {
     for (const agent of [
         "explore",
         "librarian",
@@ -297,7 +297,6 @@ test("all thirteen bare ac agent names are in scope", () => {
         "plan-code-review",
         "auto-verifier",
         "qa-tester",
-        "lane",
         "design-director",
     ]) {
         denyReason(runHook(payload("find / -name x", agent)));
@@ -492,7 +491,7 @@ test("a single-file shell replace passes for every agent that is not a worker or
         "perl -pi -e 's/foo/bar/' src/app.php",
     ];
 
-    for (const agent of ["ac:oracle", "ac:explore", "ac:qa-tester", "ac:lane"]) {
+    for (const agent of ["ac:oracle", "ac:explore", "ac:qa-tester"]) {
         for (const command of shapes) {
             expect({ agent, command, result: runEditHook(editPayload(command, agent)) })
                 .toEqual({ agent, command, result: silent });
@@ -566,6 +565,71 @@ test("AC_BASH_EDIT_GUARD=0 turns only the edit rule off", () => {
 // Rule f: a whole-file read, a search or a heredoc write through the shell is steered to Read, Grep or Write,
 // once per class per agent. The test root sits under TMPDIR (and on macOS under /var/folders), both of which the
 // rule exempts, so these tests use a project under /var/tmp and name it through CLAUDE_PROJECT_DIR.
+describe("whole test suites from a plan worker", () => {
+    const WHOLE_SUITES = [
+        "flutter test",
+        "flutter test --no-pub 2>&1 | tail -5",
+        "cd app && timeout 600 flutter test --concurrency=2 > /tmp/t.log 2>&1",
+        "flutter test -j 2 -r compact test/",
+        "php artisan test --parallel --processes=4",
+        "vendor/bin/pest",
+        "php -d memory_limit=1G vendor/bin/phpunit -c phpunit.xml",
+        "vendor/bin/pest --compact --configuration=phpunit.xml.dist",
+        "composer test",
+    ];
+
+    const NARROW_RUNS = [
+        "flutter test test/ui/button_test.dart",
+        "flutter test --no-pub $FILES",
+        "flutter test --plain-name 'signs in'",
+        "flutter test test/ui",
+        "flutter build web",
+        "php artisan test --filter=PoolTest",
+        "php artisan migrate --env=testing",
+        "vendor/bin/pest tests/Feature/PoolTest.php",
+        "vendor/bin/pest --group billing",
+        "composer test -- --filter=PoolTest",
+        "flutter test `git diff --name-only -- test`",
+        "cat > run.sh <<'EOF'\nflutter test\nEOF",
+        "git commit -F - <<'EOF'\nfix: x\n\nflutter test\nEOF",
+        "vendor/bin/pest --shard=1/4",
+        "vendor/bin/pest --test-directory=tests/Unit",
+        "vendor/bin/phpunit --covers=App\\\\Pool",
+        "vendor/bin/phpunit -c phpunit.unit.xml",
+        "flutter test --shard-index=0 --total-shards=8",
+        "rg -n 'flutter test' test/ui/button_test.dart | wc -l",
+    ];
+
+    test("each spelling is denied once per agent and names the related tests", () => {
+        for (const command of WHOLE_SUITES) {
+            const reason = denyReason(runHook(payload(command, "ac:plan-worker-senior")));
+            expect(reason).toContain("orchestrator");
+            expect(reason).toContain("one command");
+            expect(runHook(payload(command, "ac:plan-worker-senior"))).toEqual(silent);
+            rmSync(join(root, "ac-suite-guard"), { recursive: true, force: true });
+        }
+    });
+
+    test("a run that names a file, a directory or a filter passes", () => {
+        for (const command of NARROW_RUNS) {
+            expect({ command, ...runHook(payload(command, "ac:plan-worker-junior-high")) }).toEqual({
+                command,
+                ...silent,
+            });
+        }
+    });
+
+    test("the main thread and the reviewers run the whole suite freely", () => {
+        for (const agent of [undefined, "ac:oracle", "ac:plan-code-review", "general-purpose"]) {
+            expect(runHook(payload("flutter test", agent))).toEqual(silent);
+        }
+    });
+
+    test("AC_SUITE_GUARD=0 turns the rule off", () => {
+        expect(runEditHook(payload("flutter test", "ac:plan-worker-senior"), { AC_SUITE_GUARD: "0" })).toEqual(silent);
+    });
+});
+
 describe("file operations through the shell", () => {
     let fileProject: string;
 

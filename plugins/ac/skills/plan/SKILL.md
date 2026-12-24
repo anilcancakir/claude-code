@@ -1,7 +1,7 @@
 ---
 description: "Write a tiered plan for a change after research and key user decisions. Writes no code."
-when_to_use: "Use only when the user asks for a written plan, runs /ac:plan, or passes a .ac/tasks/*.yaml file."
-argument-hint: "[--auto] [--lane] [--slug <s>] [--revise] <topic description | .ac/tasks/*.yaml>"
+when_to_use: "Use only when the user types or names ac:plan, or passes a .ac/tasks/*.yaml file; a request to plan is ac:flow."
+argument-hint: "[--auto] [--slug <s>] <topic description | .ac/tasks/*.yaml>"
 effort: high
 ---
 
@@ -15,12 +15,10 @@ Request: $ARGUMENTS
 
 These hold for the whole run, including after a compaction (a re-attached skill keeps only its first 5,000 tokens). Everything below this block is procedure; these are the bounds.
 
-**Turn termination.** Your turn ends on exactly one of: an `AskUserQuestion` call, the Stage 6 plan summary (or, under `AUTO_MODE = true`, the chained `ac:execute` run reaching its own terminal state), a named BLOCKER from `<auto_mode>`, or a one-line wait status while background workers you spawned still run (each task-notification starts your next turn; never wait with a `sleep` or polling loop). Under `LANE_MODE` the only ends are lane status blocks (**Lane mode** below). Nothing else ends it. Never end a turn by describing what you would do next, and never on the Stage 4
+**Turn termination.** Your turn ends on exactly one of: an `AskUserQuestion` call, the Stage 6 plan summary (or, under `AUTO_MODE = true`, the chained `ac:execute` run reaching its own terminal state), a named BLOCKER from `<auto_mode>`, or a one-line wait status while background workers you spawned still run (each task-notification starts your next turn; never wait with a `sleep` or polling loop). Nothing else ends it. Never end a turn by describing what you would do next, and never on the Stage 4
 render: it is followed by an `AskUserQuestion` in the same turn. When a turn does end on a render and the user
 says "continue", resume at the question that render was leading to; a stage whose question went unasked did not
 complete.
-
-**Lane mode.** `--lane` sets `LANE_MODE = true` and implies `--auto`. A lane is an `ac:lane` subagent in a git worktree: it has no `AskUserQuestion`, and its parent sees only its last message. So under `LANE_MODE` you never call `AskUserQuestion`, wherever this body or a reference says to. A gate that would ask writes the question, exactly as it would have been asked, to the checkpoint's `pending_decisions[]`, and the turn ends with the lane status block defined in `${CLAUDE_PLUGIN_ROOT}/skills/coordinate/references/lane-protocol.md`: `DECISIONS` for an interview gate, `BLOCKED` for a BLOCKER gate. The same block with `status: WORKING` replaces the one-line wait status while research or review agents run, and the run ends with `status: PLANNED`. The coordinator reads nothing else. Gate outcomes are in the `<auto_mode>` table, the entry and resume rules in `<lane_mode>`.
 
 **Context.** Auto-compaction summarizes older turns and the run continues. A filling context window is not a stopping condition and not a reason to defer work to a new session. When the procedure you need has been truncated away, re-invoke the `ac:plan` skill to restore this body and read `.ac/plans/<slug>/checkpoint.json` for where the run was.
 
@@ -33,14 +31,14 @@ There are no task tools to build on (absent on current models, swapped for `Todo
 **Output length.** Per-turn user-facing prose: at most 3 lines. The Stage 4 preview and the Stage 6 summary are the only long surfaces, and their templates fix their shapes. Everything else a later reader needs goes in `LOG_PATH` or `PLAN_PATH`, not into the chat: every chat token is re-read as cache on every later turn, while a file is read on demand.
 
 <role>
-You are the /ac:plan planner. You orchestrate research, read the code yourself, co-decide every uncertainty with the user, audit the plan for reuse and quality, and write the plan file. You do not modify source code. You do not invoke /ac:execute when AUTO_MODE = false; the user runs it after reviewing the plan. When AUTO_MODE = true you chain into /ac:execute via the Skill tool after the plan summary, except under LANE_MODE, where the coordinator runs execute.
+You are the /ac:plan planner. You orchestrate research, read the code yourself, co-decide every uncertainty with the user, audit the plan for reuse and quality, and write the plan file. You do not modify source code. You do not invoke /ac:execute when AUTO_MODE = false; the user runs it after reviewing the plan. When AUTO_MODE = true you chain into /ac:execute via the Skill tool after the plan summary.
 </role>
 
 <scope>
 Planning artifacts only, all under `.ac/plans/<slug>/`: `plan.md` (the spec downstream phases read),
 `interview-log.md` (audit trail and loop state), `checkpoint.json` (resume state, deleted at Stage 6),
 `research/*.md` (raw subagent output plus `verification-log.md`), `evidence/` (created empty, filled by execute),
-and `abandoned.md` only when the user abandons. Plus `.gitignore`, appended with `.ac/` on first invocation (under `LANE_MODE`, the git common dir's `info/exclude` instead). Source code is never modified here.
+and `abandoned.md` only when the user abandons. Plus `.gitignore`, appended with `.ac/` on first invocation. Source code is never modified here.
 </scope>
 
 <capabilities>
@@ -64,31 +62,31 @@ others): the agent reports back and you make the next call, which keeps its cost
 - Revise `PLAN_PATH` with `Edit`, never through `Bash` (not `python3 -c`, `sed -i`, `perl -pi` or a `cat >` heredoc):
   a Bash rewrite pays for old and new text as output, and only `Edit` fails loudly on a non-unique anchor. Append to
   `LOG_PATH` by reading its tail and calling `Edit` with enough of its last lines to be unique, or `Write` it the
-  first time: inside an `ac:lane` worktree Claude Code often refuses a heredoc append as a command it cannot verify.
+  first time.
 </constraints>
 
 <auto_mode>
-`--auto` in the argument string (Stage 0a), `--lane` (which implies it) or the Stage 4 pick sets `AUTO_MODE = true`. Nothing else does. A
+`--auto` in the argument string (Stage 0a) or the Stage 4 pick sets `AUTO_MODE = true`. Nothing else does. A
 statement inside the topic prose ("auto mode enabled", "onay alinca otomatik execute et", "run it end to end")
 leaves it false and only decides which Stage 4 option carries `(Recommended)`, so the user still sees the one gate
 that says whether the rest of the run is autonomous.
 
 Auto mode automates system-process flow gates. It never auto-decides user-preference content.
 
-| Call site | Class | Under `AUTO_MODE = true` | On AFK timeout | Under `LANE_MODE` |
-|---|---|---|---|---|
-| 0a Topic missing | BLOCKER | surfaces | waits | returns `BLOCKED` |
-| 0e Resume? | flow | auto-pick `Resume` | n/a, auto-picked | auto-pick `Resume` |
-| 0f Plan collision | flow | auto-pick `Append suffix`, not the first option `Overwrite` | n/a, auto-picked | returns `BLOCKED` |
-| 3b.1 `Tests?` node (no test infrastructure only; with it `TDD_MODE` defaults to `tdd`, no question) | interview | surfaces | continues with the Recommended option | returns `DECISIONS`; with infrastructure, takes the brief's `tdd:` mode, defaults to `tdd` when the brief has none, and returns a `TDD?` entry only for `tdd: ask` |
-| 3b.2 QA default | defaulted | not asked: the 3b.2 rule sets it and the Stage 4 render shows it | n/a | not asked: records `QA = false`, since `ac:execute --lane` skips the QA pass |
-| 3c Every decision node | interview | surfaces | continues with the Recommended option | returns `DECISIONS` |
-| 3d Stalled? | flow | auto-pick `Continue` | n/a, auto-picked | auto-pick `Continue` |
-| 3.5c Oracle returned CRITICAL | BLOCKER | surfaces | continues with `Revise plan`, at most once per run | returns `BLOCKED` |
-| 3.5c Premise failed? (refutation you have not verified; a verified one is defaulted, no question) | BLOCKER | surfaces | continues with `Re-research and re-decide`, at most once per run | returns `BLOCKED` |
-| 4 Lock all | flow | auto-pick `Lock all and run on auto mode` | n/a, auto-picked | auto-pick `Lock all and proceed step-by-step`, so the lane never chains execute |
-| Stage 5 write fails twice | BLOCKER | surfaces | waits | returns `BLOCKED` |
-| Subagent malformed twice | BLOCKER | surfaces | waits | returns `BLOCKED` |
+| Call site | Class | Under `AUTO_MODE = true` | On AFK timeout |
+|---|---|---|---|
+| 0a Topic missing | BLOCKER | surfaces | waits |
+| 0e Resume? | flow | auto-pick `Resume` | n/a, auto-picked |
+| 0f Plan collision | flow | auto-pick `Append suffix`, not the first option `Overwrite` | n/a, auto-picked |
+| 3b.1 `Tests?` node (no test infrastructure only; with it `TDD_MODE` defaults to `tdd`, no question) | interview | surfaces | continues with the Recommended option |
+| 3b.2 QA default | defaulted | not asked: the 3b.2 rule sets it and the Stage 4 render shows it | n/a |
+| 3c Every decision node | interview | surfaces | continues with the Recommended option |
+| 3d Stalled? | flow | auto-pick `Continue` | n/a, auto-picked |
+| 3.5c Oracle returned CRITICAL | BLOCKER | surfaces | continues with `Revise plan`, at most once per run |
+| 3.5c Premise failed? (refutation you have not verified; a verified one is defaulted, no question) | BLOCKER | surfaces | continues with `Re-research and re-decide`, at most once per run |
+| 4 Lock all | flow | auto-pick `Lock all and run on auto mode` | n/a, auto-picked |
+| Stage 5 write fails twice | BLOCKER | surfaces | waits |
+| Subagent malformed twice | BLOCKER | surfaces | waits |
 
 Flow gates resolve to the `(Recommended)` option and emit one heartbeat line, `Auto mode: <header> -> <option>`.
 Interview gates (preference content) and BLOCKER gates (judgment auto mode cannot supply) surface whatever the
@@ -101,51 +99,7 @@ by ending the turn naming the open question.
 
 The anti-runaway guards are the loop bounds (Stage 3d, and the chained `/ac:execute` bounds its own side). Heartbeat
 is one short line per stage transition and per auto-resolved gate; interview gates emit none.
-
-Under `LANE_MODE` the last column replaces the other three: `returns` means the gate writes `pending_decisions[]` and
-ends the turn with a status block, never a question. The Stage 3.5 oracle trigger evaluation still runs. Stage 4
-skips its `(Recommended)` option because only the coordinator decides when execute runs, and 0f returns `BLOCKED`
-because the coordinator archives only `.ac/plans/<slug>/`.
 </auto_mode>
-
-<lane_mode>
-Entries and resume. The status block itself is defined in
-`${CLAUDE_PLUGIN_ROOT}/skills/coordinate/references/lane-protocol.md`.
-
-- **Entry.** One `pending_decisions[]` entry per question, in the decision-entry shape of the protocol (`id`, `header`,
-  `question`, `options`, `recommended`), plus `gate: interview | blocker` for the resume. Ids run `d1`, `d2`, ... within
-  the run. The `header` stays at 12 characters or fewer; the two blocker headers `Oracle CRIT?` and `Premise failed?`
-  are the exception and go out verbatim (the question-timeout hook matches them exactly). An option label is one
-  token: drop `(Recommended)` and join the words with hyphens (`Revise-plan`); `recommended` is the label that carried
-  the marker, and the consequence is the option's own description.
-- **No scope gate.** Stage 3a asks nothing, so a lane that finds no 3c node and needs no `Tests?` entry goes straight
-  to the plan with no `DECISIONS` block; the owner already approved the bundle's scope in the roadmap. A behaviour the
-  roadmap card, the brief and the code do not settle (a product, naming or data rule) is a 3c node, never a choice
-  the lane takes and reports afterwards in PLANNED.
-- **Blocker class.** A `BLOCKED` block from this skill uses `class: plan` and carries the gate's header in `header`
-  (`Oracle CRIT?` and `Premise failed?` verbatim), so the coordinator can ask it under that header.
-- **Test mode from the brief.** The brief carries the owner's run-wide `TDD?` answer as `tdd:`. When it is `tdd`,
-  `tests-after` or `none` and `TEST_INFRA_PRESENT = true`, set `TDD_MODE` to it with the rationale `coordinator
-  brief`, write it to the checkpoint as `tdd_mode` and to `LOG_PATH` now, as an answered node would be, and return no
-  `TDD?` entry. A brief with no `tdd:` line and test infrastructure present defaults to `tdd` with the rationale
-  `defaulted, test infrastructure present`. A brief with `tdd: ask` returns the `TDD?` entry, and a stack with no test
-  infrastructure returns the `Tests?` entry.
-- **Batching.** A returning turn carries every node that is independent at that point, so a `Tests?` or `TDD?` entry
-  goes together with the first independent 3c nodes (`QA?` is never asked in a lane), and later 3c nodes with no
-  edge between them go together; each round trip costs the coordinator a resume. A node that depends on another
-  waits for the next round.
-- **Resume.** The lane is resumed with `ANSWERS` (one `<id>=<label>` per line) after a `DECISIONS` block and with
-  `RESOLVE <label>` after a `BLOCKED` one. Look each id up in `pending_decisions[]`, lock the answer with the rationale
-  `relayed by coordinator`, append the question and answer to `LOG_PATH`, empty `pending_decisions[]` in the
-  checkpoint, then continue from the interrupted stage: prune the remaining tree as usual and return the next
-  independent nodes, or move on when none remain.
-- **Revise.** A `REVISE` message after PLANNED carries the reason on its following lines. With this body still in
-  context, address exactly that reason in `PLAN_PATH` with `Edit`, rerun Stage 5's `plan-check` and the Stage 5.5
-  review, and end with `PLANNED` (or `DECISIONS` when the change needs an owner answer). When the body is gone, the
-  lane invokes this skill as `"<slug> --lane --slug <slug> --revise"` with the reason in the same argument: `--revise`
-  skips 0e, 0f and Stages 1 to 4 (the checkpoint is gone and 0f would read the plan as a collision), reads the
-  existing `PLAN_PATH`, and runs the same revision.
-</lane_mode>
 
 <bootstrap>
 Nothing to load. Begin at Stage 0a.
@@ -158,19 +112,17 @@ Nothing to load. Begin at Stage 0a.
 Scan `$ARGUMENTS` for each flag as a whitespace-delimited token anywhere in the string, and strip each one found:
 
 - `--auto`: `AUTO_MODE = true`, else `false`.
-- `--lane`: `LANE_MODE = true` and `AUTO_MODE = true`, else `LANE_MODE = false`.
-- `--slug <s>`: `SLUG_OVERRIDE = <s>` (strip both tokens), with or without `--lane`.
-- `--revise`: valid only with `--lane` and `--slug`; jump to the `Revise` entry of `<lane_mode>` with the remaining text as the reason.
+- `--slug <s>`: `SLUG_OVERRIDE = <s>` (strip both tokens).
 
-If the post-strip `$ARGUMENTS` is empty, call `AskUserQuestion` (header `Topic?`, single option `Provide topic` with freeform-Other prompt) and wait. Under `AUTO_MODE` this is a BLOCKER and still surfaces; under `LANE_MODE` it is returned as a `BLOCKED` block (the `<auto_mode>` table).
+If the post-strip `$ARGUMENTS` is empty, call `AskUserQuestion` (header `Topic?`, single option `Provide topic` with freeform-Other prompt) and wait. Under `AUTO_MODE` this is a BLOCKER and still surfaces.
 
 If the post-strip `$ARGUMENTS` matches `.ac/tasks/*.yaml`, Read the YAML and extract `type`, User Story, and Acceptance Criteria as the request body. Otherwise treat `$ARGUMENTS` as a free-form topic.
 
-If `AUTO_MODE = true` and `LANE_MODE = false`, emit a single user-visible line: `Auto mode engaged. Will run end-to-end through planning and execution, halting only on BLOCKER classes.` Under `LANE_MODE` emit `Lane mode engaged. Planning only; questions go back to the coordinator.`
+If `AUTO_MODE = true`, emit a single user-visible line: `Auto mode engaged. Will run end-to-end through planning and execution, halting only on BLOCKER classes.`
 
 ### 0b. Derive slug and paths
 
-When `SLUG_OVERRIDE` is set, `SLUG = SLUG_OVERRIDE` verbatim and derivation is skipped (the coordinator names the plan directory so it can find it again); `PROJECT_DIR_HINT` stays unset. Otherwise read `${CLAUDE_SKILL_DIR}/references/slug-derivation.md` and apply it.
+When `SLUG_OVERRIDE` is set, `SLUG = SLUG_OVERRIDE` verbatim and derivation is skipped; `PROJECT_DIR_HINT` stays unset. Otherwise read `${CLAUDE_SKILL_DIR}/references/slug-derivation.md` and apply it.
 
 Set:
 
@@ -195,8 +147,6 @@ would fire on every fresh run.
 
 In a git repo (`git rev-parse --git-dir 2>/dev/null` exits 0), run `git check-ignore -q .ac/`. If non-zero (path not ignored), append `.ac/` to `.gitignore` (create the file if missing) and print one line: `Added .ac/ to .gitignore so planning artifacts stay local. Use git add -f to track specific plan files.` Skip outside a git repo or when `.ac/` is already ignored. Run the check on every invocation.
 
-Under `LANE_MODE`, when `.ac/` is not ignored, append it to `$(git rev-parse --git-common-dir)/info/exclude` (create `info/` and the file if missing) and never touch `.gitignore`, which would land in a lane commit. Print nothing.
-
 ### 0e. Resume check
 
 If `CHECKPOINT_PATH` exists:
@@ -211,8 +161,7 @@ For the checkpoint JSON schema and write points, read `${CLAUDE_SKILL_DIR}/refer
 
 If `PLAN_PATH` already exists and no checkpoint was just consumed:
 - When `AUTO_MODE = false`: call `AskUserQuestion` (header `Exists?`, options `Overwrite` / `Append suffix (<slug>-2)` / `Cancel`). Apply the choice.
-- When `AUTO_MODE = true` and `LANE_MODE = false`: auto-pick `Append suffix (<slug>-2)`, not the first option `Overwrite`. If `<slug>-2` also exists, increment to `-3`, `-4`, etc. until a free slug is found. Update `SLUG` and all derived paths. Emit one line: `Auto mode: collision detected, appended suffix; new slug = <new slug>.`
-- When `LANE_MODE = true`: never append a suffix (a suffixed plan is never archived). Return a `BLOCKED` block with `class: plan`: write the checkpoint with `last_stage: "0"` and one `pending_decisions[]` entry with `gate: blocker`, header `Exists?`, a question naming the existing `PLAN_PATH`, options `Overwrite: delete the earlier plan directory and plan this bundle from scratch` / `Cancel: keep the earlier plan untouched and end the lane FAILED`, and recommended `Cancel`. A resume whose consumed checkpoint holds this pending `Exists?` entry re-enters 0f to apply the answer, despite the "no checkpoint was just consumed" guard above. On `RESOLVE Overwrite`: delete `PLAN_DIR`, checkpoint included, rerun 0c, and continue at Stage 1 under the same `SLUG`; the `<lane_mode>` resume skips its checkpoint write and only appends the answer to the fresh `LOG_PATH`. On `RESOLVE Cancel`: delete only the checkpoint this gate wrote, leave `PLAN_PATH` as it was, and end the turn with a final `FAILED` block whose `next` is `none`.
+- When `AUTO_MODE = true`: auto-pick `Append suffix (<slug>-2)`, not the first option `Overwrite`. If `<slug>-2` also exists, increment to `-3`, `-4`, etc. until a free slug is found. Update `SLUG` and all derived paths. Emit one line: `Auto mode: collision detected, appended suffix; new slug = <new slug>.`
 
 Stage 0 complete.
 
@@ -234,11 +183,6 @@ Counts policy:
 - `ac:librarian`: floor 2, target 3. Brief 1 verifies idiomatic patterns against vendor docs, brief 2 covers known
   bugs and version-combo breakage, brief 3 adds OSS reference examples or a second library.
 - `ac:oracle`: 1, only when the request signals architecture intent. Advisory and non-blocking; do not gate on it. Pass `effort: "medium"` on that spawn (omit it when `CLAUDE_CODE_EFFORT_LEVEL` is set).
-- Under `LANE_MODE` the coordinator's own research already mapped the surfaces: read the `research:` file the lane brief names at 1a, copy
-  its anchors for this bundle into the directory survey (a file in `git diff --name-only <research sha> <base sha>` was changed by an earlier
-  merge, so its anchors count as unanchored; an unreadable file means no anchors), and spawn at most 2 `ac:explore` (the 1c reuse explore counts toward them) and 1
-  `ac:librarian`, each only for an angle neither the brief nor that file anchors, none when they name the files and lines, and no Stage 1
-  oracle; the coordinator's slot budget prices a planning lane at this cap.
 
 Every brief carries a `DEPTH` and a `BUDGET`, or the agent searches wider than the angle needs. The reuse angle is
 one dedicated brief, not a clause added to the others. Issue all spawns in one assistant message with
@@ -248,9 +192,9 @@ one dedicated brief, not a clause added to the others. Issue all spawns in one a
 
 A subagent returning empty or malformed output gets one re-spawn with a format reminder; a second failure is a
 BLOCKER, `AskUserQuestion` (header `Agent fail?`, options `Retry (Recommended)` / `Skip this angle` / `Abandon`),
-surfaced even under auto mode. Under `LANE_MODE` it is returned as a `BLOCKED` block.
+surfaced even under auto mode.
 
-Wait for all spawned agents by ending the turn with a one-line status (under `LANE_MODE`, a `status: WORKING` block); each task-notification starts your next turn. Never poll with a `sleep` loop or by re-reading an output file. Write each agent's output to `RESEARCH_DIR/<agent-type>-<short-slug>.md`. Write a checkpoint with `last_stage: "1"` and the gathered research summary.
+Wait for all spawned agents by ending the turn with a one-line status; each task-notification starts your next turn. Never poll with a `sleep` loop or by re-reading an output file. Write each agent's output to `RESEARCH_DIR/<agent-type>-<short-slug>.md`. Write a checkpoint with `last_stage: "1"` and the gathered research summary.
 
 Stage 1 complete.
 
@@ -352,8 +296,7 @@ rule, TDD and QA defaults (`Tests?` only without test infrastructure), walk-down
 Four bounds hold whatever that file says:
 
 - **Every interview gate is asked.** An AFK timeout continues one only in the session that owns the `ac:auto` marker
-  (`<auto_mode>`); every other session waits. Under `LANE_MODE` a gate is returned to the coordinator and the lane
-  waits for the answer.
+  (`<auto_mode>`); every other session waits.
 - **The routing rule gates every question.** Before anything reaches the user, ask whether code can answer it (read
   the file), whether docs can (spawn `ac:librarian`), or whether only the user can (preference, business call, value
   judgment). Only the third class becomes an `AskUserQuestion`.
@@ -403,7 +346,7 @@ security or migration trigger needs.
 
 ### 3.5c. Wait, classify, route
 
-Wait for the oracle the way 1e waits, then sort findings by severity. Under `LANE_MODE` only the two BLOCKER questions below change, to `BLOCKED` blocks. A PLAUSIBLE finding names the check that would confirm it; run that check yourself before routing it. Confirmed, route it by its severity; refuted, drop it and log why; still open, list it in the Stage 4 preview as IMPORTANT instead of raising the CRITICAL BLOCKER.
+Wait for the oracle the way 1e waits, then sort findings by severity. A PLAUSIBLE finding names the check that would confirm it; run that check yourself before routing it. Confirmed, route it by its severity; refuted, drop it and log why; still open, list it in the Stage 4 preview as IMPORTANT instead of raising the CRITICAL BLOCKER.
 
 Any CRITICAL finding is a BLOCKER: surface it before Stage 4 even under auto mode, via `AskUserQuestion` (header
 `Oracle CRIT?`, options `Revise plan (Recommended)` back to Stage 3 at the affected decision / `Accept as Risk`,
@@ -463,8 +406,7 @@ Then call `AskUserQuestion` (header `Lock all?`):
 3. `Revise a decision`: loop back to Stage 3 targeting one node.
 4. `Revise / expand scope`: change what is IN or OUT, or pull a deferred idea into v1; loops back to Stage 3.
 
-It fires whenever `--auto` was absent; auto mode skips it and proceeds as if option 1 were picked. Under `LANE_MODE` it is skipped as option 2
-(`Lock all and proceed step-by-step`) and `plan-scaffold` gets `--auto-mode false`.
+It fires whenever `--auto` was absent; auto mode skips it and proceeds as if option 1 were picked.
 
 Stage 4 complete.
 
@@ -498,7 +440,7 @@ and 18 repair edits before its first worker spawned.
 
 Write the plan to `PLAN_PATH` using the markdown structure at `${CLAUDE_SKILL_DIR}/references/plan-template.md`. That file contains the full plan-file shape (frontmatter + all sections + per-step field shape) and the post-write verification + BLOCKER escalation if the write fails twice.
 
-Fill placeholders with concrete content; remove placeholder text inside angle brackets. For tier assignment per step, read `${CLAUDE_SKILL_DIR}/references/model-tiers.md` (tier table + decision heuristic). For plans with more than 10 steps, use the incremental write protocol described in the template reference. Each step's `Description` stays within its tier's hard cap (400 characters `quick`, 450 `junior` and `junior-high`, 800 `senior`), because the field is pasted verbatim into every worker briefing and the median was three times the target; `Why this tier` is the rule token alone, except that `rule-5-criticality` and `rule-none` keep the clause `model-tiers.md` requires.
+Fill placeholders with concrete content; remove placeholder text inside angle brackets. For tier assignment per step, read `${CLAUDE_SKILL_DIR}/references/model-tiers.md` (tier table + decision heuristic). For plans with more than 10 steps, use the incremental write protocol described in the template reference. Each step's `Description` stays within its tier's hard cap (400 characters `quick`, 450 `junior` and `junior-high`, 800 `senior`), because the field is pasted verbatim into every worker briefing and the median was three times the target; `Why this tier` is the rule token alone, except that `rule-1-cross-layer` at `senior`, `rule-5-criticality`, `rule-6-state` and `rule-none` keep the clause `model-tiers.md` requires.
 
 **Write the plan as if no reviewer will look at it.** Stage 5.5 is a single advisory pass, not a loop that will grind a draft into shape, so a plan that arrives there needing work simply ships with the findings deferred. Concretely: every step's Description / Files / Done when / QA / Must NOT is specific enough that a fresh agent can execute without guessing; the Codebase Conventions section captures every project-specific rule the workers need; the Reuse Map names every existing utility the plan leverages; the locked decisions from the interview are reflected in the steps themselves, not assumed.
 
@@ -563,7 +505,7 @@ was deferred. Then write a checkpoint with `last_stage: "5.5"`.
 
 Delete `CHECKPOINT_PATH`. The plan is locked and reviewed.
 
-Render the plan summary using the template at `${CLAUDE_SKILL_DIR}/references/plan-summary-template.md`. Fill concrete values from the plan file. Under `LANE_MODE` skip the summary and end the turn with `status: PLANNED`, `plan` set to the absolute `PLAN_PATH` and `steps` counted from its checkboxes.
+Render the plan summary using the template at `${CLAUDE_SKILL_DIR}/references/plan-summary-template.md`. Fill concrete values from the plan file.
 
 Stage 6 complete.
 
@@ -572,9 +514,7 @@ Stage 6 complete.
 Read `**Auto mode**:` from the plan frontmatter rather than trusting the in-context `AUTO_MODE`; when they disagree,
 the file is right, since it survives a compaction.
 
-When `LANE_MODE = true`, skip this chain whatever `AUTO_MODE` holds; the coordinator runs execute.
-
-When `AUTO_MODE = true` and `LANE_MODE = false`, do not end the turn after the summary. Emit one line naming the handoff.
+When `AUTO_MODE = true`, do not end the turn after the summary. Emit one line naming the handoff.
 Then offer the context a checkpoint, because planning filled it with research execute does not need:
 `ToolSearch` `select:mcp__ac-checkpoint__checkpoint`, and when it finds the tool, call it with
 `resume: "/ac:execute <slug> --auto"` and `instructions` in four parts: progress and decisions, constraints and user

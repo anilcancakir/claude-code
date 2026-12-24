@@ -111,6 +111,7 @@ test("the step stub asks for the rule token alone and states the Description cap
     const steps = buildSkeleton("demo-slug", false, false).split("## Steps\n")[1] ?? "";
     const why = steps.split("\n").find((line) => line.includes("**Why this tier**")) ?? "";
     expect(why).toContain("rule-1-cross-layer");
+    expect(why).toContain("rule-6-state");
     expect(why).not.toContain("then a colon and one sentence");
     expect(why).toContain("rule token only");
     const description = steps.split("\n").find((line) => line.includes("**Description**")) ?? "";

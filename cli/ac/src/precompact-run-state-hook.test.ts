@@ -141,18 +141,8 @@ test("an ac:auto run this session owns prints its decisions file and criteria pa
     expect(text).toContain(".ac/auto/night-run/criteria.md");
 });
 
-test("an ac:coordinate run this session owns prints its state directory", () => {
-    writeState("active-coordinate.json", { slug: "ship-auth", session_id: SESSION, phase: "dispatch" });
-
-    const text = runHook();
-
-    expect(text).toContain(".ac/state/active-coordinate.json");
-    expect(text).toContain(".ac/coord/ship-auth/");
-});
-
-test("auto and coordinate markers of another session print nothing", () => {
+test("an auto marker of another session prints nothing", () => {
     writeState("active-auto.json", { slug: "night-run", session_id: "sess-other" });
-    writeState("active-coordinate.json", { slug: "ship-auth", session_id: "sess-other" });
 
     expect(runHook()).toBe("");
 });
@@ -161,14 +151,12 @@ test("several runs are all listed and the text stays under 1500 characters", () 
     writeExecuteMarker("ship-auth");
     writeFlowMarker();
     writeState("active-auto.json", { slug: "night-run", session_id: SESSION });
-    writeState("active-coordinate.json", { slug: "ship-auth", session_id: SESSION });
 
     const text = runHook();
 
     expect(text).toContain(".ac/state/execute/ship-auth.json");
     expect(text).toContain(".ac/state/flow.json");
     expect(text).toContain(".ac/state/active-auto.json");
-    expect(text).toContain(".ac/state/active-coordinate.json");
     expect(text.length).toBeLessThan(1500);
 });
 
@@ -188,7 +176,7 @@ test("malformed or empty stdin exits 0 silently", () => {
 });
 
 test("a slug outside the allowed charset is never printed", () => {
-    writeState("active-coordinate.json", { slug: "../escape", session_id: SESSION });
+    writeState("active-auto.json", { slug: "../escape", session_id: SESSION });
 
     expect(runHook()).toBe("");
 });

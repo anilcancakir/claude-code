@@ -7,6 +7,7 @@ import {
     runSearch,
 } from "./history-search.ts";
 import type { HistorySearchArgs, HistorySearchDeps } from "./history-search.ts";
+import { resolveRetention } from "./history-retention.ts";
 import { createHistoryStoreHandle } from "./history-store.ts";
 import type { HistoryStoreHandle } from "./history-store.ts";
 import { toIsErrorResult } from "./mcp.ts";
@@ -134,7 +135,7 @@ let productionStoreHandle: HistoryStoreHandle | undefined;
 
 function getProductionStoreHandle(): HistoryStoreHandle {
     if (productionStoreHandle === undefined) {
-        productionStoreHandle = createHistoryStoreHandle();
+        productionStoreHandle = createHistoryStoreHandle({ retention: resolveRetention() });
     }
 
     return productionStoreHandle;

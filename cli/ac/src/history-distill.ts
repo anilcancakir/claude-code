@@ -47,7 +47,7 @@ export interface DistillRow {
  * The four outcomes a distilled line can produce: `rows` for a line that yielded at least one
  * indexable row, `control` for Claude Code's own bookkeeping records (allowlisted or not),
  * `skipped` for a `user` or `assistant` line whose every block is a type the distiller KNOWS and
- * deliberately does not index (`thinking`, `image`, a successful `tool_result`), and `quarantine`
+ * deliberately does not index (`thinking`, `image`, a successful `tool_result`, a skill body), and `quarantine`
  * for a line that failed to parse, lacked a `uuid` or `sessionId`, or held a block type the
  * distiller does not recognize at all, carrying the raw line so a later parser fix can recover it
  * without the source transcript. The `skipped` versus `quarantine` split is deliberate: a
@@ -88,6 +88,8 @@ interface ParsedLine {
     readonly uuid?: unknown;
     readonly sessionId?: unknown;
     readonly timestamp?: unknown;
+    /** Set by the host on a line the user did not type. */
+    readonly isMeta?: unknown;
     readonly message?: { readonly role?: unknown; readonly content?: unknown };
 }
 
@@ -196,6 +198,15 @@ function isSelfReferentialToolCall(name: string): boolean {
 }
 
 /**
+ * True for the text of a skill that the host loaded into the conversation, which is never indexed: it is the same
+ * file every time, and thousands of copies of it once made up an eighth of the archive. The caller checks that the
+ * host put it there; a skill text the user pasted is their own prompt.
+ */
+function isSkillBody(text: string): boolean {
+    return /^(?:<command-message>[^]{0,400}?<skill-format>true<\/skill-format>\n)?Base directory for this skill: /.test(text);
+}
+
+/**
  * The `tool_use` row body every source shares: the tool name, then its input as `key=value` pairs.
  * Undefined for a call to this archive's own search, which is never indexed.
  */
@@ -234,11 +245,15 @@ function buildRows(
     role: DistillRole,
     ts: number | undefined,
     ctx: DistillContext,
+    isMeta: boolean,
 ): BuildRowsResult {
     const rows: DistillRow[] = [];
 
     // 1. A plain string content is always exactly one prose row; there is no block to classify.
     if (typeof content === "string") {
+        if (isMeta && isSkillBody(content)) {
+            return { rows, hasUnknownBlock: false };
+        }
         rows.push(makeRow(`${uuid}:prose`, sessionId, ts, role, "prose", ctx, content));
         return { rows, hasUnknownBlock: false };
     }
@@ -262,8 +277,9 @@ function buildRows(
             proseParts.push(block.text);
         }
     }
-    if (proseParts.length > 0) {
-        rows.push(makeRow(`${uuid}:prose`, sessionId, ts, role, "prose", ctx, proseParts.join("\n")));
+    const prose = proseParts.join("\n");
+    if (proseParts.length > 0 && !(isMeta && isSkillBody(prose))) {
+        rows.push(makeRow(`${uuid}:prose`, sessionId, ts, role, "prose", ctx, prose));
     }
 
     // 4. One tool_use row per tool_use block, one tool_error row per failed tool_result block.
@@ -324,7 +340,15 @@ export function distillLine(line: string, ctx: DistillContext): DistillOutcome {
 
     const parsedTs = typeof parsed.timestamp === "string" ? Date.parse(parsed.timestamp) : NaN;
     const ts = Number.isNaN(parsedTs) ? undefined : parsedTs;
-    const { rows, hasUnknownBlock } = buildRows(parsed.message?.content, parsed.uuid, parsed.sessionId, role, ts, ctx);
+    const { rows, hasUnknownBlock } = buildRows(
+        parsed.message?.content,
+        parsed.uuid,
+        parsed.sessionId,
+        role,
+        ts,
+        ctx,
+        parsed.isMeta === true,
+    );
 
     // 4. A conversational line that yields no row is either `skipped` or `quarantine`, and WHY it
     //    yielded nothing is what decides between them. Every block present being a KNOWN,

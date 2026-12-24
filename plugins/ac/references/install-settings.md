@@ -52,7 +52,7 @@ Not security-sensitive, so it merges without a prompt. All ADD-only. The one mig
 4. `env.CLAUDE_CODE_DISABLE_EXPLORE_PLAN_AGENTS = "1"`, only when absent. It removes the built-in
    Explore and Plan agents from the Agent tool's list and from the harness line that routes broad
    searches to Explore (Claude Code 2.1.198 and later), so the model reaches `ac:explore` and
-   `/ac:plan` instead of a denied name. The deny entries stay for older builds.
+   `ac:flow` instead of a denied name. The deny entries stay for older builds.
 
 ### Migration strip for prior install versions
 

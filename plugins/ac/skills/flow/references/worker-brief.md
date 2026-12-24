@@ -82,10 +82,18 @@ Read the Files list and the references in full before changing anything. "I look
 |---|---|---|
 | `quick` | Haiku, medium | One file, mechanical, the edit is fully stated |
 | `junior` | Sonnet, high | The default: one to three files, an existing pattern to apply |
-| `junior-high` | Sonnet, high | Junior-shaped, but coupling or context depth sits at the border |
-| `senior` | Opus, medium | Cross-layer change, a migration, or edge cases that need design |
+| `junior-high` | Sonnet, high | Everything else that names no senior reason below, across layers and many files too: a bug whose cause is known, review findings, a specified feature, screens from an approved design, tests, docs, labelling |
+| `senior` | Opus, medium | The slice has a senior reason |
 
-Pick the lowest tier whose scope fits the slice. A worker that reports a tier mismatch under Issues is a reason to go one tier up on the retry, not to widen the brief.
+Pick the lowest tier whose scope fits the slice. A senior slice carries its reason in the table's Tier cell, as one word plus the concrete thing that goes wrong (`senior, state: a second refresh spends the single-use token`). When you cannot name that thing after reading the work, the slice is `junior-high`. The reasons:
+
+- `state`: the slice decides what is left when a step throws, is refused or half succeeds, or how state that outlives the call or the screen stays right: async order, concurrency, a cache, navigation or session history. Showing an error, or using a cache or navigation pattern the code already has, does not count.
+- `risk`: the slice decides one of the six surfaces of rule 5 in `ac:plan`: authentication or authorization, money, cryptography, untrusted input reaching SQL, a shell or a path, file upload or deserialization, a destructive migration. Touching a file in that area does not count.
+- `design`: an API or structure that later slices or other packages build on whose shape is still open, or a bug whose cause is unknown. One undecided default does not count.
+
+A brief that spells the hazard out does not remove the reason. One such item in a bundle of any size is its own senior slice, run in order when it shares files with the rest, and the rest stays `junior-high`. File count, layer count, the word migration, the importance of the feature, and the fact that a review found the problem are not reasons.
+
+Measured on 5.6 by replaying past senior slices (`model-tiers-evidence.md` in the `ac:plan` skill): Opus was better on most work with one of these reasons, close to equal on most work without one, and cost 1.4 to 2.3 times as much. A worker that reports a tier mismatch under Issues is a reason to retry on `senior` (from `quick`, on `junior`), not to widen the brief; `junior` to `junior-high` is the same worker.
 
 ## Continuation message
 

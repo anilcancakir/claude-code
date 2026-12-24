@@ -94,6 +94,7 @@ function createFakeStore(): { readonly store: HistoryStore; readonly state: Fake
             state.manifest.set(request.transcriptKey, {
                 cursor: request.cursor,
                 headFingerprint: request.headFingerprint,
+                updatedAt: Date.now() + 1,
             });
 
             return {
@@ -108,6 +109,8 @@ function createFakeStore(): { readonly store: HistoryStore; readonly state: Fake
         upsertSession(record: HistorySessionRecord): void {
             state.sessions.set(record.sessionId, record);
         },
+        prune: () => ({ removed: 0, finished: true }),
+        compact: () => ({ removed: 0, shrunk: true }),
         lookupSessions(sessionIds: readonly string[]): Map<string, HistorySessionRecord> {
             const result = new Map<string, HistorySessionRecord>();
             for (const id of sessionIds) {
@@ -465,6 +468,29 @@ test("running syncArchive twice with nothing changed between adds zero rows and 
 // full re-read (a full re-read would also show zero *new* rows thanks to `INSERT OR IGNORE`,
 // so the assertion below checks the actual byte range requested, not just the row count).
 // ---------------------------------------------------------------------------
+
+test("a transcript untouched since the last sync is not opened, one rewritten to the same size is", async () => {
+    const corpus = buildFixtureCorpus(freshRoot());
+    const { store } = createFakeStore();
+    await syncArchive({ root: corpus.root, store });
+
+    const opened: string[] = [];
+    const fs: HistorySyncDeps = {
+        readFileRange: async (path: string, start: number, end: number): Promise<Buffer> => {
+            opened.push(path);
+            return (await readFileAsync(path)).subarray(start, end);
+        },
+    };
+    await syncArchive({ root: corpus.root, store, fs });
+    expect(opened).not.toContain(corpus.projectBSessionPath);
+
+    const content = await readFileAsync(corpus.projectBSessionPath, "utf8");
+    writeFileSync(corpus.projectBSessionPath, content.replace("ZRQPHX", "ZRQPHY"), "utf8");
+    utimesSync(corpus.projectBSessionPath, new Date(), new Date(Date.now() + 60_000));
+    const report = await syncArchive({ root: corpus.root, store, fs });
+    expect(opened).toContain(corpus.projectBSessionPath);
+    expect(report.changed).toBe(true);
+});
 
 test("appending new lines between two syncs ingests only the delta, reading from the prior cursor onward", async () => {
     const corpus = buildFixtureCorpus(freshRoot());

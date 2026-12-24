@@ -74,6 +74,8 @@ function createFakeStore(): FakeStore {
         upsertSession(record: HistorySessionRecord): void {
             sessions.set(record.sessionId, record);
         },
+        prune: () => ({ removed: 0, finished: true }),
+        compact: () => ({ removed: 0, shrunk: true }),
         lookupSessions: (): Map<string, HistorySessionRecord> => new Map(),
         select: (): [] => [],
         close(): void {},
@@ -239,4 +241,27 @@ test("resolveKiroSessionsRoot honours KIRO_HOME, else falls back to ~/.kiro", ()
         .toBe(join("/opt/kiro", "sessions"));
     expect(resolveKiroSessionsRoot({ env: {}, home: "/home/u" }))
         .toBe(join("/home/u", ".kiro", "sessions"));
+});
+
+test("the walk stays out of a session's snapshots of project files", async () => {
+    const { root } = buildKiroRoot();
+    const session = join(root, "0a1b", "sess_snapshot");
+    mkdirSync(join(session, "snapshots", "src"), { recursive: true });
+    writeFileSync(join(session, "snapshots", "src", "data.jsonl"), "{}\n");
+    writeFileSync(join(session, "messages.jsonl"), "");
+    const walked: string[] = [];
+
+    await syncArchive({
+        root,
+        store: createFakeStore().store,
+        format: {
+            ...kiroTranscriptFormat,
+            classify: (path: string): undefined => {
+                walked.push(path);
+            },
+        },
+    });
+
+    expect(walked).toContain(join(session, "messages.jsonl"));
+    expect(walked.filter((path) => path.includes("snapshots"))).toEqual([]);
 });

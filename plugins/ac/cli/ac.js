@@ -26225,6 +26225,7 @@ __export(exports_esm2, {
 });
 
 // src/index.ts
+import { statSync as statSync15 } from "node:fs";
 import { execFileSync as execFileSync2 } from "node:child_process";
 import { resolve as resolve12 } from "node:path";
 
@@ -36183,6 +36184,9 @@ var SEARCH_TOOL_NAME = "search-history";
 function isSelfReferentialToolCall(name) {
   return name === SEARCH_TOOL_NAME || name.endsWith(`_${SEARCH_TOOL_NAME}`);
 }
+function isSkillBody(text) {
+  return /^(?:<command-message>[^]{0,400}?<skill-format>true<\/skill-format>\n)?Base directory for this skill: /.test(text);
+}
 function toolUseBody(name, input) {
   if (isSelfReferentialToolCall(name)) {
     return;
@@ -36190,9 +36194,12 @@ function toolUseBody(name, input) {
   const rendered = renderToolUseInput(input);
   return rendered.length > 0 ? `${name} ${rendered}` : name;
 }
-function buildRows(content, uuid, sessionId, role, ts, ctx) {
+function buildRows(content, uuid, sessionId, role, ts, ctx, isMeta) {
   const rows = [];
   if (typeof content === "string") {
+    if (isMeta && isSkillBody(content)) {
+      return { rows, hasUnknownBlock: false };
+    }
     rows.push(makeRow(`${uuid}:prose`, sessionId, ts, role, "prose", ctx, content));
     return { rows, hasUnknownBlock: false };
   }
@@ -36210,9 +36217,10 @@ function buildRows(content, uuid, sessionId, role, ts, ctx) {
       proseParts.push(block.text);
     }
   }
-  if (proseParts.length > 0) {
-    rows.push(makeRow(`${uuid}:prose`, sessionId, ts, role, "prose", ctx, proseParts.join(`
-`)));
+  const prose = proseParts.join(`
+`);
+  if (proseParts.length > 0 && !(isMeta && isSkillBody(prose))) {
+    rows.push(makeRow(`${uuid}:prose`, sessionId, ts, role, "prose", ctx, prose));
   }
   blocks.forEach((block, index) => {
     if (block.type === "tool_use") {
@@ -36249,7 +36257,7 @@ function distillLine(line, ctx) {
   }
   const parsedTs = typeof parsed.timestamp === "string" ? Date.parse(parsed.timestamp) : NaN;
   const ts = Number.isNaN(parsedTs) ? undefined : parsedTs;
-  const { rows, hasUnknownBlock } = buildRows(parsed.message?.content, parsed.uuid, parsed.sessionId, role, ts, ctx);
+  const { rows, hasUnknownBlock } = buildRows(parsed.message?.content, parsed.uuid, parsed.sessionId, role, ts, ctx, parsed.isMeta === true);
   if (rows.length === 0) {
     return hasUnknownBlock ? { outcome: "quarantine", raw: line } : { outcome: "skipped" };
   }
@@ -36418,6 +36426,9 @@ import { basename as basename2, dirname, join, relative } from "node:path";
 
 // src/history-cursor.ts
 import { createHash } from "node:crypto";
+function isUntouched(entry, stat) {
+  return entry?.updatedAt !== undefined && stat.size === entry.cursor && stat.mtimeMs < entry.updatedAt;
+}
 function decideRead(entry, stat) {
   if (entry === undefined) {
     return "full-reread";
@@ -36461,7 +36472,7 @@ function errnoCode(err) {
 function isEnoentError(err) {
   return errnoCode(err) === "ENOENT";
 }
-async function defaultListSessionFiles(root) {
+async function defaultListSessionFiles(root, skipped) {
   const results = [];
   async function walk(dir) {
     let entries;
@@ -36476,7 +36487,9 @@ async function defaultListSessionFiles(root) {
     for (const entry of entries) {
       const entryPath = join(dir, entry.name);
       if (entry.isDirectory()) {
-        await walk(entryPath);
+        if (skipped?.has(entry.name) !== true) {
+          await walk(entryPath);
+        }
       } else if (entry.isFile() && entry.name.endsWith(".jsonl")) {
         results.push(entryPath);
       }
@@ -36563,7 +36576,7 @@ var claudeCodeTranscriptFormat = {
   distillLine: (line, ctx) => distillLine(line, ctx)
 };
 async function walkAndStat(root, format, listSessionFiles, statFile) {
-  const candidates = await listSessionFiles(root);
+  const candidates = await listSessionFiles(root, format.skippedDirectories);
   const files = [];
   let vanished = 0;
   for (const path of candidates) {
@@ -36596,6 +36609,9 @@ async function processFile(file, store, deps) {
   const classified = file.transcript;
   const manifestEntry = store.getManifestEntry(classified.transcriptKey);
   const priorCursor = manifestEntry?.cursor ?? 0;
+  if (isUntouched(manifestEntry, file.stat)) {
+    return { ingested: false, rowsAdded: 0, quarantined: 0, skipped: 0, redactions: 0 };
+  }
   const decisionHeadLength = Math.min(deps.headWindowBytes, manifestEntry === undefined ? file.stat.size : priorCursor);
   const decisionHeadBuffer = await deps.io.readFileRange(file.path, 0, decisionHeadLength);
   const decisionHeadFingerprint = fingerprint(decisionHeadBuffer);
@@ -36957,6 +36973,7 @@ function distillKiroLine(line, ctx, transcript) {
 }
 var kiroTranscriptFormat = {
   source: "kiro",
+  skippedDirectories: new Set(["snapshots"]),
   classify: classifyKiroTranscript,
   resolveMeta: resolveKiroMeta,
   distillLine: distillKiroLine
@@ -37063,6 +37080,67 @@ function redact(text) {
   return { text: result, counts };
 }
 
+// src/history-retention.ts
+var DAY_MS2 = 86400000;
+var HISTORY_RETENTION_ENV = "AC_HISTORY_RETENTION";
+var KEEP_FOREVER = {
+  tools: 0,
+  replies: 0,
+  all: 0
+};
+var DEFAULT_HISTORY_RETENTION = {
+  tools: 14,
+  replies: 30,
+  all: 90
+};
+function resolveRetention(env = process.env) {
+  const configured = (env[HISTORY_RETENTION_ENV] ?? "").trim();
+  const ages = { ...DEFAULT_HISTORY_RETENTION };
+  if (configured === "") {
+    return ages;
+  }
+  const named = new Set;
+  for (const part of configured.split(",")) {
+    const match = /^\s*(tools|replies|all)\s*=\s*(\d+)\s*$/.exec(part);
+    if (match === null) {
+      throw new Error(`${HISTORY_RETENTION_ENV} has "${part.trim()}"; expected tools=<days>,replies=<days>,all=<days>`);
+    }
+    const kind = match[1];
+    ages[kind] = Number(match[2]);
+    named.add(kind);
+  }
+  const reach = (days) => days === 0 ? Infinity : days;
+  for (const kind of ["tools", "replies"]) {
+    if (!named.has(kind) || reach(ages[kind]) <= reach(ages.all)) {
+      continue;
+    }
+    if (named.has("all")) {
+      throw new Error(`${HISTORY_RETENTION_ENV} keeps ${kind} for ${ages[kind]} days but everything for only ${ages.all}`);
+    }
+    ages.all = ages[kind];
+  }
+  return ages;
+}
+function cutoffOf(days, now) {
+  return days === 0 ? undefined : now - days * DAY_MS2;
+}
+function isExpired(turn, retention, now) {
+  const { ts } = turn;
+  if (ts === undefined) {
+    return false;
+  }
+  const limits = [retention.all];
+  if (turn.kind !== "prose") {
+    limits.push(retention.tools);
+  } else if (turn.role === "assistant") {
+    limits.push(retention.replies);
+  }
+  return limits.some((days) => {
+    const cutoff = cutoffOf(days, now);
+    return cutoff !== undefined && ts < cutoff;
+  });
+}
+
 // src/history-store.ts
 var HISTORY_SCHEMA_VERSION = 2;
 var DEFAULT_BUSY_TIMEOUT_MS = 5000;
@@ -37119,6 +37197,10 @@ var SCHEMA_STATEMENTS = [
         seen_at INTEGER NOT NULL,
         raw TEXT NOT NULL,
         UNIQUE(source_path, raw)
+    )`,
+  `CREATE TABLE IF NOT EXISTS maintenance (
+        job TEXT PRIMARY KEY,
+        finished_at INTEGER NOT NULL
     )`
 ];
 var MIGRATE_V1_TO_V2_STATEMENTS = [
@@ -37148,7 +37230,7 @@ async function openHistoryStore(options = {}) {
   applyPragmas(db, busyTimeoutMs);
   const observedVersion = readUserVersion(db);
   const schemaVersion = observedVersion <= HISTORY_SCHEMA_VERSION ? createSchema(db) : observedVersion;
-  return createStore(db, paths.databasePath, schemaVersion, schemaVersion <= HISTORY_SCHEMA_VERSION);
+  return createStore(db, paths.databasePath, schemaVersion, options.retention ?? KEEP_FOREVER, busyTimeoutMs);
 }
 function createHistoryStoreHandle(options = {}) {
   let openPromise;
@@ -37243,6 +37325,17 @@ var INSERT_TURN_SQL = `INSERT OR IGNORE INTO turns
     (uuid, session_id, project_path, ts, role, kind, is_sub, agent_type, body, source)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
 var INSERT_TURN_INDEX_SQL = "INSERT INTO turns_fts(rowid, body) VALUES (?, ?)";
+var SKILL_BODY_CONDITION = `kind = 'prose' AND role = 'user' AND (
+    body GLOB 'Base directory for this skill: *'
+    OR (body GLOB '<command-message>*' AND instr(substr(body, 1, 500),
+        '<skill-format>true</skill-format>' || char(10) || 'Base directory for this skill: ') > 0)
+)`;
+var REPEATED_SKILL_BODIES_CONDITION = `${SKILL_BODY_CONDITION} AND body IN (
+    SELECT body FROM turns WHERE ${SKILL_BODY_CONDITION} GROUP BY body HAVING count(*) > 1
+)`;
+var BACKGROUND_BUSY_TIMEOUT_MS = 100;
+var PRUNE_BATCH_SIZE = 500;
+var PRUNE_SCAN_SIZE = 50000;
 var INSERT_QUARANTINE_SQL = `INSERT OR IGNORE INTO quarantine
     (session_id, project_path, source_path, seen_at, raw)
     VALUES (?, ?, ?, ?, ?)`;
@@ -37265,8 +37358,9 @@ var UPSERT_MANIFEST_SQL = `INSERT INTO manifest
         cursor = excluded.cursor,
         head_fingerprint = excluded.head_fingerprint,
         updated_at = excluded.updated_at`;
-var SELECT_MANIFEST_SQL = "SELECT cursor, head_fingerprint FROM manifest WHERE transcript_key = ?";
-function createStore(db, databasePath, schemaVersion, writable) {
+var SELECT_MANIFEST_SQL = "SELECT cursor, head_fingerprint, updated_at FROM manifest WHERE transcript_key = ?";
+function createStore(db, databasePath, schemaVersion, retention, busyTimeoutMs) {
+  const writable = schemaVersion <= HISTORY_SCHEMA_VERSION;
   let inTransaction = false;
   let closed = false;
   function assertWritable() {
@@ -37297,7 +37391,8 @@ function createStore(db, databasePath, schemaVersion, writable) {
     }
     return {
       cursor: Number(row["cursor"]),
-      headFingerprint: String(row["head_fingerprint"])
+      headFingerprint: String(row["head_fingerprint"]),
+      updatedAt: Number(row["updated_at"])
     };
   }
   function writeSession(record, counts) {
@@ -37306,7 +37401,9 @@ function createStore(db, databasePath, schemaVersion, writable) {
   function ingest(request) {
     assertWritable();
     const redactions = {};
-    const rows = request.rows.map((row) => ({
+    const now = Date.now();
+    const live = request.rows.filter((row) => !isExpired(row, retention, now));
+    const rows = live.map((row) => ({
       row,
       body: redactInto(row.body, redactions)
     }));
@@ -37364,17 +37461,108 @@ function createStore(db, databasePath, schemaVersion, writable) {
     db.prepare(UPSERT_MANIFEST_SQL).run(request.transcriptKey, request.sessionId, request.cursor, request.headFingerprint, seenAt);
     return {
       rowsAdded,
-      rowsIgnored: rows.length - rowsAdded,
+      rowsIgnored: request.rows.length - rowsAdded,
       quarantined: quarantinedCount,
       redactions,
       skipped: false,
       busy: false
     };
   }
+  function deleteTurns(condition, deadline, listed = condition) {
+    const deleteIndex = db.prepare(`INSERT INTO turns_fts(turns_fts, rowid, body) SELECT 'delete', id, body FROM turns WHERE id = ? AND (${condition.sql})`);
+    const deleteTurn = db.prepare(`DELETE FROM turns WHERE id = ? AND (${condition.sql})`);
+    let removed = 0;
+    for (;; ) {
+      const ids = db.prepare(`SELECT id FROM turns WHERE ${listed.sql} LIMIT ${PRUNE_SCAN_SIZE}`).all(...listed.params);
+      for (let start = 0;start < ids.length; start += PRUNE_BATCH_SIZE) {
+        if (Date.now() >= deadline) {
+          return { removed, finished: false };
+        }
+        let batch = 0;
+        try {
+          begin();
+          for (const { id } of ids.slice(start, start + PRUNE_BATCH_SIZE)) {
+            deleteIndex.run(Number(id), ...condition.params);
+            batch += Number(deleteTurn.run(Number(id), ...condition.params).changes);
+          }
+          commit();
+          removed += batch;
+        } catch (error) {
+          rollback();
+          if (!isBusyError(error)) {
+            throw error;
+          }
+          return { removed, finished: false };
+        }
+      }
+      if (ids.length < PRUNE_SCAN_SIZE) {
+        return { removed, finished: true };
+      }
+    }
+  }
+  function prune(request = {}) {
+    assertWritable();
+    if (request.maxMillis === undefined) {
+      return pruneAll(request);
+    }
+    db.exec(`PRAGMA busy_timeout = ${BACKGROUND_BUSY_TIMEOUT_MS}`);
+    try {
+      return pruneAll(request);
+    } finally {
+      db.exec(`PRAGMA busy_timeout = ${busyTimeoutMs}`);
+    }
+  }
+  function pruneAll(request) {
+    const now = request.now ?? Date.now();
+    const deadline = request.maxMillis === undefined ? Infinity : Date.now() + request.maxMillis;
+    const last = db.prepare("SELECT finished_at FROM maintenance WHERE job = 'prune'").get()?.["finished_at"];
+    if (request.minIntervalMillis !== undefined && Number(last ?? 0) > now - request.minIntervalMillis) {
+      return { removed: 0, finished: true };
+    }
+    let removed = 0;
+    for (const { where, days } of [
+      { where: "kind = 'tool_use' AND ts < ?", days: retention.tools },
+      { where: "kind = 'tool_error' AND ts < ?", days: retention.tools },
+      { where: "kind = 'prose' AND ts < ? AND role = 'assistant'", days: retention.replies },
+      { where: "ts < ?", days: retention.all }
+    ]) {
+      const cutoff = cutoffOf(days, now);
+      if (cutoff === undefined) {
+        continue;
+      }
+      const pass = deleteTurns({ sql: where, params: [cutoff] }, deadline);
+      removed += pass.removed;
+      if (!pass.finished) {
+        return { removed, finished: false };
+      }
+    }
+    try {
+      db.prepare("INSERT INTO maintenance (job, finished_at) VALUES ('prune', ?) ON CONFLICT(job) DO UPDATE SET finished_at = excluded.finished_at").run(now);
+    } catch (error) {
+      if (!isBusyError(error)) {
+        throw error;
+      }
+      return { removed, finished: false };
+    }
+    return { removed, finished: true };
+  }
+  function compact() {
+    assertWritable();
+    const { removed, finished } = deleteTurns({ sql: SKILL_BODY_CONDITION, params: [] }, Infinity, { sql: REPEATED_SKILL_BODIES_CONDITION, params: [] });
+    if (!finished) {
+      throw new Error("another process is writing to the history archive; try again");
+    }
+    db.exec("INSERT INTO turns_fts(turns_fts) VALUES ('optimize')");
+    db.exec("VACUUM");
+    const checkpoint = db.prepare("PRAGMA wal_checkpoint(TRUNCATE)").get();
+    return { removed, shrunk: checkpoint?.["busy"] === 0 };
+  }
   return {
     databasePath,
     schemaVersion,
     writable,
+    prune,
+    compact,
     getManifestEntry: readManifest,
     ingest,
     upsertSession: (record) => {
@@ -37722,6 +37910,8 @@ var HISTORY_HEAD_LIMIT_DEFAULT = 20;
 var HISTORY_HEAD_LIMIT_MAX = 100;
 var SESSION_ID_MAX_LENGTH = 128;
 var BUSY_NOTICE = "Note: another writer held the archive lock, so this search ran against the last " + "committed snapshot; the newest turns may be missing until the next call.";
+var PRUNE_INTERVAL_MS = 24 * 60 * 60 * 1000;
+var PRUNE_BUDGET_MS = 1000;
 var READ_ONLY_NOTICE = "Note: this archive was written by a newer build of ac, so it was searched " + "without syncing; upgrade ac to keep it current.";
 function resolveProjectsRoot(options = {}) {
   const env = options.env ?? process.env;
@@ -37778,6 +37968,12 @@ async function syncBeforeSearch(deps) {
       notices.push(`Note: ${other.source} sessions could not be synced (${message}); results may miss them.`);
     }
   }
+  try {
+    deps.store.prune({ minIntervalMillis: PRUNE_INTERVAL_MS, maxMillis: PRUNE_BUDGET_MS });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    notices.push(`Note: expired turns could not be deleted from the archive (${message}).`);
+  }
   if (observed.wasBusy()) {
     notices.push(BUSY_NOTICE);
   }
@@ -37803,6 +37999,8 @@ function observeBusyWrites(store) {
         return result;
       },
       upsertSession: (record) => store.upsertSession(record),
+      prune: (request) => store.prune(request),
+      compact: () => store.compact(),
       lookupSessions: (sessionIds) => store.lookupSessions(sessionIds),
       select: (statement) => store.select(statement),
       close: () => store.close()
@@ -38357,7 +38555,7 @@ var HISTORY_TOOL_DEFINITION = {
 var productionStoreHandle;
 function getProductionStoreHandle() {
   if (productionStoreHandle === undefined) {
-    productionStoreHandle = createHistoryStoreHandle();
+    productionStoreHandle = createHistoryStoreHandle({ retention: resolveRetention() });
   }
   return productionStoreHandle;
 }
@@ -48014,7 +48212,7 @@ var STEPS_STUB = `<!-- Keep this shape and delete this stub once the real steps 
 - [ ] **Step 1**: <imperative title>
     - **Type**: code | infra | verification
     - **Tier**: quick | junior | junior-high | senior (omit when Type is verification)
-    - **Why this tier**: <rule token only: rule-1-cross-layer | rule-2-context | rule-3-codebase-state | rule-4-detail | rule-5-criticality | rule-none. rule-5-criticality adds ": before X, after Y" and rule-none adds ": the risk", see model-tiers.md> (omit when Type is verification)
+    - **Why this tier**: <rule token only: rule-1-cross-layer | rule-2-context | rule-3-codebase-state | rule-4-detail | rule-5-criticality | rule-6-state | rule-none. At senior rule-1-cross-layer adds ": the open shape or unknown cause"; rule-5-criticality adds ": before X, after Y", rule-6-state adds ": what goes wrong" and rule-none adds ": the risk", see model-tiers.md> (omit when Type is verification)
     - **Files**: <absolute paths, one per line; for verification: "(no source edits; runs commands)">
     - **Description**: <what to do and why, grounded in research. Hard cap 400 characters for quick, 450 for junior and junior-high, 800 for senior: it is pasted verbatim into every worker briefing. Stands alone: the worker sees this field and no other step, so name a path or a file:line rather than "Step 4's parser".>
     - **References**:
@@ -52597,7 +52795,7 @@ import {
 } from "node:fs";
 import { homedir as homedir8 } from "node:os";
 import { basename as basename8, dirname as dirname6, isAbsolute as isAbsolute2, join as join18, resolve as resolve4 } from "node:path";
-var DAY_MS2 = 86400000;
+var DAY_MS3 = 86400000;
 var INDEX_FILE = "MEMORY.md";
 var UNSORTED_FILE = "_index-unsorted.md";
 var UNSORTED_HEADER = `---
@@ -52905,7 +53103,7 @@ function collectAudit(memoryDir, projectDir, now) {
   return { notes, indexes, signals, opened };
 }
 function ageInDays(modifiedMs, now) {
-  return Math.floor((now.getTime() - modifiedMs) / DAY_MS2);
+  return Math.floor((now.getTime() - modifiedMs) / DAY_MS3);
 }
 function budgetLimit(name, fallback) {
   const value = process.env[name] ?? "";
@@ -53134,7 +53332,7 @@ function cosine(a, b) {
   return dot / (a.length * b.length);
 }
 function countOpened(dataDir, now) {
-  const since = now.getTime() - OPENED_WINDOW_DAYS * DAY_MS2;
+  const since = now.getTime() - OPENED_WINDOW_DAYS * DAY_MS3;
   const opened = new Map;
   const seen = new Set;
   const worktreePrefix = `${basename8(dataDir)}--claude-worktrees-`;
@@ -53231,7 +53429,7 @@ function expiredWorkNotes(workDir, now) {
   return markdownFiles(workDir).flatMap((file) => {
     const path = join18(workDir, file);
     const { mtimeMs } = statSync7(path);
-    if (now.getTime() - mtimeMs <= WORK_EXPIRY_DAYS * DAY_MS2) {
+    if (now.getTime() - mtimeMs <= WORK_EXPIRY_DAYS * DAY_MS3) {
       return [];
     }
     return [{ file, ageDays: ageInDays(mtimeMs, now), description: readNote(path).description }];
@@ -55190,7 +55388,7 @@ lease.command("reap").description("Stop test runners (flutter_tester, flutter te
 });
 var history = program2.command("history").description("Command-line front end for the local Claude Code history archive that backs the " + "search-history MCP tool.");
 history.command("search <pattern>").description("Search the history archive. pattern is tokenized full-text with prefix matching, not a " + "regex, and punctuation is dropped rather than matched, so 'C++' searches for 'c'. " + "Turkish folding works in both directions: 'gozden' finds 'gözden' and 'calisiyor' " + "finds 'çalışıyor', so type a Turkish word either way.").option("--path <value>", "Filter to project paths containing this substring.").option("--output-mode <value>", "content|sessions|projects|count|read. projects rolls the hits up per project, busiest first.", "content").option("--head-limit <value>", `Max hits per page (1-${HISTORY_HEAD_LIMIT_MAX}).`, String(HISTORY_HEAD_LIMIT_DEFAULT)).option("--offset <value>", "Page offset.", "0").option("--since <value>", "ISO date/time lower bound.").option("--until <value>", "ISO date/time upper bound.").option("--role <value>", "user|assistant|any", "any").option("--kind <value>", "prose|tool_use|tool_error|any", "any").option("--no-include-subagents", "Exclude subagent turns (included by default).").option("--agent-type <value>", "Filter to one subagent agent type, e.g. ac:librarian.").option("--source <value>", "claude-code|opencode|kiro; all three when omitted.").option("--session-id <value>", "Session to open a window on; required (and pattern is ignored) when --output-mode is read.").action(async (pattern, opts) => {
-  const store = await openHistoryStore();
+  const store = await openHistoryStore({ retention: resolveRetention() });
   try {
     const headLimit = Number.parseInt(opts.headLimit, 10);
     const offset = Number.parseInt(opts.offset, 10);
@@ -55212,6 +55410,26 @@ history.command("search <pattern>").description("Search the history archive. pat
     const text = await runSearch(args, { store, otherSources: otherSourceSyncs() });
     process.stdout.write(text + `
 `);
+  } finally {
+    store.close();
+  }
+});
+history.command("prune").description("Delete the turns past their age now and shrink the archive file. Searches already delete a little every " + "day; this does all of it at once. Ages come from AC_HISTORY_RETENTION, " + "e.g. tools=14,replies=30,all=90 (days, 0 keeps for good).").action(async () => {
+  const retention = resolveRetention();
+  const store = await openHistoryStore({ retention });
+  try {
+    const before = statSync15(store.databasePath).size;
+    process.stdout.write(`Deleting tool calls after ${retention.tools}, replies after ${retention.replies} and everything after ` + `${retention.all} days (0 keeps for good). This can take minutes.
+`);
+    const { removed, finished } = store.prune();
+    if (!finished) {
+      throw new Error("another process is writing to the history archive; try again");
+    }
+    const compacted = store.compact();
+    const after = statSync15(store.databasePath).size;
+    process.stdout.write(`Removed ${removed} expired turns and ${compacted.removed} repeated skill texts; ` + `${Math.round(before / 1e6)} MB to ${Math.round(after / 1e6)} MB.
+` + (compacted.shrunk ? "" : `Another process is reading the file; it shrinks once that one is done.
+`));
   } finally {
     store.close();
   }
@@ -55299,4 +55517,4 @@ registerReplaceCommands(program2);
 registerMemoryCommands(program2);
 await program2.parseAsync(process.argv);
 
-//# debugId=A9024E870A5AE31264756E2164756E21
+//# debugId=9878E927D9B029D964756E2164756E21

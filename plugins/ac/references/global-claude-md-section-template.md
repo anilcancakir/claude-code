@@ -216,8 +216,7 @@ what a subagent still needs (identity, the dash and language rules, the anti-pat
 line), plus a one-line Delegation grant: the 2.1.314 binary still carries the model-gated clause "Do
 not use the Agent tool ... unless the user, a CLAUDE.md file, or a skill asks for it", and
 working-rules.md is not one. The routing itself (which agent for which work) moved to working-rules.md
-on 2026-10-31; the old four bullets duplicated it and the /ac:coordinate bullet contradicted the rule
-that coordinate starts only on the user's word.
+on 2026-10-31; the old four bullets duplicated it.
 -->
 
 <!-- ac:delegation:start -->

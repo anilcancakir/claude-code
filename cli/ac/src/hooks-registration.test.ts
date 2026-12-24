@@ -5,8 +5,8 @@ import { fileURLToPath } from "node:url";
 
 // The hook tests spawn `sh <hook>`, which runs a script whatever its mode, while Claude Code execs
 // the command string in hooks.json directly. A script committed without its executable bit passes
-// every other test and fails every live event with exit 126 (stop-guard-coordinate.sh shipped that
-// way once). This pins the one property the other tests cannot see.
+// every other test and fails every live event with exit 126 (a Stop guard shipped that way once).
+// This pins the one property the other tests cannot see.
 const PLUGIN = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "plugins", "ac");
 const ROOT_TOKEN = '"${CLAUDE_PLUGIN_ROOT}"/';
 

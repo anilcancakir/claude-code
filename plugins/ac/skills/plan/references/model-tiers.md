@@ -9,8 +9,8 @@ curves and cost measurements behind these rules are in `model-tiers-evidence.md`
 |---|---|---|---|---|---|
 | `quick` | `ac:plan-worker-quick` | `haiku` (Haiku 5.5; Haiku 4.5 on Bedrock, Vertex, Foundry) | medium | mechanical single-file edits: config, rename, scaffold | about a tenth of junior |
 | `junior` | `ac:plan-worker-junior` | `sonnet` (Sonnet 5.6) | high | one to three files applying a known pattern | 1x |
-| `junior-high` | `ac:plan-worker-junior-high` | `sonnet` (Sonnet 5.6) | high | junior-shaped work at borderline coupling or context depth, and `rule-none` | about 2x |
-| `senior` | `ac:plan-worker-senior` | `opus` (Opus 5.6) | medium | cross-layer, architecture, migration, and every rule-5 escalation | about 4x junior, 2x junior-high |
+| `junior-high` | `ac:plan-worker-junior-high` | `sonnet` (Sonnet 5.6) | high | everything heavier than junior that no senior rule names, across layers too, and `rule-none` | about 2x (heavier steps, same worker) |
+| `senior` | `ac:plan-worker-senior` | `opus` (Opus 5.6) | medium | an open design (rule 1), a rule-5 escalation, state that has to survive failure or time (rule 6) | about 2x junior-high on the same step |
 
 The senior ratio is the price of every unnecessary escalation, so plan around it. Effort moves a model a few points;
 the Opus-to-Sonnet gap is larger, which is why effort cannot stand in for the escalation rule 5 asks for.
@@ -19,8 +19,8 @@ the Opus-to-Sonnet gap is larger, which is why effort cannot stand in for the es
 
 Apply to every step, not just the first.
 
-1. How many files, and how coupled? 1 isolated file is a quick candidate. A handful of files applying a known pattern is junior. A genuinely cross-layer or long-horizon change (many coupled modules, architecture, migration) is senior. Coupling drives this, not raw file count.
-2. Mechanical or contextual? Mechanical (literal edit, no surrounding-code understanding) is quick. Contextual (apply pattern, follow conventions) is junior. Cross-layer or architectural is senior.
+1. How many files, and how coupled? 1 isolated file is a quick candidate. A handful of files applying a known pattern is junior. More files, or layers crossed along a pattern the codebase already has, is junior-high. Senior is for an open design: an API or structure that later steps or other packages build on whose shape the step leaves to the worker, or a bug whose cause is unknown. Write it as `rule-1-cross-layer: <the open shape or the unknown cause>`; the bare token does not earn senior. Neither file count, layer count nor the word migration makes a step senior.
+2. Mechanical or contextual? Mechanical (literal edit, no surrounding-code understanding) is quick. Contextual (apply pattern, follow conventions) is junior, and junior-high when the context is deep.
 3. Is the surrounding codebase disciplined? If chaotic or legacy, escalate quick to junior. Haiku cannot reliably navigate inconsistent style, and Haiku 5.5 trailed Sonnet 5.5 on FrontierCode 1.1 Main (46.4% against 52.1%) and on Terminal-Bench 4.0 (39.2% against 70.6%), both measured on the 5.5 models. The reason is that capability gap; Haiku 5.5 does have an effort parameter.
 4. Detail check: can the step be described in 2-3 sentences with an outcome and a reference? If yes, the tier is well-matched. If the description balloons into line-by-line prescription, either the tier is too low or you are doing the work in the plan.
 5. Criticality check: does the step DECIDE security-relevant behaviour? **The list is closed.** The six surfaces:
@@ -40,19 +40,20 @@ Apply to every step, not just the first.
    A step whose failure would merely be expensive to detect does not qualify. Authoring or restructuring prompt, instruction, agent-body, or documentation text is not a criticality surface, however load-bearing that text is. The rule protects surfaces where a defect ships silently and is exploited or loses money, not surfaces where a defect is merely annoying to find.
 
    This rule applies on top of rules 1-4, and codebase-state escalation (rule 3) stacks with it.
+6. State check: does the step DECIDE what is left behind when something throws, is refused or half succeeds, or how state that outlives the call or the screen stays right (async order, concurrency, idempotency, a cache, navigation or session history)? Then it is senior, written as `rule-6-state: <the concrete thing that goes wrong>`. Showing an error, or using a cache or navigation pattern the codebase already has, does not count. "a retried job books the same photo twice" fires the rule; "edge cases" does not. When rules 5 and 6 both fire, write rule 5, because `/ac:execute` adds an oracle review on that token. The step stays senior when its Description spells the hazard out: on 5.6 replays Sonnet broke rules the brief stated outright. When one item of a bundled step fires, make that item its own step.
 
-**Name the rule in `Why this tier`.** Use the vocabulary `rule-1-cross-layer`, `rule-2-context`, `rule-3-codebase-state`, `rule-4-detail`, `rule-5-criticality`, `rule-none`, so tier assignment can be audited by grep instead of by reading prose.
+**Name the rule in `Why this tier`.** Use the vocabulary `rule-1-cross-layer`, `rule-2-context`, `rule-3-codebase-state`, `rule-4-detail`, `rule-5-criticality`, `rule-6-state`, `rule-none`, so tier assignment can be audited by grep instead of by reading prose.
 
-**`rule-none`: the residual category.** The five rules are closed and known to be incomplete: irreversibility and atomicity or idempotency are the families that recur outside them. Inventing an attribution to a rule that does not fit is worse than admitting the gap, so when a step sits at the borderline of `junior` for a reason no numbered rule covers, write `rule-none: <one sentence naming the actual risk>` and assign **`junior-high`**, not `senior`.
+**`rule-none`: the residual category.** The six rules are closed and known to be incomplete. Inventing an attribution to a rule that does not fit is worse than admitting the gap, so when a step is heavier than `junior` for a reason no numbered rule covers, write `rule-none: <one sentence naming the actual risk>` and assign **`junior-high`**, not `senior`.
 
-`rule-none` routes to `junior-high` because it is about half the price of `senior` and marks the step as borderline;
+`rule-none` routes to `junior-high` because it is about half the price of `senior`;
 a family that keeps recurring under `rule-none` is the signal to add a rule.
 
 ## Routing notes (used by /ac:execute)
 
-`junior-high` is sourced from rules 1 through 3: borderline coupling, borderline contextual work, and codebase-state escalation. It is where "this is heavier than junior but not cross-layer" goes, and it was what made the effort-before-model guidance actionable. With both junior tiers at `high` on Sonnet 5.6 it no longer adds effort; it stays as the borderline signal until a re-measure decides its level.
+`junior-high` is sourced from rules 1 through 3: many files or layers along an existing pattern, deep context, and codebase-state escalation. It is where "this is heavier than junior but has no senior rule" goes. It runs junior's model and effort, so it is a signal to the reader, not a stronger worker.
 
-The criticality rule (rule 5) does not route here. It escalates `junior` to `senior`, never to `junior-high`.
+Rules 5 and 6 do not route here. They land on `senior`.
 
 `/ac:execute` Phase 1c applies codebase-state escalation: when the plan's `Codebase State` is `legacy` or `chaotic`, every `quick` step is routed to `ac:plan-worker-junior` regardless of the step's declared tier. The plan file is NOT modified by this escalation; it is an in-memory routing decision.
 

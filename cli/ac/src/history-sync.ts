@@ -1,7 +1,7 @@
 import { open, readdir, stat as statAsync } from "node:fs/promises";
 import { readFile as readFileAsync } from "node:fs/promises";
 import { basename, dirname, join, relative } from "node:path";
-import { decideRead, fingerprint, splitDelta } from "./history-cursor.ts";
+import { decideRead, fingerprint, isUntouched, splitDelta } from "./history-cursor.ts";
 import { distillLine, resolveSessionMeta } from "./history-distill.ts";
 import type { DistillContext, DistillOutcome, DistillRow } from "./history-distill.ts";
 import type {
@@ -38,7 +38,8 @@ export interface HistorySubagentMeta {
     readonly description: string | undefined;
 }
 
-export type ListSessionFilesFn = (root: string) => Promise<readonly string[]>;
+/** Lists every `*.jsonl` under `root`, without descending into a directory named in `skipped`. */
+export type ListSessionFilesFn = (root: string, skipped?: ReadonlySet<string>) => Promise<readonly string[]>;
 export type StatFileFn = (path: string) => Promise<HistoryFileStat>;
 export type ReadFileRangeFn = (path: string, start: number, end: number) => Promise<Buffer>;
 export type ReadSubagentMetaFn = (metaPath: string) => Promise<HistorySubagentMeta | undefined>;
@@ -95,6 +96,8 @@ export interface TranscriptMeta {
  */
 export interface HistoryTranscriptFormat {
     readonly source: HistorySource;
+    /** Names of directories that never hold a transcript, so the walk stays out of them. */
+    readonly skippedDirectories?: ReadonlySet<string>;
     classify(path: string, root: string): ClassifiedTranscript | undefined;
     resolveMeta(request: TranscriptMetaRequest): Promise<TranscriptMeta>;
     distillLine(line: string, ctx: DistillContext, transcript: ClassifiedTranscript): DistillOutcome;
@@ -180,7 +183,7 @@ export function isEnoentError(err: unknown): boolean {
 }
 
 /** Recursively lists every `*.jsonl` file's absolute path under `root`, depth-first. */
-async function defaultListSessionFiles(root: string): Promise<readonly string[]> {
+async function defaultListSessionFiles(root: string, skipped?: ReadonlySet<string>): Promise<readonly string[]> {
     const results: string[] = [];
 
     async function walk(dir: string): Promise<void> {
@@ -197,7 +200,9 @@ async function defaultListSessionFiles(root: string): Promise<readonly string[]>
         for (const entry of entries) {
             const entryPath = join(dir, entry.name);
             if (entry.isDirectory()) {
-                await walk(entryPath);
+                if (skipped?.has(entry.name) !== true) {
+                    await walk(entryPath);
+                }
             } else if (entry.isFile() && entry.name.endsWith(".jsonl")) {
                 results.push(entryPath);
             }
@@ -372,7 +377,7 @@ async function walkAndStat(
     listSessionFiles: ListSessionFilesFn,
     statFile: StatFileFn,
 ): Promise<{ readonly files: readonly StatedFile[]; readonly vanished: number }> {
-    const candidates = await listSessionFiles(root);
+    const candidates = await listSessionFiles(root, format.skippedDirectories);
     const files: StatedFile[] = [];
     let vanished = 0;
 
@@ -444,6 +449,9 @@ async function processFile(
     const classified = file.transcript;
     const manifestEntry = store.getManifestEntry(classified.transcriptKey);
     const priorCursor = manifestEntry?.cursor ?? 0;
+    if (isUntouched(manifestEntry, file.stat)) {
+        return { ingested: false, rowsAdded: 0, quarantined: 0, skipped: 0, redactions: 0 };
+    }
 
     // 1. Decision-time head window: anchored to the prior cursor (or the whole file, on a first
     //    ingest, where decideRead ignores the fingerprint anyway) so growth past it never

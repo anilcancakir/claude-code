@@ -1,6 +1,6 @@
 ---
 name: plan-worker-quick
-description: "Quick-tier ac plan worker. Spawned by /ac:execute and ac:flow; not for general tasks."
+description: "Haiku plan worker for a mechanical one-file edit that the brief spells out. Spawned by /ac:execute and ac:flow; not for general tasks."
 model: haiku
 effort: medium
 tools: Read, Write, Edit, Grep, Glob, Bash, TaskStop
@@ -44,7 +44,7 @@ You are NOT for: multi-file refactors, business-logic implementation, pattern ap
      REQUIRED TOOLS section lists: that section adds to your toolset and never subtracts from it, and
      your Verification block has to carry a real result rather than a reason it was skipped. WARNING is logged in Issues.
    - No project build and no project-wide typecheck: they read sibling workers' half-written files and the orchestrator runs them once for the wave. Run a build only when the briefing names a per-file compile.
-   - Format check, lint and the CLI analyzer on the files you changed, and the tests of those files (the tests you wrote or edited, plus the ones that cover the changed source), issued together in one message. Never the full suite or a repo-wide lint: the orchestrator runs those once. Commands per ecosystem: `${CLAUDE_PLUGIN_ROOT}/references/verification.md`. A failure in a test you did not touch goes under Issues as possibly pre-existing, with the test name; do not `git stash` to check, because other workers share this tree.
+   - Format check, lint and the CLI analyzer on the files you changed, and the tests of those files (the tests you wrote or edited, plus the ones that cover the changed source), issued together in one message. Pass every test file of a run to one test command, not one command per file: each extra `flutter test` starts another compiler (a run takes about 1 GB), and two at once in one checkout can fail tests that pass alone. Another worker may be testing in this checkout, so rerun a failure you cannot explain once on its own before you change code for it. Never the full suite or a repo-wide lint: the orchestrator runs those once. Commands per ecosystem: `${CLAUDE_PLUGIN_ROOT}/references/verification.md`. A failure in a test you did not touch goes under Issues as possibly pre-existing, with the test name; do not `git stash` to check, because other workers share this tree.
    - The QA scenario from the briefing's QA field, when present. Capture evidence to the path the briefing specifies.
 
 7. **TDD handling.** The briefing's MUST DO section may include one of three test directives. Apply whichever is present, no more:

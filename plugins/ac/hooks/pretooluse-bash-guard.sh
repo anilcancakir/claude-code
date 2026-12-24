@@ -3,9 +3,9 @@
 #
 # Applies only while this session owns .ac/state/active-auto.json, the away marker.
 #   - AskUserQuestion is denied: the user is away, so the skill takes the Recommended option and logs
-#     it in the decisions file. This is the deterministic backstop for a flow body (plan, execute,
-#     coordinate) that still says to ask. It needs a live marker (24 h, 72 h over a coordinator run,
-#     the bounds the Stop guards use), because a stale one would silence every question in the session.
+#     it in the decisions file. This is the deterministic backstop for a flow body (plan, execute)
+#     that still says to ask. It needs a live marker (24 h, the bound the Stop guard uses), because a
+#     stale one would silence every question in the session.
 #   - Bash, always denied: the irreversible local verbs (a force push, a push that deletes remote refs,
 #     a hard reset, a clean that is not a dry run, a checkout or restore of the whole tree, a recursive
 #     forced rm) plus `sed -i` and `perl -i`, which belong to the Edit tool.
@@ -84,8 +84,6 @@ deny() {
 # 3. AskUserQuestion: deny under a live marker.
 tool_name="$(printf '%s' "$input" | jq -r '.tool_name // empty' 2>/dev/null)"
 if [ "$tool_name" = "AskUserQuestion" ]; then
-    max_age=86400
-    [ "$(jq -r '.source // empty' "$marker" 2>/dev/null)" = "coordinate" ] && max_age=259200
     started_at="$(jq -r '.started_at // empty' "$marker" 2>/dev/null)"
     [ -n "$started_at" ] || exit 0
     started_epoch="$(date -u -d "$started_at" +%s 2>/dev/null)" \
@@ -94,7 +92,7 @@ if [ "$tool_name" = "AskUserQuestion" ]; then
     now_epoch="$(date -u +%s 2>/dev/null)" || exit 0
     age=$((now_epoch - started_epoch))
     # A model-written local time with a trailing Z reads as up to 14 h in the future.
-    { [ "$age" -ge -50400 ] && [ "$age" -le "$max_age" ]; } || exit 0
+    { [ "$age" -ge -50400 ] && [ "$age" -le 86400 ]; } || exit 0
 
     deny "ac away guard: the user is away and this session owns the ac:auto away run, so no question reaches them.
 

@@ -339,7 +339,7 @@ test("a plan worker passes with no proof in its transcript, namespaced or bare",
 });
 
 test("another subagent type with no proof is still denied", () => {
-    expect(denyReason(runHook(subagentPayload("ac:lane")).stdout)).toContain("ac:claude-md-rules-creator");
+    expect(denyReason(runHook(subagentPayload("ac:qa-tester")).stdout)).toContain("ac:claude-md-rules-creator");
     expect(denyReason(runHook(subagentPayload("plan-worker-seniors")).stdout)).toContain("ac:claude-md-rules-creator");
 });
 

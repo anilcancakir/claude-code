@@ -80,7 +80,7 @@ function seedAwayRun(
             session_id: session,
             started_at: overrides.startedAt ?? isoAgo(0),
             phase: "executing",
-            source: overrides.source ?? "coordinate",
+            source: overrides.source ?? "plan",
             source_ref: "demo",
             allowed_outward: allowedOutward,
             decisions: ".ac/away/demo/decisions.md",
@@ -149,10 +149,10 @@ test("a marker owned by another session leaves this session untouched", () => {
 
 test("git push is allowed when allowed_outward lists push and denied when it does not", () => {
     seedAwayRun(["push"]);
-    expectAllow(runHook("git push -u origin coord/demo"));
+    expectAllow(runHook("git push -u origin feat/demo"));
 
     seedAwayRun(["deploy"]);
-    const reason = denyReason(runHook("git push -u origin coord/demo"));
+    const reason = denyReason(runHook("git push -u origin feat/demo"));
     expect(reason).toContain("'git push'");
     expect(reason).toContain("does not name 'push'");
     expect(reason).toContain("## Blocked in .ac/away/demo/decisions.md");
@@ -161,7 +161,7 @@ test("git push is allowed when allowed_outward lists push and denied when it doe
 test("each outward verb maps to its own allowed_outward value", () => {
     const cases: [string, string][] = [
         ["gh pr merge 12 --squash", "merge"],
-        ["gh pr create --head coord/demo --title x", "pr"],
+        ["gh pr create --head feat/demo --title x", "pr"],
         ["gh release create v1.2.0", "release"],
     ];
 
@@ -264,14 +264,6 @@ test("AskUserQuestion passes without a marker, under another session's marker, a
     expectAllow(runTool("AskUserQuestion", { questions: [] }));
 
     seedAwayRun([], SESSION, { source: "execute", startedAt: isoAgo(25) });
-    expectAllow(runTool("AskUserQuestion", { questions: [] }));
-});
-
-test("over a coordinator run the AskUserQuestion deny lasts 72 hours", () => {
-    seedAwayRun([], SESSION, { source: "coordinate", startedAt: isoAgo(48) });
-    denyReason(runTool("AskUserQuestion", { questions: [] }));
-
-    seedAwayRun([], SESSION, { source: "coordinate", startedAt: isoAgo(73) });
     expectAllow(runTool("AskUserQuestion", { questions: [] }));
 });
 

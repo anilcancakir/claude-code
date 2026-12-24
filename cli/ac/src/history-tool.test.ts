@@ -57,6 +57,8 @@ function createFakeStore(options: FakeStoreOptions = {}): HistoryStore {
             busy: false,
         }),
         upsertSession: (): void => undefined,
+        prune: () => ({ removed: 0, finished: true }),
+        compact: () => ({ removed: 0, shrunk: true }),
         lookupSessions: (): Map<string, HistorySessionRecord> => new Map(),
         select: (statement: SqlStatement): readonly HistoryResultRow[] => {
             if (options.selectImpl) {

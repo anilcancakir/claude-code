@@ -76,9 +76,10 @@ the digest and read as a rewritten contract.
   - `expected_exit_code`: required when `verification: command`. The exit code that counts as a pass; the gate treats any other code as a fail, not a crash.
   - A `command` leaves the working tree and shared state as it found them. The away guard (`plugins/ac/hooks/pretooluse-bash-guard.sh:9-11`) denies, while an away marker is live, a hard reset, a `git clean` that is not a dry run, a checkout or restore of the whole tree, a recursive forced `rm`, a force push, and `sed -i` or `perl -i`, so a criterion built on one never runs and the verdict lands on `human_needed` because of the tooling, not the work. A check that needs a clean tree is written read-only, for example `git diff --quiet` or `test -z "$(git status --porcelain)"` with `expected_exit_code: 0`. A database check runs against the test database the gate already uses, never a shared or production one.
   - A `judgment`-tier criterion carries no `command` and no `expected_exit_code`. The gate reads the artifact or the transcript and states pass or fail with a one-line reason; it never invents a command for a criterion that named none.
-  - `anchor`: present only on a criterion copied from a plan file (`adopted_from: execute` or `plan`), as `"<plan path>:<line>"`. It names where the verbatim text came from, so a reader can confirm the criterion predates the work. The gate lists anchors and does not evaluate them.
-- `adopted_from`: present only when `/ac:auto` carried a run already going in the session rather than starting from a request. Absent on a new run (source `new`), and never written for a coordinator source, whose criteria are the coordinator's own `.ac/coord/<slug>/criteria.md`. One of:
+  - `anchor`: present only on a criterion copied from a plan file (`adopted_from: execute`, `flow` or `plan`), as `"<plan path>:<line>"`. It names where the verbatim text came from, so a reader can confirm the criterion predates the work. The gate lists anchors and does not evaluate them.
+- `adopted_from`: present only when `/ac:auto` carried a run already going in the session rather than starting from a request. Absent on a new run (source `new`). One of:
   - `execute`: an `ac:execute` run was in progress; criteria are every Definition of Done item and every `Done when` command of its plan, copied verbatim with an `anchor` each.
+  - `flow`: an `ac:flow` run was in progress; criteria are its plan's `Done when:` line and every row's `Done when` cell, copied verbatim with an `anchor` each, plus one `judgment` criterion per open entry of its `## Requests`.
   - `plan`: an `ac:plan` run was in progress (an interview, a review, or a written plan nobody had executed); criteria copied from its plan the same way, once the plan file exists and before its first wave.
   - `adhoc`: no plan existed; criteria come from the session's own account of the conversation goal. The gate caps this run at `human_needed`, because the session that already did part of the work also wrote down what done means, so a machine pass over those criteria proves only that the work matches its author's description of it.
 
@@ -123,21 +124,21 @@ Path: `.ac/state/active-auto.json`. Written once at the start of an `/ac:auto` r
   "started_at": "<output of date -u +%Y-%m-%dT%H:%M:%SZ>",
   "turns_used": 0,
   "phase": "executing",
-  "source": "coordinate",
-  "source_ref": "<coordinator or plan slug>",
+  "source": "flow",
+  "source_ref": "<plan slug>",
   "allowed_outward": ["push"],
   "decisions": ".ac/away/<slug>/decisions.md",
-  "note": "away: no questions; plan questions lock through 3d Force-finalize. <one-line resume hint>"
+  "note": "away: no questions; take the recommended option. <one-line resume hint>"
 }
 ```
 
-The marker routinely coexists with `.ac/state/active-coordinate.json` or a `.ac/state/execute/<slug>.json` owned by the same session: that is the away mode carrying the run, not a conflict. A marker owned by another session is that session's run and refuses a new one.
+The marker routinely coexists with `.ac/state/flow.json` or a `.ac/state/execute/<slug>.json` owned by the same session: that is the away mode carrying the run, not a conflict. A marker owned by another session is that session's run and refuses a new one.
 
 ### Field reference
 
-- `slug`: the away-run slug, matching the `<slug>` segment of `.ac/auto/<slug>/` and `.ac/away/<slug>/`. Under a coordinator source it equals the coordinator slug and no `.ac/auto/<slug>/` exists.
-- `source`: which run the away mode carries, one of `coordinate`, `execute`, `plan`, `adhoc`, `new`. With `coordinate`, every hook reads the run directory as `.ac/coord/<source_ref>/` and its verdict as the away run's verdict, and applies the coordinator's 72 hour age bound instead of 24.
-- `source_ref`: the coordinator slug or the plan slug the source names; absent for `adhoc` and `new`. Hooks refuse a value outside `[A-Za-z0-9._-]`.
+- `slug`: the away-run slug, matching the `<slug>` segment of `.ac/auto/<slug>/` and `.ac/away/<slug>/`.
+- `source`: which run the away mode carries, one of `execute`, `flow`, `plan`, `adhoc`, `new`. The Stop guard tells `execute` apart, to see when that run has ended; the others share one wording.
+- `source_ref`: the slug of the plan the source names; absent for `adhoc` and `new`. Hooks refuse a value outside `[A-Za-z0-9._-]`.
 - `allowed_outward`: the outward actions the user's words allowed, a subset of `push`, `merge`, `pr`, `release`, `deploy`; an empty list allows none. The skill adds what a named action needs (`merge` adds `push`, and `pr` where the repository merges through pull requests; a push-triggered `deploy` adds `push`), and a negated mention grants nothing. The Bash guard allows `git push` under `push`, `pr` or `merge`, `gh pr create` under `pr` or `merge`, `gh pr merge` under `merge`, and `gh release create|delete|edit|upload` under `release`, and denies a force push or a remote delete whatever the list says.
 - `decisions`: the path of the decisions file, below.
 - `session_id`: the current session id, written once and matched by any guard that scopes its blocking behaviour to the session that started this run, the same role `session_id` plays in the execute marker.
@@ -164,7 +165,7 @@ Source: <source> <source_ref>. Allowed outward: <values, or none>.
 2026-10-31T14:02Z | plan | Scope? | Narrow (Recommended) | the research found one caller | not user-approved
 
 ## Blocked
-2026-10-31T15:40Z | coordinate | git push to origin | push not in allowed_outward
+2026-10-31T15:40Z | flow | git push to origin | push not in allowed_outward
 ```
 
 A `## Decisions` line is a question a flow would have asked, answered with its Recommended option. A `## Blocked`
@@ -173,11 +174,10 @@ line is a true blocker or a denied outward action, deferred to the user. The clo
 ## The rest of the run directory
 
 `.ac/auto/<slug>/` holds three files, not one. The other two are named here because a hook already keys on
-them and a reader of this document would otherwise not know they exist. A coordinator source has no such
-directory: its `.ac/coord/<slug>/` holds the criteria, the verdict and this guard's counter.
+them and a reader of this document would otherwise not know they exist.
 
 - `criteria.md`: the contract above, written before any work starts, except on a carried run (`adopted_from`),
-  where it is written when the away mode takes the work over: copied verbatim from a plan for `execute` and `plan`,
+  where it is written when the away mode takes the work over: copied verbatim from a plan for `execute`, `flow` and `plan`,
   and capped at `human_needed` by the gate for `adhoc`.
 - `verdict.md`: written once, at the end, by the `/ac:auto` skill from the body its read-only gate returns. Its
   presence is the entire predicate of the verdict check in `plugins/ac/hooks/stop-guard-auto.sh`, which blocks a

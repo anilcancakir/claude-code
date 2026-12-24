@@ -1,7 +1,7 @@
 ---
 description: "Run an approved ac plan to completion, wave by wave."
 when_to_use: "Use after /ac:plan writes a plan you want built; takes a plan slug or path."
-argument-hint: "<plan-slug | .ac/plans/<slug>/plan.md> [--auto] [--lane] [--max-parallel N] [--no-oracle] [--no-qa] [--no-checkpoint-commits]"
+argument-hint: "<plan-slug | .ac/plans/<slug>/plan.md> [--auto] [--max-parallel N] [--no-oracle] [--no-qa] [--no-checkpoint-commits]"
 effort: high
 ---
 
@@ -16,8 +16,6 @@ Plan: $ARGUMENTS
 These hold for the whole run, including after a compaction, which keeps only the first 5,000 tokens of a re-attached skill. Everything below this block is procedure; these are the bounds.
 
 **Turn termination.** Your turn ends on exactly one of: an `AskUserQuestion` call, the Phase 4b execution summary, a named BLOCKER from `<auto_mode>`, a one-line wait status while background workers you spawned still run (each task-notification starts your next turn; never wait with a `sleep` or polling loop), or a one-line status after a `Checkpoint scheduled:` answer at 2g2. Nothing else ends it. Never end a turn by describing what you would do next, and never propose that the user open a fresh session to continue the run.
-
-Under `LANE_MODE` (set by `--lane`: this run is an `ac:lane` subagent, which has no `AskUserQuestion` and whose parent sees only its last message) the legal turn end is the lane status block defined in `${CLAUDE_PLUGIN_ROOT}/skills/coordinate/references/lane-protocol.md`, and every turn ends with one. `status: WORKING` replaces the one-line wait status while workers run, `status: BLOCKED` replaces `AskUserQuestion` at every BLOCKER (see `<auto_mode>`), `status: DONE` ends Phase 4b, and `status: FAILED` ends a halt that has no option to offer (plan not found, a truncated plan, a count mismatch). A lane never calls `AskUserQuestion`, never pushes and never runs `ac:qa`.
 
 Every branch that terminates the run deletes this run's marker, `.ac/state/execute/<slug>.json`, first, and leaves every other slug's marker alone: while a marker this session owns exists and no background worker is running, the `Stop` hook (`${CLAUDE_PLUGIN_ROOT}/hooks/stop-guard.sh`) blocks the turn from ending and returns the outstanding step count to you. The marker's absence is what permits a terminal stop.
 
@@ -75,8 +73,7 @@ code reviewer and `ac:oracle` have it denied.
 - Mutate a file with `Edit` or `Write`, never through `Bash`: not `python3 -c`, not a `cat >>` heredoc, not `sed -i`,
   not `perl -pi`, not `tee`: a Bash rewrite spends both texts as output tokens, and only `Edit` fails loudly on a
   non-unique anchor. Append to `wisdom.md` or `review-log.md` by reading the file's tail and calling `Edit` with
-  enough of its last lines to be unique, or `Write` it the first time: inside an `ac:lane` worktree Claude Code
-  often refuses a heredoc append as a command it cannot verify.
+  enough of its last lines to be unique, or `Write` it the first time.
 </constraints>
 
 <auto_mode>
@@ -96,8 +93,6 @@ On an AFK timeout a BLOCKER waits and re-surfaces when the user returns; it neve
 
 When `.ac/state/active-auto.json` owned by this session appears mid-run (ac:auto adopted the run), keep running in context with `AUTO_MODE` true and do not re-invoke yourself. While that marker is live the BLOCKER rows above do not surface either: record the block under `## Blocked` in the marker's decisions file, skip the blocked step and the steps that depend on it, and keep every independent wave going. The final commit's `--no-push` keys on that file (Phase 4a); `ac:auto` pushes after its gate when the user named the push.
 
-`LANE_MODE` implies `AUTO_MODE`. Under `LANE_MODE` no gate calls `AskUserQuestion`: every BLOCKER row, plus each other site below that names one (the 1g and 2c plan-spec branch, the third briefing gap at 2e, 3c, and the 2f surface-first patch, all class `3c`), ends the turn with a `status: BLOCKED` block. Its `blocker` carries the class from `lane-protocol.md` (`2i`, `2j`, `3c` or `commit`), the question, the options the `AskUserQuestion` would have offered as single-token labels, and the recommended label. The marker stays, because the run resumes rather than ends. A `RESOLVE <label>` message continues as if the user had chosen that label, including that option's own marker handling: an option that stops the run deletes the marker and ends with `status: FAILED`.
-
 BLOCKER gates surface whatever the mode,
 because each needs judgment auto mode cannot supply. Before surfacing one, emit a line naming which class fired.
 `AUTO_MODE` stays set through a BLOCKER unless the user picks an option that stops the run.
@@ -114,8 +109,7 @@ Nothing to load and no task list to register (see Progress surface). Begin at Ph
 ### 1a. Parse arguments
 
 - Strip `--auto` flag if present → `AUTO_MODE = true`, per the `<auto_mode>` policy: halt only on BLOCKER classes.
-- Strip `--lane` flag if present → `LANE_MODE = true`. Set by the `ac:lane` subagent that `/ac:coordinate` dispatches. Implies `AUTO_MODE = true`, `NO_QA = true` (parallel lanes would collide on dev-server ports) and no push at 4a.
-- Strip `--max-parallel N` if present → `MAX_PARALLEL = N`, the cap on workers running at once within a wave (2c). Default unlimited; a lane passes 5.
+- Strip `--max-parallel N` if present → `MAX_PARALLEL = N`, the cap on workers running at once within a wave (2c). Default unlimited.
 - Strip `--no-oracle` flag if present → `NO_ORACLE = true`. Skips the `ac:oracle` spawn at 3b.
 - Strip `--no-qa` flag if present → `NO_QA = true`. Skips the Phase 3e QA pass whatever the plan's `**QA**` line says.
 - Strip `--no-checkpoint-commits` flag if present → `NO_CHECKPOINT_COMMITS = true`. Disables wave-after commits; Phase 4 final commit still runs.
@@ -145,8 +139,8 @@ zero in flat-style plans.
 | `junior-high` | `ac:plan-worker-junior-high` | `sonnet` | high |
 | `senior` | `ac:plan-worker-senior` | `opus` | medium |
 
-`junior-high` runs junior's model and effort, for work at the borderline of coupling or context depth. The
-criticality rule never routes there; it escalates to `senior`.
+`junior-high` runs junior's model and effort, for steps heavier than junior that no senior rule names. The
+criticality and state rules never route there; they land on `senior`.
 
 Pass the Agent tool's `effort` parameter on exactly one spawn, the 2e effort retry; this skill is the explicit
 instruction its description reserves it for. Every other spawn omits `effort` and runs at the table's default.
@@ -170,7 +164,7 @@ Then write this run's marker, `.ac/state/execute/<slug>.json` (the plan slug, ch
 hook ignores any other name), which the file-scope, SessionStart and `Stop` hooks read. Each running plan owns its own
 marker, so another slug's marker is another run sharing the checkout, not a conflict. When this slug's marker already
 exists with a different `session_id` and a `started_at` under 24 hours old, another session is running this plan:
-say so in one line and stop without writing (under `LANE_MODE`, with `status: FAILED`), because two runs ticking one plan's checkboxes corrupt its state. An
+say so in one line and stop without writing, because two runs ticking one plan's checkboxes corrupt its state. An
 older one, or one this session owns (a resume), is overwritten. Fields: `slug`, `session_id` (write exactly `${CLAUDE_SESSION_ID}`, which Claude Code substitutes with this session's id;
 it scopes the `Stop` guard to this run), `started_at` (24-hour age bound; take it from `date -u +%Y-%m-%dT%H:%M:%SZ`,
 never from your own sense of the time, since a local time with a `Z` reads as the future and disarms the guard), `pid` (advisory, write `0`), `current_wave`, `wave_files`, `note`. Schema and
@@ -359,7 +353,7 @@ boundary noise. With no sub-project boundary, the orchestrator's LSP is authorit
    symbol the wave modified (`LSP findReferences` on each), or run the full suite for this wave.
 
    An LSP diagnostic is a hint, not a result. Before you act on one or call it stale, read the
-   `CLI check for <file>` result of the PostToolUse hook for an edit made on the main thread (PHP: beside the edit, and only on errors; Dart: a background reminder that arrives only on issues; silence means clean or not run), which does not run inside a subagent, a lane's orchestrator included,
+   `CLI check for <file>` result of the PostToolUse hook for an edit made on the main thread (PHP: beside the edit, and only on errors; Dart: a background reminder that arrives only on issues; silence means clean or not run), which does not run inside a subagent,
    or run the file's CLI analyzer (`verification.md`, "Diagnostics are a hint"). Then classify every diagnostic into one of six noise classes before
    acting on it; the classes and how to tell a transient from a real error are at
    `${CLAUDE_SKILL_DIR}/references/lsp-noise-classes.md`. Classes 1 and 3 are transient and get re-run at the wave
@@ -546,9 +540,9 @@ tree is in a state you did not expect.
 
 ### 2g2. Context checkpoint
 
-Every later turn re-reads the main context, so a clean compaction at a wave boundary is cheaper than carrying it to the end. Skip this step on the last wave (Phase 3 follows directly), when `LANE_MODE` is true (a lane has no one to resume it), and when the wave left any step unticked (a terminal failure, a skip, a step accepted at 2j or blocked under `<auto_mode>`): a resume picks its work from unticked checkboxes, so it would run those steps again and override the decision behind them. Otherwise run it once the wave is verified, committed (or commits are off), every step is ticked and no worker or agent is running.
+Every later turn re-reads the main context, so a clean compaction at a wave boundary is cheaper than carrying it to the end. Skip this step on the last wave (Phase 3 follows directly) and when the wave left any step unticked (a terminal failure, a skip, a step accepted at 2j or blocked under `<auto_mode>`): a resume picks its work from unticked checkboxes, so it would run those steps again and override the decision behind them. Otherwise run it once the wave is verified, committed (or commits are off), every step is ticked and no worker or agent is running.
 
-`ToolSearch` `select:mcp__ac-checkpoint__checkpoint`; when it finds nothing the mod is not installed, so carry on to 2h. Otherwise call it with `resume: "/ac:execute <slug> <the flags this run was started with>"` (add `--auto` whenever `AUTO_MODE` is true, including a run `ac:auto` adopted mid-way; never `--lane`) and `instructions` in four parts:
+`ToolSearch` `select:mcp__ac-checkpoint__checkpoint`; when it finds nothing the mod is not installed, so carry on to 2h. Otherwise call it with `resume: "/ac:execute <slug> <the flags this run was started with>"` (add `--auto` whenever `AUTO_MODE` is true, including a run `ac:auto` adopted mid-way) and `instructions` in four parts:
 
 1. Progress: waves done, the next wave.
 2. State the resume cannot rebuild from the plan file: the current values of `STEP_FAILURES`, `MODIFIED_FILES` and `ACCUMULATED_WISDOM`, verbatim.
@@ -609,7 +603,7 @@ so the Stop guard counts it as work that will finish), so the two run side by si
 Phase 4: when the background run notifies you, a failure there is a finding like the reviewer's and goes through 3c.
 When the reviewer finishes first, end the turn with a one-line status; the suite's notification starts the next one.
 
-**CI gate.** When `CLAUDE.md` has a `## Verification gate: ci` section, `LANE_MODE` is false and
+**CI gate.** When `CLAUDE.md` has a `## Verification gate: ci` section and
 `.ac/state/active-auto.json` does not exist, the build above is the only local run. Commit what is uncommitted, push,
 open the pull request and start `timeout 1800 node ${CLAUDE_PLUGIN_ROOT}/cli/ac.js pr-watch <number> [--ignore <regex>]` (the
 regex, if any, is the one the section names) under the `Monitor` tool in the same message that spawns the reviewer in
@@ -619,8 +613,7 @@ are. A `VERDICT green` on the pushed head replaces the background suite and lint
 
 Then open this run's section of the review log, once: `Grep` `.ac/plans/<slug>/review-log.md` for
 `^## Run <marker started_at>$`, and when nothing matches, add a blank line and `## Run <marker started_at>` at the
-end of the file with `Edit` (or `Write` it when the file does not exist yet). Not a Bash `printf >>`: inside an
-`ac:lane` worktree Claude Code refused that compound append in 16 of 25 runs.
+end of the file with `Edit` (or `Write` it when the file does not exist yet), not with a Bash `printf >>`.
 
 The log is append-only across runs and this header scopes this run's entry; a second `/ac:execute <slug>` writes
 its own section rather than reading the previous one, and checking for the header first stops a re-entry from
@@ -763,15 +756,13 @@ commit would snapshot as this plan's deliverable. Skip it, say so in one line, a
 `## Notes` with the path and the count.
 
 Otherwise invoke `/ac:commit --skip-preflight` with `MODIFIED_FILES` as its note, so it commits this run's files and
-never another run's in-flight edits in the same checkout, plus `--no-push` when `LANE_MODE` is true or `.ac/state/active-auto.json` exists: an
+never another run's in-flight edits in the same checkout, plus `--no-push` when `.ac/state/active-auto.json` exists: an
 unattended run has nobody present to approve a push, and `/ac:commit`'s branch guard only asks on `main` or `master`.
-A lane checks `LANE_MODE` on its own because `.ac/` is gitignored, so its worktree never holds `active-auto.json`.
-Without either, the final commit pushes. Phase 2d and Phase 3 already covered the verification `--skip-preflight`
+Without that file, the final commit pushes. Phase 2d and Phase 3 already covered the verification `--skip-preflight`
 refers to. A clean tree exits silently, which is fine.
 ### 4b. Report and summary
 
-Write the report, `.ac/plans/<slug>/report.md` (under `LANE_MODE` `.ac/plans/<slug>/outcome.md`, because Claude Code
-refuses a subagent's write to any `report*`, `summary*`, `findings*` or `analysis*` Markdown file), from the
+Write the report, `.ac/plans/<slug>/report.md`, from the
 template at `${CLAUDE_SKILL_DIR}/references/report-template.md`: Summary, Verification, Deferred and Notes only,
 because the plan checkboxes, git and `wisdom.md` already hold the steps, files, commits and wisdom. Confirm
 it landed with `test -f ... && wc -l ...`; retry the write once if it did not, and render the report inline if the
@@ -780,4 +771,4 @@ retry also fails, so the work is not lost in chat history.
 Then render the closing summary inline from `${CLAUDE_SKILL_DIR}/references/execution-summary-template.md`. The
 summary is chat output; `report.md` is the file artifact.
 
-End the turn. Under `LANE_MODE` the last thing written is the `status: DONE` block, with `outcome.md` in `artifacts`.
+End the turn.

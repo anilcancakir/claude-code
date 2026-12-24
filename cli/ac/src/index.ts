@@ -1,3 +1,4 @@
+import { statSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { resolve } from "node:path";
 import { Command, Option } from "commander";
@@ -28,6 +29,7 @@ import {
     runSearch,
 } from "./history-search.ts";
 import type { HistorySearchArgs } from "./history-search.ts";
+import { resolveRetention } from "./history-retention.ts";
 import { openHistoryStore } from "./history-store.ts";
 import { syncKiro } from "./kiro-sync.ts";
 import { registerDesignCommands } from "./design-cli.ts";
@@ -401,7 +403,7 @@ history
         "Session to open a window on; required (and pattern is ignored) when --output-mode is read.",
     )
     .action(async (pattern: string, opts: HistorySearchOpts): Promise<void> => {
-        const store = await openHistoryStore();
+        const store = await openHistoryStore({ retention: resolveRetention() });
         try {
             const headLimit = Number.parseInt(opts.headLimit, 10);
             const offset = Number.parseInt(opts.offset, 10);
@@ -422,6 +424,38 @@ history
             };
             const text = await runSearch(args, { store, otherSources: otherSourceSyncs() });
             process.stdout.write(text + "\n");
+        } finally {
+            store.close();
+        }
+    });
+
+history
+    .command("prune")
+    .description(
+        "Delete the turns past their age now and shrink the archive file. Searches already delete a little every "
+            + "day; this does all of it at once. Ages come from AC_HISTORY_RETENTION, "
+            + "e.g. tools=14,replies=30,all=90 (days, 0 keeps for good).",
+    )
+    .action(async (): Promise<void> => {
+        const retention = resolveRetention();
+        const store = await openHistoryStore({ retention });
+        try {
+            const before = statSync(store.databasePath).size;
+            process.stdout.write(
+                `Deleting tool calls after ${retention.tools}, replies after ${retention.replies} and everything after `
+                    + `${retention.all} days (0 keeps for good). This can take minutes.\n`,
+            );
+            const { removed, finished } = store.prune();
+            if (!finished) {
+                throw new Error("another process is writing to the history archive; try again");
+            }
+            const compacted = store.compact();
+            const after = statSync(store.databasePath).size;
+            process.stdout.write(
+                `Removed ${removed} expired turns and ${compacted.removed} repeated skill texts; `
+                    + `${Math.round(before / 1e6)} MB to ${Math.round(after / 1e6)} MB.\n`
+                    + (compacted.shrunk ? "" : "Another process is reading the file; it shrinks once that one is done.\n"),
+            );
         } finally {
             store.close();
         }

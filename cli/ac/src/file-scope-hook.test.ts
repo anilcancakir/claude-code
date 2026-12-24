@@ -5,8 +5,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 // The hook is a shell script under the plugin, but CI only runs `bun test` here, so this is where its
-// contract is pinned: a subagent is denied outside the wave's files, except the lane orchestrator, which
-// runs the execute phases itself and edits files its wave never declared.
+// contract is pinned: a subagent is denied outside the wave's files, the main thread never is.
 const HOOK = join(
     dirname(fileURLToPath(import.meta.url)),
     "..",
@@ -93,32 +92,11 @@ test("denies a plan-worker editing outside the wave files", () => {
     expect(isDenied(result)).toBe(true);
 });
 
-test("allows the ac:lane orchestrator to edit outside the wave files", () => {
-    const result = runHook(payload({ agent_id: "agent1", agent_type: "ac:lane" }));
-
-    expect(result.exitCode).toBe(0);
-    expect(result.stdout).toBe("");
-});
-
-test("allows the bare lane orchestrator to edit outside the wave files", () => {
-    const result = runHook(payload({ agent_id: "agent1", agent_type: "lane" }));
-
-    expect(result.exitCode).toBe(0);
-    expect(result.stdout).toBe("");
-});
-
 test("allows the main thread, which carries no agent_id", () => {
     const result = runHook(payload());
 
     expect(result.exitCode).toBe(0);
     expect(result.stdout).toBe("");
-});
-
-test("does not exempt a lane-prefixed agent that is not the lane orchestrator", () => {
-    const result = runHook(payload({ agent_id: "agent1", agent_type: "ac:lane-helper" }));
-
-    expect(result.exitCode).toBe(0);
-    expect(isDenied(result)).toBe(true);
 });
 
 const WORKER = { agent_id: "agent1", agent_type: "ac:plan-worker-junior" };

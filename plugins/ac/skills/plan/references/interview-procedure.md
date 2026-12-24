@@ -2,14 +2,12 @@
 
 Read at Stage 3 entry. The skill body carries the bounds that must hold all run; this file carries the walk-down itself, which is needed once per run.
 
-Under `LANE_MODE` no `AskUserQuestion` below is called. Each one becomes a `pending_decisions[]` entry returned in a `DECISIONS` block, written as `<lane_mode>` in the skill body says. Stage 3a and 3b raise an entry only for `Tests?` (no test infrastructure) or for `TDD?` when the lane brief says `tdd: ask` (the `<lane_mode>` "Test mode from the brief" bullet). `QA?` is never asked: the lane records `QA = false`, because `ac:execute --lane` skips the QA pass and an answer would be discarded.
-
 ### 3a. Build the decision tree and surface the synthesis
 
 From the Stage 2 synthesis, extract the open questions. Each question is a node. Edges represent dependencies (answering X opens or closes Y). Group nodes into:
 
 - Sequential nodes: each answer materially affects the next question's framing.
-- Parallel branches: independent decisions that can be batched in one `AskUserQuestion` call (up to 4 questions) or expressed as `multiSelect: true`. Under `LANE_MODE` all independent nodes go in one block with no cap of 4, since the coordinator does the batching into questions.
+- Parallel branches: independent decisions that can be batched in one `AskUserQuestion` call (up to 4 questions) or expressed as `multiSelect: true`.
 
 Write the synthesis to `LOG_PATH` under `## Stage 3a Synthesis`, not to the chat, and ask no question about it. The proceed-or-correct-scope gate that used to sit here was answered "proceed" in 49 of 49 measured plans and nobody ever chose "Wrong scope" or "Investigate more", so the question only cost a turn. The owner still sees the scope and can object where it matters: the Stage 4 `Lock all?` question opens with a one-line scope summary taken from this synthesis, and its `Revise / expand scope` option loops back here.
 
@@ -56,12 +54,7 @@ This routing rule is the difference between a useful interview and spam. Apply i
 
 The answer affects every step's worker briefing in `/ac:execute` (TDD enforcement directive) and the plan's `## Codebase Conventions` section. Branch on `TEST_INFRA_PRESENT` from Stage 2c.1:
 
-- **`TEST_INFRA_PRESENT = true`: no question.** `TDD_MODE = "tdd"`, because 37 of 40 owners asked chose it. Log it to `LOG_PATH` as `TDD: tdd (defaulted, test infrastructure present)`. Three cases take another value without a question: the request itself names a mode ("no tests", "tests after"), which wins; a coordinate lane brief carries `tdd: tdd`, `tests-after` or `none`, which the lane keeps (`<lane_mode>`); and a brief with `tdd: ask` means the owner wants this lane asked, so ask `TDD?` with the options below. The Stage 4 `Lock all?` render shows the value, so the owner can still change it there.
-
-  `TDD?` options, used only for a lane brief with `tdd: ask`:
-  - `Yes, TDD (Recommended)`: `TDD_MODE = "tdd"`. Worker briefings will require "write failing test first, then implementation".
-  - `Yes, tests after implementation`: `TDD_MODE = "tests-after"`. Worker briefings require tests for behavioral changes but allow implementation-first.
-  - `No tests`: `TDD_MODE = "none"`. Worker briefings include no test-writing directive.
+- **`TEST_INFRA_PRESENT = true`: no question.** `TDD_MODE = "tdd"`, because 37 of 40 owners asked chose it. Log it to `LOG_PATH` as `TDD: tdd (defaulted, test infrastructure present)`. A request that itself names a mode ("no tests", "tests after") wins, also without a question. The Stage 4 `Lock all?` render shows the value, so the owner can still change it there.
 
 - **`TEST_INFRA_PRESENT = false`: keep asking.** The setup choice is a real decision and the framework follow-up depends on it, so it is its own call before the 3c walk-down.
   `AskUserQuestion` (header `Tests?`, options:

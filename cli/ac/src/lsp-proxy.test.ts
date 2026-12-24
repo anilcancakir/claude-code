@@ -814,6 +814,7 @@ describe("filterDiagnostics", () => {
         const params = { uri, diagnostics: [
             diagnostic("Cannot find module 'react' or its corresponding type declarations.", 2307),
             diagnostic("Cannot find name 'process'. Do you need to install type definitions for node?", 2591),
+            diagnostic("Cannot find name 'Bun'. Do you need to install type definitions for Bun?", 2868),
             diagnostic("Type 'string' is not assignable to type 'number'.", 2322),
         ] };
 
@@ -995,6 +996,65 @@ describe("filterDiagnostics", () => {
             expect(messages(filterDiagnostics(params, options(4, ["swift"])))).toEqual(["No such module 'Foo'", "Cannot convert value of type 'String' to specified type 'Int'"]);
             installed.clear();
         }
+    });
+
+    test("dart profile drops unresolved-package errors only until pub get has run", () => {
+        const params = { uri: "file:///pkg/test/analytics_test.dart", diagnostics: [
+            diagnostic("Target of URI doesn't exist: 'package:flutter_test/flutter_test.dart'.", "uri_does_not_exist"),
+            diagnostic("Target of URI doesn't exist: 'src/typo.dart'.", "uri_does_not_exist"),
+            diagnostic("The function 'expect' isn't defined.", "undefined_function"),
+            diagnostic("Classes can only extend other classes.", "extends_non_class"),
+            diagnostic("Expected to find ';'.", "expected_token"),
+        ] };
+        // A relative import that cannot be found is a typo with or without the packages.
+        const real = ["Target of URI doesn't exist: 'src/typo.dart'.", "Expected to find ';'."];
+
+        // No pubspec.yaml: a loose file has no packages to miss.
+        expect(filterDiagnostics(params, options(4, ["dart"]))).toBeUndefined();
+
+        installed.add("pubspec.yaml");
+        expect(messages(filterDiagnostics(params, options(4, ["dart"])))).toEqual(real);
+
+        // Every import resolves, so an undefined name is the file's own mistake even before pub get.
+        const local = { uri: params.uri, diagnostics: params.diagnostics.slice(1) };
+        expect(filterDiagnostics(local, options(4, ["dart"]))).toBeUndefined();
+
+        installed.add(".dart_tool/package_config.json");
+        expect(filterDiagnostics(params, options(4, ["dart"]))).toBeUndefined();
+        installed.clear();
+    });
+
+    test("python profile drops a module the interpreter does not hold and keeps every other error", () => {
+        const params = { uri: "file:///repo/tools/lane.py", diagnostics: [
+            diagnostic("Cannot find module `numpy`\n  Looked in these locations:", "missing-import"),
+            diagnostic("Stubs for `yaml` are bundled with Pyrefly but the source files are not installed", "missing-source-for-stubs"),
+            diagnostic("Could not import `lane` from `tools.geometry`", "missing-module-attribute"),
+            diagnostic("Object of class `int` has no attribute `foo`", "missing-attribute"),
+        ] };
+        expect(messages(filterDiagnostics(params, options(4, ["python"])))).toEqual([
+            "Could not import `lane` from `tools.geometry`",
+            "Object of class `int` has no attribute `foo`",
+        ]);
+    });
+
+    test("go profile drops undefined names on a file of a module outside the server's project", () => {
+        const filter = (workspaceProject: string) => filterDiagnostics({ uri: "file:///other/internal/app/server.go", diagnostics: [
+            diagnostic("undefined: getStr", "UndeclaredName"),
+            diagnostic('could not import github.com/google/uuid (cannot find package "github.com/google/uuid" in GOROOT)', "BrokenImport"),
+            diagnostic("b.apply undefined (type *B has no field or method apply)", "MissingFieldOrMethod"),
+            diagnostic('This file is within module "../other", which is not included in your workspace.', "", 2),
+            diagnostic("expected ';', found x", "syntax"),
+        ] }, {
+            ...options(4, ["go"]),
+            projectOf: (): string => "/other",
+            workspaceProject,
+        });
+        installed.add(".git");
+        expect(messages(filter("/repo"))).toEqual(["expected ';', found x"]);
+        expect(filter("/other")).toBeUndefined();
+        installed.add("go.work");
+        expect(filter("/repo")).toBeUndefined();
+        installed.clear();
     });
 
     test("leaves a publish for a URI that is not a local file alone", () => {
@@ -1222,8 +1282,9 @@ describe("proxy process", () => {
     }
 
     /**
-     * `lifecycle` makes the fake server log a `{"started": <pid>}` line when it starts, answer initialize
-     * and shutdown, and exit 0 on exit, as the idle stop and restart need; without it the server answers nothing.
+     * `lifecycle` makes the fake server log a `{"started": <pid>, "cwd": <directory>}` line when it starts,
+     * answer initialize and shutdown, and exit 0 on exit, as the idle stop and restart need; it exits 1 at once
+     * while a `broken` file sits beside the log. Without `lifecycle` the server answers nothing.
      */
     function startProxy(flags: string[], lifecycle: boolean = false): Harness {
         const scratch = realpathSync(mkdtempSync(join(tmpdir(), "ac-lsp-proxy-")));
@@ -1232,7 +1293,8 @@ describe("proxy process", () => {
         const fakeServer = join(scratch, "fake-server.ts");
         Bun.spawnSync(["mkdir", "-p", workspace]);
         const lifecycleLines = lifecycle ? [
-            `appendFileSync(process.argv[2], JSON.stringify({ started: process.pid }) + "\\n");`,
+            `if (existsSync(process.argv[2] + ".broken")) { process.exit(1); }`,
+            `appendFileSync(process.argv[2], JSON.stringify({ started: process.pid, cwd: process.cwd() }) + "\\n");`,
             `const answers = { initialize: { capabilities: {} }, shutdown: null };`,
             `const answer = (message) => {`,
             `    if (message.method === "exit") {`,
@@ -1246,7 +1308,7 @@ describe("proxy process", () => {
             `const answer = () => {};`,
         ];
         writeFileSync(fakeServer, [
-            `import { appendFileSync } from "node:fs";`,
+            `import { appendFileSync, existsSync } from "node:fs";`,
             `import { frameMessage, FrameParser } from ${JSON.stringify(proxyModule)};`,
             ...lifecycleLines,
             `const parser = new FrameParser();`,
@@ -1906,14 +1968,134 @@ describe("proxy process", () => {
         expect(startups(harness.logged())).toBe(1);
     });
 
-    test("--idle still ends the proxy when the server exits on its own", async () => {
+    function serverPid(harness: Harness): number {
+        return harness.logged().filter((message) => message.started !== undefined).at(-1)!.started as number;
+    }
+
+    test("--idle keeps the proxy when the server is killed and restarts it on the next client message", async () => {
+        const harness = startProxy(["--idle", "60000", "--settle", "50"], true);
+        const file = join(harness.workspace, "main.py");
+        const uri = pathToFileURL(file).href;
+        writeFileSync(file, "a\n");
+        initializeSession(harness);
+        harness.send({ method: "textDocument/didOpen", params: { textDocument: {
+            uri,
+            languageId: "python",
+            version: 1,
+            text: "a\n",
+        } } });
+        await harness.waitFor((all) => methods(all).includes("textDocument/didOpen"));
+
+        process.kill(serverPid(harness), "SIGKILL");
+        await Bun.sleep(300);
+        expect(harness.proxy.exitCode).toBeNull();
+        expect(startups(harness.logged())).toBe(1);
+
+        // The replay is the idle restart's, and the gate still releases what the new server publishes.
+        const published = { method: "textDocument/publishDiagnostics", params: { uri, diagnostics: [{ message: "real", severity: 1 }] } };
+        harness.emit(published);
+        const messages = await harness.waitFor((all) => methods(all).includes("test/emit"));
+        const restart = messages.map((message) => message.started !== undefined).lastIndexOf(true);
+        expect(methods(messages.slice(restart + 1))).toEqual([
+            "initialize",
+            "initialized",
+            "textDocument/didOpen",
+            "test/emit",
+        ]);
+        await Bun.sleep(400);
+        expect(harness.toClient().at(-1)).toEqual({ jsonrpc: "2.0", ...published });
+    });
+
+    test("--idle recovers from a server that exits cleanly on its own, which Claude Code would never restart", async () => {
         const harness = startProxy(["--idle", "60000"], true);
         initializeSession(harness);
         await harness.waitFor((all) => methods(all).includes("initialized"));
 
-        const exit = harness.exitCode();
         harness.send({ method: "test/exit", params: {} });
+        await Bun.sleep(300);
+        expect(harness.proxy.exitCode).toBeNull();
+        harness.send({ method: "textDocument/didSave", params: { textDocument: { uri: "file:///nowhere.py" } } });
+        expect(startups(await harness.waitFor((all) => methods(all).includes("textDocument/didSave")))).toBe(2);
+    });
+
+    test("--idle answers the requests a killed server left open with an error", async () => {
+        const harness = startProxy(["--idle", "60000"], true);
+        initializeSession(harness);
+        harness.send({ id: 2, method: "textDocument/hover", params: {
+            textDocument: { uri: "file:///nowhere.py" },
+            position: { line: 0, character: 0 },
+        } });
+        await harness.waitFor((all) => methods(all).includes("textDocument/hover"));
+
+        process.kill(serverPid(harness), "SIGKILL");
+        expect((await untilAnswered(harness, 2))?.error).toMatchObject({ code: -32803 });
+    });
+
+    test("--idle ends the proxy with the server's code once the server keeps dying", async () => {
+        const harness = startProxy(["--idle", "60000"], true);
+        initializeSession(harness);
+        await harness.waitFor((all) => methods(all).includes("initialized"));
+
+        writeFileSync(`${harness.logPath}.broken`, "");
+        process.kill(serverPid(harness), "SIGKILL");
+        await Bun.sleep(300);
+        const exit = harness.exitCode();
+        harness.send({ method: "textDocument/didSave", params: { textDocument: { uri: "file:///nowhere.py" } } });
+        expect(await exit).toBe(1);
+    });
+
+    test("--idle never reports a server that keeps exiting cleanly as a clean end", async () => {
+        const harness = startProxy(["--idle", "60000"], true);
+        initializeSession(harness);
+        const exit = harness.exitCode();
+        for (let run = 1; run <= 4; run++) {
+            await harness.waitFor((all) => startups(all) === run && methods(all).lastIndexOf("initialized") > all.map((message) => message.started !== undefined).lastIndexOf(true));
+            harness.send({ method: "test/exit", params: {} });
+            await Bun.sleep(150);
+            if (run < 4) {
+                harness.send({ method: "textDocument/didSave", params: { textDocument: { uri: "file:///nowhere.py" } } });
+            }
+        }
+        expect(await exit).toBe(1);
+    }, 15_000);
+
+    test("--idle drops a reply to a server that died before it reached one", async () => {
+        const harness = startProxy(["--idle", "60000"], true);
+        initializeSession(harness);
+        harness.emit({ id: 1, method: "workspace/configuration", params: { items: [] } });
+        await harness.waitFor((all) => methods(all).includes("test/emit"));
+        await Bun.sleep(100);
+
+        process.kill(serverPid(harness), "SIGKILL");
+        await Bun.sleep(300);
+        harness.send({ method: "textDocument/didSave", params: { textDocument: { uri: "file:///nowhere.py" } } });
+        harness.send({ id: 1, result: ["late"] });
+        await harness.waitFor((all) => methods(all).includes("textDocument/didSave"));
+        await Bun.sleep(200);
+        expect(harness.logged().filter((message) => "result" in message)).toEqual([]);
+    });
+
+    test("--idle ends the proxy with the server when the client shuts it down", async () => {
+        const harness = startProxy(["--idle", "60000"], true);
+        initializeSession(harness);
+        harness.send({ id: 5, method: "shutdown" });
+        expect(await untilAnswered(harness, 5)).toEqual({ jsonrpc: "2.0", id: 5, result: null });
+
+        const exit = harness.exitCode();
+        harness.send({ method: "exit" });
         expect(await exit).toBe(0);
-        expect(methods(harness.logged())).not.toContain("shutdown");
+        expect(startups(harness.logged())).toBe(1);
+    });
+
+    test("--idle restarts the server in the nearest directory left when the launch directory is deleted", async () => {
+        const harness = startProxy(["--idle", "200"], true);
+        initializeSession(harness);
+        await harness.waitFor((all) => methods(all).includes("exit"));
+
+        // A worktree removed while its session goes on: pyrefly and Dart die at start without a working directory.
+        rmSync(harness.workspace, { recursive: true });
+        harness.send({ method: "textDocument/didSave", params: { textDocument: { uri: "file:///nowhere.py" } } });
+        const messages = await harness.waitFor((all) => methods(all).includes("textDocument/didSave"));
+        expect(messages.filter((message) => message.started !== undefined).at(-1)!.cwd).toBe(join(harness.workspace, ".."));
     });
 });

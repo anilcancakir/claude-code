@@ -118,6 +118,8 @@ function createFakeStore(options: FakeStoreOptions = {}): { store: HistoryStore;
             };
         },
         upsertSession: (): void => undefined,
+        prune: () => ({ removed: 0, finished: true }),
+        compact: () => ({ removed: 0, shrunk: true }),
         lookupSessions: (sessionIds: readonly string[]): Map<string, HistorySessionRecord> => {
             state.lookups.push([...sessionIds]);
             const found = new Map<string, HistorySessionRecord>();
