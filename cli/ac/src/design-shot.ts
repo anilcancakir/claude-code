@@ -50,6 +50,9 @@ const PATH_CHROME = [
     "microsoft-edge",
 ];
 
+/** Stops macOS cloning the Chrome app bundle on each launch; the clone can outlive the browser. */
+export const DISABLE_CODE_SIGN_CLONE = "--disable-features=MacAppCodeSignClone";
+
 /** The env variables `findChrome` reads first, for the "no Chrome" warning. */
 export const CHROME_ENV_VARS: readonly string[] = ENV_CHROME;
 
@@ -246,6 +249,22 @@ export function findChrome(
     return [...fromEnv, ...FIXED_CHROME, ...onPath].find((path) => fileExists(path));
 }
 
+/** The arguments of the headless Chrome that `shootScreens` drives over DevTools, on its own `profile` directory. */
+export function chromeArgs(profile: string): string[] {
+    return [
+        "--headless=new",
+        "--remote-debugging-port=0",
+        `--user-data-dir=${profile}`,
+        "--hide-scrollbars",
+        "--no-first-run",
+        "--no-default-browser-check",
+        "--disable-gpu",
+        // The only `--disable-features` allowed here: Chrome honours only the last one, so add features to its list.
+        DISABLE_CODE_SIGN_CLONE,
+        "about:blank",
+    ];
+}
+
 /**
  * Shoots each target to its PNG with one headless Chrome over the DevTools Protocol, reporting every screen to
  * `onResult`. A screen that fails or passes its timeout is reported and skipped; Chrome failing to start throws.
@@ -257,16 +276,7 @@ export async function shootScreens(
     options: ShootOptions,
 ): Promise<void> {
     const profile = mkdtempSync(join(tmpdir(), "ac-chrome-profile-"));
-    const child = spawn(chrome, [
-        "--headless=new",
-        "--remote-debugging-port=0",
-        `--user-data-dir=${profile}`,
-        "--hide-scrollbars",
-        "--no-first-run",
-        "--no-default-browser-check",
-        "--disable-gpu",
-        "about:blank",
-    ], { stdio: "ignore" });
+    const child = spawn(chrome, chromeArgs(profile), { stdio: "ignore" });
     let spawnError: Error | undefined;
     child.on("error", (error) => {
         spawnError = error;

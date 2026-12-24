@@ -1292,6 +1292,7 @@ test("reap leaves dev servers, workers and an LSP proxy alone", async () => {
         "/usr/bin/flutter run -d chrome",
         "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
         "/opt/flutter/bin/cache/dart-sdk/bin/dart pub get",
+        "/opt/flutter/bin/cache/dart-sdk/bin/dartvm --packages=x /opt/flutter/bin/cache/flutter_tools.snapshot run -d macos",
     ];
     const { deps, kills } = reapDeps(commands.map((command, index) => orphan({
         pid: 100 + index,
@@ -1308,6 +1309,7 @@ test("reap matches every test-runner family", () => {
     const runners = [
         FLUTTER_TESTER,
         "/opt/flutter/bin/cache/dart-sdk/bin/dart --packages=x /opt/flutter/bin/cache/artifacts/flutter_tools.snapshot test --no-color",
+        "/opt/flutter/bin/cache/dart-sdk/bin/dartvm --packages=x /opt/flutter/bin/cache/flutter_tools.snapshot test --no-color",
         "/opt/flutter/bin/cache/dart-sdk/bin/dart test test/a_test.dart",
         "php artisan test --parallel",
         "php vendor/bin/phpunit --filter Foo",

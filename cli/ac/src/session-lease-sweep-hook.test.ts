@@ -7,6 +7,7 @@ import {
     readFileSync,
     rmSync,
     symlinkSync,
+    utimesSync,
     writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -68,6 +69,8 @@ function runHook(stdin: string, env: Record<string, string> = {}): HookResult {
             TMPDIR: scratch,
             // Keeps the sandbox store candidate inside scratch, never this machine's /tmp/claude-<uid>.
             CLAUDE_CODE_TMPDIR: join(scratch, "sandbox"),
+            // Off unless a test asks for it: the temp sweep looks at directories outside scratch by default.
+            AC_TMP_SWEEP: "0",
             ...env,
         },
     });
@@ -285,6 +288,7 @@ test("the hook's awk pre-check matches exactly what TEST_RUNNER_PATTERNS matches
     const commands = [
         "/opt/flutter/bin/cache/artifacts/engine/darwin-x64/flutter_tester --enable-checked-mode",
         "/opt/flutter/bin/cache/dart-sdk/bin/dart --packages=x /opt/flutter/bin/cache/flutter_tools.snapshot test --no-color",
+        "/opt/flutter/bin/cache/dart-sdk/bin/dartvm --packages=x /opt/flutter/bin/cache/flutter_tools.snapshot test --no-color",
         "/opt/flutter/bin/cache/dart-sdk/bin/dart test test/a_test.dart",
         "dart test",
         "php artisan test --parallel",
@@ -305,14 +309,154 @@ test("the hook's awk pre-check matches exactly what TEST_RUNNER_PATTERNS matches
         "/usr/bin/majestic-jester",
         "xdart test",
         "php artisan testing",
+        "/opt/flutter/bin/cache/dart-sdk/bin/dartvm --packages=x /opt/flutter/bin/cache/flutter_tools.snapshot run -d macos",
     ];
     const expected = commands.map((command) => TEST_RUNNER_PATTERNS.some((pattern) => pattern.test(command)));
     const awk = Bun.spawnSync(["awk", `{ print ($0 ~ /${awkRegex}/) ? 1 : 0 }`], { stdin: Buffer.from(`${commands.join("\n")}\n`) });
     const actual = awk.stdout.toString().trim().split("\n").map((line) => line === "1");
 
     expect(actual).toEqual(expected);
-    expect(expected.slice(0, 14).every(Boolean)).toBe(true);
-    expect(expected.slice(14).some(Boolean)).toBe(false);
+    expect(expected.slice(0, 15).every(Boolean)).toBe(true);
+    expect(expected.slice(15).some(Boolean)).toBe(false);
+});
+
+/** fakeProcessPath with no process to reap, plus the real `find` and `touch` the temp sweep check runs. */
+function fakeSweepPath(): { env: Record<string, string>; marker: string; starts: () => number } {
+    const fake = fakeProcessPath([]);
+    for (const tool of ["find", "touch"]) {
+        const path = Bun.which(tool);
+        expect(path).not.toBeNull();
+        symlinkSync(path as string, join(fake.path, tool));
+    }
+
+    return {
+        env: {
+            PATH: fake.path,
+            AC_TMP_SWEEP: "1",
+            AC_TMP_SWEEP_SHARED_DIR: join(scratch, "shared"),
+        },
+        marker: fake.marker,
+        starts: (): number => {
+            if (!existsSync(fake.marker)) {
+                return 0;
+            }
+
+            return readFileSync(fake.marker, "utf8").split("\n").filter((line) => line.endsWith(" tmp sweep --detach"))
+                .length;
+        },
+    };
+}
+
+function runQuietly(stdin: string, env: Record<string, string>): void {
+    expect(runHook(stdin, env)).toMatchObject({
+        exitCode: 0,
+        stdout: "",
+        stderr: "",
+    });
+}
+
+test("Stop starts the temp sweep, then not again until the stamp is 30 minutes old", () => {
+    const sweep = fakeSweepPath();
+    mkdirSync(join(scratch, "flutter_tools.AbC123"));
+
+    runQuietly(STOP, sweep.env);
+    expect(sweep.starts()).toBe(1);
+
+    runQuietly(STOP, sweep.env);
+    expect(sweep.starts()).toBe(1);
+
+    const past = new Date(Date.now() - 31 * 60_000);
+    utimesSync(join(scratch, "ac-tmp-sweep.stamp"), past, past);
+    runQuietly(STOP, sweep.env);
+    expect(sweep.starts()).toBe(2);
+});
+
+test("SessionStart starts the temp sweep on startup only", () => {
+    const sweep = fakeSweepPath();
+    mkdirSync(join(scratch, "flutter_tools.AbC123"));
+
+    runQuietly(sessionStart("resume"), sweep.env);
+    expect(sweep.starts()).toBe(0);
+
+    runQuietly(sessionStart("startup"), sweep.env);
+    expect(sweep.starts()).toBe(1);
+});
+
+test("SessionEnd never starts the temp sweep", () => {
+    const sweep = fakeSweepPath();
+    mkdirSync(join(scratch, "flutter_tools.AbC123"));
+    // A lease file, so the hook gets as far as starting node for its own SessionEnd work.
+    writeFileSync(join(leaseDir, "t1.jsonl"), "", { mode: 0o600 });
+
+    runQuietly(sessionEnd("t1", "other"), sweep.env);
+
+    expect(readFileSync(sweep.marker, "utf8")).toContain("lease sweep --session t1");
+    expect(sweep.starts()).toBe(0);
+});
+
+test("the temp sweep stays off with AC_TMP_SWEEP=0, with no candidate and with a plain file", () => {
+    const sweep = fakeSweepPath();
+    const candidate = join(scratch, "flutter_tools.AbC123");
+
+    const stamp = join(scratch, "ac-tmp-sweep.stamp");
+
+    mkdirSync(candidate);
+    runQuietly(STOP, { ...sweep.env, AC_TMP_SWEEP: "0" });
+    expect(existsSync(stamp)).toBe(false);
+    rmSync(candidate, { recursive: true });
+    runQuietly(STOP, sweep.env);
+    rmSync(stamp);
+    writeFileSync(candidate, "");
+    runQuietly(STOP, sweep.env);
+
+    expect(sweep.starts()).toBe(0);
+});
+
+test("a look that finds nothing counts too, so the temp directory is listed once per 30 minutes", () => {
+    const sweep = fakeSweepPath();
+
+    runQuietly(STOP, sweep.env);
+    mkdirSync(join(scratch, "flutter_tools.AbC123"));
+    runQuietly(STOP, sweep.env);
+    expect(sweep.starts()).toBe(0);
+
+    const past = new Date(Date.now() - 31 * 60_000);
+    utimesSync(join(scratch, "ac-tmp-sweep.stamp"), past, past);
+    runQuietly(STOP, sweep.env);
+    expect(sweep.starts()).toBe(1);
+});
+
+test("an ac-probe directory in any of its three roots starts the temp sweep", () => {
+    const sweep = fakeSweepPath();
+    const roots = [
+        scratch,
+        join(scratch, "shared"),
+        join(scratch, "sandbox", `claude-${process.getuid?.()}`),
+    ];
+
+    for (const [index, root] of roots.entries()) {
+        const candidate = join(root, "ac-probe.AbC123");
+        mkdirSync(candidate, { recursive: true });
+
+        runQuietly(STOP, sweep.env);
+
+        expect(sweep.starts()).toBe(index + 1);
+        rmSync(candidate, { recursive: true });
+        rmSync(join(scratch, "ac-tmp-sweep.stamp"));
+    }
+});
+
+test("the temp sweep works with a space in TMPDIR", () => {
+    const sweep = fakeSweepPath();
+    const spaced = join(scratch, "tmp dir");
+    mkdirSync(join(spaced, "flutter_tools.AbC123"), { recursive: true });
+    const env = { ...sweep.env, TMPDIR: spaced };
+
+    runQuietly(STOP, env);
+    runQuietly(STOP, env);
+
+    expect(sweep.starts()).toBe(1);
+    expect(existsSync(join(spaced, "ac-tmp-sweep.stamp"))).toBe(true);
 });
 
 test("SessionEnd without the session's lease file in either store exits 0 without starting node", () => {

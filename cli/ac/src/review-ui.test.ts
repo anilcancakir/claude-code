@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { findChrome } from "./design-shot.ts";
+import { DISABLE_CODE_SIGN_CLONE, findChrome } from "./design-shot.ts";
 import { upsertDecision } from "./review-hub.ts";
 import { startReviewServer } from "./review-server.ts";
 import type { RunningReviewServer } from "./review-server.ts";
@@ -77,6 +77,7 @@ async function renderedDom(chrome: string, url: string, profile: string): Promis
             chrome,
             "--headless=new",
             "--disable-gpu",
+            DISABLE_CODE_SIGN_CLONE,
             "--no-first-run",
             "--window-size=2400,1400",
             `--user-data-dir=${profile}`,

@@ -272,3 +272,45 @@ test("another tool passes untouched under a live marker", () => {
 
     expectAllow(runTool("Read", { file_path: "/etc/hosts" }));
 });
+
+test("a forced recursive rm of ac's own scratch passes, and only of that", () => {
+    seedAwayRun([]);
+    const probe = "/private/var/folders/x/T/ac-probe.AbC123";
+    const scratch = [
+        `rm -rf ${probe}`,
+        `rm -rf "${probe}" && echo removed`,
+        `rm -r -f -- ${probe} /tmp/ac-probe.XyZ789`,
+        "rm -rf .ac/qa/runs/20261224-101500/tmp",
+        "rm -rf /Users/me/app/.ac/qa/runs/20261224-101500/tmp",
+        `rm -rf ${probe} 2>/dev/null`,
+        `rm -rf ${probe} 2>&1`,
+        `rm -rf ${probe} >/dev/null 2>&1`,
+        `(cd /tmp && rm -rf ${probe})`,
+    ];
+    const other = [
+        `rm -rf ${probe} \`cat list\``,
+        `rm -rf ${probe} $(cat list)`,
+        `rm -rf ${probe} "(old) build"`,
+        `rm -rf ${probe} -build`,
+        `rm -rf ${probe}\\\n -old`,
+        `rm -rf ${probe} > build`,
+        `rm -rf ${probe} >build`,
+        "rm -rf 2>/dev/null",
+        `rm -rf ${probe} build`,
+        `rm -rf -- ${probe} build`,
+        `rm -rf ${probe}/../..`,
+        `rm -rf ${probe}/*`,
+        "rm -rf /tmp/ac-probe.*",
+        "rm -rf /tmp/ac-probe.AbC1234",
+        "rm -rf /tmp/my-ac-probe.AbC123",
+        'rm -rf "$PROBE/ac-probe.AbC123"',
+        "rm -rf .ac/qa/runs/20261224-101500",
+        "rm -rf .ac/qa/runs/../tmp",
+        "rm -rf .ac/qa/runs/20261224-101500/tmp/",
+        "rm -rf tmp",
+        "rm -rf",
+    ];
+
+    expect(scratch.filter((command) => runHook(command).stdout !== "")).toEqual([]);
+    expect(other.filter((command) => runHook(command).stdout === "")).toEqual([]);
+});

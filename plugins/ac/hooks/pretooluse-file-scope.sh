@@ -147,6 +147,13 @@ case "$target_canon" in
     "$ac_canon"/*) exit 0 ;;
 esac
 
+# So is a worker's own probe copy (the ac-probe.XXXXXX rule in its body): it lies outside the
+# project. A tail that does not exist yet stays unresolved, so a `..` in it is not trusted.
+case "$target_canon" in
+    */../*) ;;
+    */ac-probe.??????/*) exit 0 ;;
+esac
+
 # 3b. wave_files is the active waves' declared scope, collected at 2a. An undeclared set
 #     means we cannot confirm the target is out of scope -> allow.
 [ -z "$undeclared" ] || exit 0

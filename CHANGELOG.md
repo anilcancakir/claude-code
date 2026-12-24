@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `ac tmp sweep` deletes the temp directories a killed `flutter` command leaves behind, about 90 MB each. `session-lease-sweep.sh` starts it in the background on startup and at a turn end, about once in 30 minutes. A directory goes only when it is yours, at least 30 minutes old, named by no running process or open file, and no running `flutter` tool could own it; when `ps` or `lsof` fails, nothing goes. `ac tmp sweep --dry-run` prints the verdict and the reason for each directory, and `AC_TMP_SWEEP=0` turns the hook part off.
+
+### Changed
+
+- `ac repo` cleans up after itself. A copy nobody used for 48 hours is deleted on the next call, and after a download the least recently used copies go until the rest fit in 1 GB. A copy used in the last two hours always stays.
+- The main thread, `ac:oracle`, `ac:plan-code-review` and the `junior-high` and `senior` plan workers put a copy of the project they need for a probe into one `ac-probe.XXXXXX` temp directory and delete it when they are done. `ac tmp sweep` removes one that was left behind after 24 hours.
+- Those two workers no longer pipe `flutter test` into `head` or `grep -m1`. The reader closes the pipe early, which kills Flutter before it can delete its temp directory.
+- `/ac:qa` deletes the scratch directory of a run at the end, once everything it started has stopped, and keeps the files the report cites. Saved browser sessions go first, whatever their file name.
+
+### Fixed
+
+- During `/ac:auto` the Bash guard lets an agent delete its own `ac-probe.XXXXXX` directory and the `tmp/` of an `/ac:qa` run. Every other `rm -rf` stays denied. During `/ac:execute` a plan worker may edit files inside its probe copy.
+- `ac lease reap` finds an orphaned `flutter test` on Flutter versions that run it as `dartvm`.
+- Headless Chrome no longer leaves a copy of its app bundle in the macOS temp folder each time `ac design shoot` takes screenshots or `/ac:qa` starts a Tapir web session.
+
 ## [0.58.0] - 2026-12-24
 
 ### Changed

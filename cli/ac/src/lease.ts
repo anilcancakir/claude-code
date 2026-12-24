@@ -175,6 +175,8 @@ const PW_SESSION_PATTERN = /^[A-Za-z0-9._-]{1,64}$/;
 const SESSION_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const PID_PATTERN = /^[1-9][0-9]*$/;
 const STOP_TIMEOUT_MILLIS = 10_000;
+/** `lsof` over one user's processes prints more than spawnSync's 1 MB default, which would fail the capture. */
+const CAPTURE_MAX_BYTES = 64 * 1024 * 1024;
 /**
  * Long enough for a suite someone started on purpose with `nohup` to finish (the leftovers that motivated
  * the reaper were 16 to 21 hours old), short enough that none outlives an afternoon.
@@ -200,7 +202,7 @@ const PS_ROW_PATTERN = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s+(.+)$/;
  */
 export const TEST_RUNNER_PATTERNS: readonly RegExp[] = [
     /^[^ ]*\/flutter_tester( |$)/,
-    /^[^ ]*\/dart(aotruntime)?( +-[^ ]+)* +[^ ]*flutter_tools\.snapshot +test( |$)/,
+    /^[^ ]*\/dart(vm|aotruntime)?( +-[^ ]+)* +[^ ]*flutter_tools\.snapshot +test( |$)/,
     /^([^ ]*\/)?dart +test( |$)/,
     /^([^ ]*\/)?php[^ \/]*( +[^ ]+)* +artisan +test( |$)/,
     /^(([^ ]*\/)?php[^ \/]*( +[^ ]+)* +)?([^ ]*\/)?vendor\/bin\/(phpunit|pest|paratest)( |$)/,
@@ -726,7 +728,7 @@ function assertPrivate(path: string, type: "directory" | "file"): void {
     }
 }
 
-function currentUid(): number {
+export function currentUid(): number {
     if (process.getuid === undefined) {
         throw new LeaseError("leases need a POSIX host with process.getuid");
     }
@@ -744,7 +746,7 @@ function lstatOrUndefined(path: string): ReturnType<typeof lstatSync> | undefine
     }
 }
 
-function isErrno(error: unknown, code: string): boolean {
+export function isErrno(error: unknown, code: string): boolean {
     return error instanceof Error && (error as NodeJS.ErrnoException).code === code;
 }
 
@@ -1055,7 +1057,7 @@ function relaunchArgv(session: string | undefined, input: LeaseSweepInput): stri
 }
 
 /** setsid via `detached`, so the sweep outlives the claude process that ran the SessionEnd hook. */
-function relaunchDetached(argv: string[]): void {
+export function relaunchDetached(argv: string[]): void {
     const script = process.argv[1];
     if (script === undefined) {
         throw new LeaseError("cannot relaunch: the ac entry script path is unknown");
@@ -1092,16 +1094,17 @@ function runArgv(file: string, args: string[]): Promise<RunOutcome> {
     });
 }
 
-function captureArgv(file: string, args: string[]): string | undefined {
+export function captureArgv(file: string, args: string[]): string | undefined {
     const result = spawnSync(file, args, {
         encoding: "utf8",
+        maxBuffer: CAPTURE_MAX_BYTES,
         timeout: STOP_TIMEOUT_MILLIS,
     });
     return result.status === 0 ? result.stdout : undefined;
 }
 
 /** Unparseable rows are dropped: `ps` prints nothing else, so a non-matching line is not a process. */
-function psList(): ProcessEntry[] {
+export function psList(): ProcessEntry[] {
     const text = captureArgv(
         "ps",
         [

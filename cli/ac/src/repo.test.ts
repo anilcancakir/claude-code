@@ -8,6 +8,9 @@ import {
     readdirSync,
     readFileSync,
     rmSync,
+    statSync,
+    symlinkSync,
+    utimesSync,
     writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -236,6 +239,282 @@ describe("ac repo", () => {
         expect(await runRepo("o/r", OPTIONS, deps)).toBe(1);
         expect(err[0]).toStartWith("ac repo: cannot download");
         expect(readdirSync(join(scratch, "tmp", "ac-repos", "o", "r"))).toEqual([]);
+    });
+});
+
+describe("ac repo cache eviction", () => {
+    const NOW = Date.now();
+    const HOUR = 60 * 60_000;
+    const MB = 1024 * 1024;
+    const repoDir = (): string => join(scratch, "tmp", "ac-repos", "o", "r");
+    const entryDir = (digit: string): string => join(repoDir(), digit.repeat(40));
+    const markerOf = (dir: string): string => join(dir, ".ac-complete");
+    const lastUsedHoursAgo = (dir: string): number => (NOW - statSync(markerOf(dir)).mtimeMs) / HOUR;
+
+    function age(path: string, hours: number): void {
+        const seconds = (NOW - hours * HOUR) / 1000;
+        utimesSync(path, seconds, seconds);
+    }
+
+    /** A finished cache entry last used `hours` ago. */
+    function seed(dir: string, hours: number): string {
+        mkdirSync(dir, { recursive: true });
+        writeFileSync(join(dir, "old.txt"), "old");
+        writeFileSync(markerOf(dir), "");
+        age(markerOf(dir), hours);
+
+        return dir;
+    }
+
+    /** `recorder` with a fixed clock, no live pid, and entry sizes by SHA digit in MB (1 when unlisted). */
+    function evictor(sizesMb: Record<string, number> = {}): Recorder & { readonly measured: string[] } {
+        const run = recorder((_args, dir) => {
+            writeFileSync(join(dir, "new.txt"), "new");
+
+            return Promise.resolve({ code: 0, stdout: "", stderr: "" });
+        });
+        const measured: string[] = [];
+        run.deps.now = () => NOW;
+        run.deps.isAlive = () => false;
+        run.deps.fs.size = (path) => {
+            const digit = path.slice(-1);
+            measured.push(digit);
+
+            return (sizesMb[digit] ?? 1) * MB;
+        };
+
+        return { ...run, measured };
+    }
+
+    const downloads = (run: Recorder): number => run.calls.filter((call) => call.includes(".size")).length;
+
+    test("a hit refreshes the marker and measures no sizes", async () => {
+        seed(cacheDir(), 47);
+        const run = evictor();
+
+        expect(await runRepo("o/r", OPTIONS, run.deps)).toBe(0);
+        expect(lastUsedHoursAgo(cacheDir())).toBeCloseTo(0);
+        expect(downloads(run)).toBe(0);
+        expect(run.measured).toEqual([]);
+        expect(run.err).toEqual([]);
+    });
+
+    test("a hit and a download both remove an entry unused for 49 hours and keep one unused for 47", async () => {
+        for (const cached of [true, false]) {
+            rmSync(cacheDir(), { recursive: true, force: true });
+            if (cached) {
+                seed(cacheDir(), 1);
+            }
+            seed(entryDir("1"), 49);
+            seed(entryDir("2"), 47);
+            const otherRepo = seed(join(scratch, "tmp", "ac-repos", "x", "y", "3".repeat(40)), 49);
+            const run = evictor();
+
+            expect(await runRepo("o/r", OPTIONS, run.deps)).toBe(0);
+            expect(downloads(run)).toBe(cached ? 0 : 1);
+            expect(readdirSync(repoDir()).sort()).toEqual(["2".repeat(40), SHA]);
+            expect(existsSync(otherRepo)).toBe(false);
+        }
+    });
+
+    test("over 1 GB the least recently used entries go first, until the cache is under the limit", async () => {
+        seed(entryDir("1"), 5);
+        seed(entryDir("2"), 20);
+        seed(entryDir("3"), 10);
+        const run = evictor({ 1: 400, 2: 400, 3: 400, b: 400 });
+
+        expect(await runRepo("o/r", OPTIONS, run.deps)).toBe(0);
+        expect(readdirSync(repoDir()).sort()).toEqual(["1".repeat(40), SHA]);
+    });
+
+    test("exactly 1 GB evicts nothing", async () => {
+        seed(entryDir("1"), 5);
+        const run = evictor({ 1: 512, b: 512 });
+
+        expect(await runRepo("o/r", OPTIONS, run.deps)).toBe(0);
+        expect(existsSync(entryDir("1"))).toBe(true);
+    });
+
+    test("an entry used an hour ago survives while the cache stays over 1 GB", async () => {
+        seed(entryDir("1"), 1);
+        seed(entryDir("2"), 3);
+        const run = evictor({ 1: 2000, 2: 10 });
+
+        expect(await runRepo("o/r", OPTIONS, run.deps)).toBe(0);
+        expect(readdirSync(repoDir()).sort()).toEqual(["1".repeat(40), SHA]);
+    });
+
+    test("the returned entry survives when it alone is over the limit", async () => {
+        const run = evictor({ b: 5000 });
+
+        expect(await runRepo("o/r", OPTIONS, run.deps)).toBe(0);
+        expect(readdirSync(cacheDir()).sort()).toEqual([".ac-complete", "new.txt"]);
+    });
+
+    test("a dead pid's partial directories go and a live pid's stays", async () => {
+        seed(cacheDir(), 1);
+        const live = `${entryDir("1")}.partial-111`;
+        const dead = `${entryDir("1")}.partial-222`;
+        const deadStale = `${entryDir("1")}.partial-222-stale`;
+        for (const dir of [live, dead, deadStale]) {
+            mkdirSync(dir);
+        }
+        const run = evictor();
+        run.deps.isAlive = (pid) => pid === 111;
+
+        expect(await runRepo("o/r", OPTIONS, run.deps)).toBe(0);
+        expect([live, dead, deadStale].map((dir) => existsSync(dir))).toEqual([true, false, false]);
+    });
+
+    test("a directory that lost its marker is replaced by the download", async () => {
+        mkdirSync(cacheDir(), { recursive: true });
+        writeFileSync(join(cacheDir(), "old.txt"), "old");
+        const run = evictor();
+
+        expect(await runRepo("o/r", OPTIONS, run.deps)).toBe(0);
+        expect(run.out).toEqual([`REPO ${cacheDir()} sha=${SHA}`]);
+        expect(readdirSync(cacheDir()).sort()).toEqual([".ac-complete", "new.txt"]);
+        expect(readdirSync(repoDir())).toEqual([SHA]);
+    });
+
+    test("an entry another process finishes while its marker-less predecessor is cleared is kept", async () => {
+        mkdirSync(cacheDir(), { recursive: true });
+        const run = evictor();
+        const { rename } = run.deps.fs;
+        run.deps.fs.rename = (from, to) => {
+            if (from === cacheDir()) {
+                seed(cacheDir(), 0);
+            }
+            rename(from, to);
+        };
+
+        expect(await runRepo("o/r", OPTIONS, run.deps)).toBe(0);
+        expect(readdirSync(cacheDir()).sort()).toEqual([".ac-complete", "old.txt"]);
+        expect(readdirSync(repoDir())).toEqual([SHA]);
+    });
+
+    test("an entry evicted between the check and the touch is downloaded again", async () => {
+        seed(cacheDir(), 1);
+        const run = evictor();
+        const { touch } = run.deps.fs;
+        let evicted = false;
+        run.deps.fs.touch = (path, time) => {
+            if (!evicted) {
+                evicted = true;
+                rmSync(cacheDir(), { recursive: true });
+            }
+            touch(path, time);
+        };
+
+        expect(await runRepo("o/r", OPTIONS, run.deps)).toBe(0);
+        expect(downloads(run)).toBe(1);
+        expect(run.out).toEqual([`REPO ${cacheDir()} sha=${SHA}`]);
+        expect(existsSync(join(cacheDir(), "new.txt"))).toBe(true);
+    });
+
+    test("an entry that vanishes after the download prints no REPO line", async () => {
+        const run = evictor();
+        run.deps.fs.touch = () => {
+            rmSync(cacheDir(), { recursive: true, force: true });
+            throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
+        };
+
+        expect(await runRepo("o/r", OPTIONS, run.deps)).toBe(1);
+        expect(run.out).toEqual([]);
+        expect(run.err).toHaveLength(1);
+    });
+
+    test("an entry another process hits while it is being evicted is put back", async () => {
+        seed(cacheDir(), 1);
+        seed(entryDir("1"), 49);
+        const run = evictor();
+        const { rename } = run.deps.fs;
+        run.deps.fs.rename = (from, to) => {
+            if (from === entryDir("1")) {
+                age(markerOf(from), 0);
+            }
+            rename(from, to);
+        };
+
+        expect(await runRepo("o/r", OPTIONS, run.deps)).toBe(0);
+        expect(readdirSync(entryDir("1")).sort()).toEqual([".ac-complete", "old.txt"]);
+        expect(readdirSync(repoDir()).sort()).toEqual(["1".repeat(40), SHA]);
+        expect(run.err).toEqual([]);
+    });
+
+    test("an interrupted eviction leaves only a partial directory behind", async () => {
+        seed(cacheDir(), 1);
+        seed(entryDir("1"), 49);
+        const run = evictor();
+        const { remove } = run.deps.fs;
+        run.deps.fs.remove = (path) => {
+            if (existsSync(path)) {
+                throw new Error("interrupted");
+            }
+            remove(path);
+        };
+
+        expect(await runRepo("o/r", OPTIONS, run.deps)).toBe(0);
+        expect(readdirSync(repoDir()).sort()).toEqual([`${"1".repeat(40)}.partial-4242`, SHA]);
+    });
+
+    test("failing evictions keep the REPO line and exit 0, with one stderr line and the rest evicted", async () => {
+        seed(cacheDir(), 1);
+        for (const digit of ["1", "2", "3"]) {
+            seed(entryDir(digit), 49);
+        }
+        const run = evictor();
+        const { rename } = run.deps.fs;
+        run.deps.fs.rename = (from, to) => {
+            if (from !== entryDir("3")) {
+                throw new Error("EACCES: permission denied");
+            }
+            rename(from, to);
+        };
+
+        expect(await runRepo("o/r", OPTIONS, run.deps)).toBe(0);
+        expect(run.out).toEqual([`REPO ${cacheDir()} sha=${SHA}`]);
+        expect(run.err).toEqual(["ac repo: cache upkeep failed: EACCES: permission denied (and 1 more)"]);
+        expect(existsSync(entryDir("3"))).toBe(false);
+    });
+
+    // The macOS temp cleaner deletes single files after three unused days; a fresh marker must not outlive them.
+    test("a hit on content not refreshed for a day refreshes every file, a later hit does not", async () => {
+        seed(cacheDir(), 1);
+        mkdirSync(join(cacheDir(), "src"));
+        const nested = join(cacheDir(), "src", "a.ts");
+        writeFileSync(nested, "a");
+        age(nested, 30);
+        age(cacheDir(), 30);
+        const run = evictor();
+
+        expect(await runRepo("o/r", OPTIONS, run.deps)).toBe(0);
+        expect(statSync(nested).mtimeMs / HOUR).toBeCloseTo(NOW / HOUR);
+
+        age(nested, 5);
+        expect(await runRepo("o/r", OPTIONS, run.deps)).toBe(0);
+        expect(statSync(nested).mtimeMs / HOUR).toBeCloseTo((NOW - 5 * HOUR) / HOUR);
+    });
+
+    test("a requested entry unused for 49 hours is downloaded again instead of trusted", async () => {
+        seed(cacheDir(), 49);
+        const run = evictor();
+
+        expect(await runRepo("o/r", OPTIONS, run.deps)).toBe(0);
+        expect(downloads(run)).toBe(1);
+        expect(readdirSync(cacheDir()).sort()).toEqual([".ac-complete", "new.txt"]);
+        expect(readdirSync(repoDir())).toEqual([SHA]);
+    });
+
+    test("the default size reader adds up nested files and follows no symlink", () => {
+        const dir = seed(entryDir("1"), 0);
+        symlinkSync("..", join(dir, "loop"));
+        mkdirSync(join(dir, "src"));
+        writeFileSync(join(dir, "src", "big.bin"), Buffer.alloc(3 * MB, 1));
+
+        const size = defaultRepoDeps().fs.size(dir);
+        expect(size).toBeGreaterThanOrEqual(3 * MB);
+        expect(size).toBeLessThan(4 * MB);
     });
 });
 

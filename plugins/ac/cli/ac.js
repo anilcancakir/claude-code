@@ -26225,7 +26225,7 @@ __export(exports_esm2, {
 });
 
 // src/index.ts
-import { statSync as statSync15 } from "node:fs";
+import { statSync as statSync16 } from "node:fs";
 import { execFileSync as execFileSync2 } from "node:child_process";
 import { resolve as resolve12 } from "node:path";
 
@@ -50044,6 +50044,7 @@ var PW_SESSION_PATTERN = /^[A-Za-z0-9._-]{1,64}$/;
 var SESSION_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 var PID_PATTERN = /^[1-9][0-9]*$/;
 var STOP_TIMEOUT_MILLIS = 1e4;
+var CAPTURE_MAX_BYTES = 64 * 1024 * 1024;
 var REAP_DEFAULT_MIN_AGE_SECONDS = 1800;
 var REAP_GRACE_MILLIS = 5000;
 var SECONDS_PATTERN = /^[0-9]+$/;
@@ -50051,7 +50052,7 @@ var ETIME_PATTERN = /^(?:(?:(\d+)-)?(\d+):)?(\d+):(\d+)$/;
 var PS_ROW_PATTERN = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s+(.+)$/;
 var TEST_RUNNER_PATTERNS = [
   /^[^ ]*\/flutter_tester( |$)/,
-  /^[^ ]*\/dart(aotruntime)?( +-[^ ]+)* +[^ ]*flutter_tools\.snapshot +test( |$)/,
+  /^[^ ]*\/dart(vm|aotruntime)?( +-[^ ]+)* +[^ ]*flutter_tools\.snapshot +test( |$)/,
   /^([^ ]*\/)?dart +test( |$)/,
   /^([^ ]*\/)?php[^ \/]*( +[^ ]+)* +artisan +test( |$)/,
   /^(([^ ]*\/)?php[^ \/]*( +[^ ]+)* +)?([^ ]*\/)?vendor\/bin\/(phpunit|pest|paratest)( |$)/,
@@ -50728,6 +50729,7 @@ function runArgv(file, args) {
 function captureArgv(file, args) {
   const result = spawnSync(file, args, {
     encoding: "utf8",
+    maxBuffer: CAPTURE_MAX_BYTES,
     timeout: STOP_TIMEOUT_MILLIS
   });
   return result.status === 0 ? result.stdout : undefined;
@@ -52299,6 +52301,7 @@ var PATH_CHROME = [
   "chromium",
   "microsoft-edge"
 ];
+var DISABLE_CODE_SIGN_CLONE = "--disable-features=MacAppCodeSignClone";
 var CHROME_ENV_VARS = ENV_CHROME;
 var CRC_TABLE = Uint32Array.from({ length: 256 }, (_unused, index) => {
   let crc = index;
@@ -52429,9 +52432,8 @@ function findChrome(env, fileExists) {
   const onPath = PATH_CHROME.flatMap((name) => dirs.map((dir) => join15(dir, name)));
   return [...fromEnv, ...FIXED_CHROME, ...onPath].find((path) => fileExists(path));
 }
-async function shootScreens(chrome, targets, options) {
-  const profile = mkdtempSync(join15(tmpdir4(), "ac-chrome-profile-"));
-  const child = spawn2(chrome, [
+function chromeArgs(profile) {
+  return [
     "--headless=new",
     "--remote-debugging-port=0",
     `--user-data-dir=${profile}`,
@@ -52439,8 +52441,13 @@ async function shootScreens(chrome, targets, options) {
     "--no-first-run",
     "--no-default-browser-check",
     "--disable-gpu",
+    DISABLE_CODE_SIGN_CLONE,
     "about:blank"
-  ], { stdio: "ignore" });
+  ];
+}
+async function shootScreens(chrome, targets, options) {
+  const profile = mkdtempSync(join15(tmpdir4(), "ac-chrome-profile-"));
+  const child = spawn2(chrome, chromeArgs(profile), { stdio: "ignore" });
   let spawnError;
   child.on("error", (error) => {
     spawnError = error;
@@ -54766,9 +54773,21 @@ function ghFailed(deps, command, result) {
 
 // src/repo.ts
 import { spawn as spawn4 } from "node:child_process";
-import { existsSync as existsSync11, mkdirSync as mkdirSync10, renameSync as renameSync5, rmSync as rmSync4, writeFileSync as writeFileSync7 } from "node:fs";
+import {
+  existsSync as existsSync11,
+  lstatSync as lstatSync3,
+  lutimesSync,
+  mkdirSync as mkdirSync10,
+  readdirSync as readdirSync9,
+  renameSync as renameSync5,
+  rmSync as rmSync4,
+  statSync as statSync14,
+  utimesSync,
+  writeFileSync as writeFileSync7
+} from "node:fs";
 import { tmpdir as tmpdir5 } from "node:os";
-import { dirname as dirname9, join as join24, resolve as resolve10 } from "node:path";
+import { basename as basename13, dirname as dirname9, join as join24, resolve as resolve10 } from "node:path";
+init_review_store();
 var DEFAULT_MAX_MB = 200;
 var SPEC_PATTERN = /^([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)(?:@(\S+))?$/;
 var SHA_PATTERN = /^[0-9a-f]{40}$/;
@@ -54776,6 +54795,12 @@ var COMPLETE_MARKER = ".ac-complete";
 var GH_TIMEOUT_MILLIS2 = 60000;
 var DOWNLOAD_TIMEOUT_MILLIS = 10 * 60000;
 var STDERR_TAIL_CHARS = 400;
+var PARTIAL_PATTERN = /^[0-9a-f]{40}\.partial-(\d+)(?:-stale)?$/;
+var HOUR_MILLIS = 60 * 60000;
+var MAX_UNUSED_MILLIS = 48 * HOUR_MILLIS;
+var IN_USE_MILLIS = 2 * HOUR_MILLIS;
+var MAX_CACHE_BYTES = 1024 ** 3;
+var REFRESH_FILES_MILLIS = 24 * HOUR_MILLIS;
 function defaultRepoDeps() {
   return {
     gh: (args) => runGh(args, GH_TIMEOUT_MILLIS2),
@@ -54789,10 +54814,23 @@ function defaultRepoDeps() {
       rename: renameSync5,
       remove: (path) => {
         rmSync4(path, { recursive: true, force: true });
-      }
+      },
+      listDirs: (path) => readdirSync9(path, { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => entry.name),
+      modifiedAt: (path) => statSync14(path).mtimeMs,
+      touch: (path, time) => {
+        utimesSync(path, time / 1000, time / 1000);
+      },
+      touchTree: (path, time) => {
+        for (const child of [...pathsBelow(path), path]) {
+          lutimesSync(child, time / 1000, time / 1000);
+        }
+      },
+      size: (path) => pathsBelow(path).reduce((total, child) => total + lstatSync3(child).blocks * 512, 0)
     },
     tmpRoot: tmpdir5(),
     pid: process.pid,
+    now: Date.now,
+    isAlive,
     write: (line) => {
       process.stdout.write(`${line}
 `);
@@ -54831,9 +54869,16 @@ async function runRepo(spec, options, deps) {
     return fail2(deps, `cannot resolve ${slug}@${ref}: gh returned "${tail(sha)}" instead of a SHA`, 1);
   }
   const cacheDir = resolve10(deps.tmpRoot, "ac-repos", owner, repo, sha);
-  if (deps.fs.exists(join24(cacheDir, COMPLETE_MARKER))) {
+  const problems = [];
+  const ready = (afterDownload) => {
     deps.write(`REPO ${cacheDir} sha=${sha}`);
+    attempt(problems, () => evictOldEntries(deps, cacheDir, afterDownload, problems));
+    reportProblems(deps, problems);
     return 0;
+  };
+  const lastUsed = markerTime(deps, cacheDir);
+  if (lastUsed !== undefined && !isExpired2(deps, lastUsed) && claim(deps, cacheDir, problems)) {
+    return ready(false);
   }
   const sized = await deps.gh(["api", `repos/${slug}`, "--jq", ".size"]);
   if (sized.code !== 0) {
@@ -54856,6 +54901,10 @@ async function runRepo(spec, options, deps) {
     }
     deps.fs.writeFile(join24(partialDir, COMPLETE_MARKER), "");
     deps.fs.mkdir(dirname9(cacheDir));
+    const predecessorUsed = markerTime(deps, cacheDir);
+    if (predecessorUsed === undefined || isExpired2(deps, predecessorUsed)) {
+      attempt(problems, () => evict(deps, cacheDir, predecessorUsed, `${partialDir}-stale`));
+    }
     try {
       deps.fs.rename(partialDir, cacheDir);
     } catch (error) {
@@ -54866,8 +54915,138 @@ async function runRepo(spec, options, deps) {
   } finally {
     deps.fs.remove(partialDir);
   }
-  deps.write(`REPO ${cacheDir} sha=${sha}`);
-  return 0;
+  if (!claim(deps, cacheDir, problems)) {
+    return fail2(deps, `${cacheDir} was removed by another process; run the command again`, 1);
+  }
+  return ready(true);
+}
+function claim(deps, dir, problems) {
+  const now = deps.now();
+  try {
+    if (now - deps.fs.modifiedAt(dir) > REFRESH_FILES_MILLIS) {
+      deps.fs.touchTree(dir, now);
+    }
+    deps.fs.touch(join24(dir, COMPLETE_MARKER), now);
+  } catch (error) {
+    if (isErrno2(error, "ENOENT")) {
+      return false;
+    }
+    problems.push(messageOf(error));
+  }
+  return deps.fs.exists(join24(dir, COMPLETE_MARKER));
+}
+function evictOldEntries(deps, keep, afterDownload, problems) {
+  const entries = [];
+  for (const dir of cacheDirs(deps)) {
+    attempt(problems, () => {
+      const partialPid = PARTIAL_PATTERN.exec(basename13(dir))?.[1];
+      if (partialPid !== undefined) {
+        if (!deps.isAlive(Number(partialPid))) {
+          deps.fs.remove(dir);
+        }
+        return;
+      }
+      const lastUsed = SHA_PATTERN.test(basename13(dir)) ? markerTime(deps, dir) : undefined;
+      if (lastUsed === undefined) {
+        return;
+      }
+      if (dir === keep || !isExpired2(deps, lastUsed) || !evict(deps, dir, lastUsed)) {
+        entries.push({ dir, lastUsed });
+      }
+    });
+  }
+  if (!afterDownload) {
+    return;
+  }
+  const sized = entries.map((entry) => ({ ...entry, bytes: ifPresent(() => deps.fs.size(entry.dir)) ?? 0 }));
+  let total = sized.reduce((sum, entry) => sum + entry.bytes, 0);
+  for (const { dir, lastUsed, bytes } of sized.sort((a, b) => a.lastUsed - b.lastUsed)) {
+    if (total <= MAX_CACHE_BYTES || deps.now() - lastUsed <= IN_USE_MILLIS) {
+      return;
+    }
+    if (dir === keep) {
+      continue;
+    }
+    attempt(problems, () => {
+      if (evict(deps, dir, lastUsed)) {
+        total -= bytes;
+      }
+    });
+  }
+}
+function evict(deps, dir, lastUsed, doomed = `${dir}.partial-${deps.pid}`) {
+  const usedSince = (path) => {
+    const used = markerTime(deps, path);
+    return used !== undefined && used !== lastUsed;
+  };
+  deps.fs.remove(doomed);
+  if (usedSince(dir)) {
+    return false;
+  }
+  try {
+    deps.fs.rename(dir, doomed);
+  } catch (error) {
+    if (isErrno2(error, "ENOENT")) {
+      return true;
+    }
+    throw error;
+  }
+  if (usedSince(doomed)) {
+    try {
+      deps.fs.rename(doomed, dir);
+      return false;
+    } catch (error) {
+      if (!deps.fs.exists(join24(dir, COMPLETE_MARKER))) {
+        throw error;
+      }
+    }
+  }
+  deps.fs.remove(doomed);
+  return true;
+}
+function cacheDirs(deps) {
+  const below = (dir) => (ifPresent(() => deps.fs.listDirs(dir)) ?? []).map((name) => join24(dir, name));
+  return below(resolve10(deps.tmpRoot, "ac-repos")).flatMap(below).flatMap(below);
+}
+function markerTime(deps, dir) {
+  return ifPresent(() => deps.fs.modifiedAt(join24(dir, COMPLETE_MARKER)));
+}
+function isExpired2(deps, lastUsed) {
+  return deps.now() - lastUsed > MAX_UNUSED_MILLIS;
+}
+function ifPresent(read) {
+  try {
+    return read();
+  } catch (error) {
+    if (isErrno2(error, "ENOENT")) {
+      return;
+    }
+    throw error;
+  }
+}
+function attempt(problems, work) {
+  try {
+    work();
+  } catch (error) {
+    problems.push(messageOf(error));
+  }
+}
+function reportProblems(deps, problems) {
+  const [first, ...others] = problems;
+  if (first === undefined) {
+    return;
+  }
+  const more = others.length > 0 ? ` (and ${others.length} more)` : "";
+  deps.writeError(`ac repo: cache upkeep failed: ${first}${more}`);
+}
+function messageOf(error) {
+  return error instanceof Error ? error.message : String(error);
+}
+function pathsBelow(dir) {
+  return readdirSync9(dir, { withFileTypes: true }).flatMap((entry) => {
+    const path = join24(dir, entry.name);
+    return entry.isDirectory() ? [...pathsBelow(path), path] : [path];
+  });
 }
 function fail2(deps, reason, code) {
   deps.writeError(`ac repo: ${reason}`);
@@ -54920,7 +55099,7 @@ function extractTarball(ghArgs, dir) {
 }
 
 // src/replace.ts
-import { accessSync, constants as constants6, readFileSync as readFileSync16, statSync as statSync14, writeFileSync as writeFileSync8 } from "node:fs";
+import { accessSync, constants as constants6, readFileSync as readFileSync16, statSync as statSync15, writeFileSync as writeFileSync8 } from "node:fs";
 import { resolve as resolve11 } from "node:path";
 var HEADER_PREFIX = "=== ";
 var FENCE_PREFIX = "```";
@@ -55099,7 +55278,7 @@ function loadFiles(blocks, cwd) {
     if (loaded !== undefined) {
       return { block, file: loaded };
     }
-    if (!statSync14(absolute, { throwIfNoEntry: false })?.isFile()) {
+    if (!statSync15(absolute, { throwIfNoEntry: false })?.isFile()) {
       throw new InputError(`${block.path}: no such file; to create one use the Write tool`);
     }
     if (!isWritable(absolute)) {
@@ -55230,6 +55409,172 @@ async function readStdin() {
     chunks.push(chunk);
   }
   return Buffer.concat(chunks).toString("utf8");
+}
+
+// src/tmp-sweep.ts
+import { lstatSync as lstatSync4, readdirSync as readdirSync10, realpathSync as realpathSync6, rmSync as rmSync5 } from "node:fs";
+import { tmpdir as tmpdir6 } from "node:os";
+import { join as join25 } from "node:path";
+var MINUTE_MILLIS = 60000;
+var FLUTTER_NAME = /^flutter_tools\.[A-Za-z0-9]{6}$/;
+var FLUTTER_MIN_AGE_MILLIS = 30 * MINUTE_MILLIS;
+var PROBE_NAME = /^ac-probe\.[A-Za-z0-9]{6}$/;
+var PROBE_MIN_AGE_MILLIS = 24 * 60 * MINUTE_MILLIS;
+var FLUTTER_TOOL = /flutter_tools\.(snapshot|dart)\b/;
+var FLUTTER_NAME_IN_COMMAND = /flutter_tools\.[A-Za-z0-9]{6}(?![A-Za-z0-9])/;
+var START_TOLERANCE_MILLIS = 2000;
+function defaultTmpSweepDeps() {
+  const uid = currentUid();
+  return {
+    flutterRoots: [tmpdir6()],
+    probeRoots: [
+      tmpdir6(),
+      "/tmp",
+      join25(process.env.CLAUDE_CODE_TMPDIR || "/tmp", `claude-${uid}`)
+    ],
+    uid,
+    now: () => new Date,
+    listProcesses: psList,
+    listOpenFiles: () => lsofNames(uid),
+    spawnDetached: relaunchDetached
+  };
+}
+function sweepTempDirs(input, deps) {
+  if (input.detach === true) {
+    deps.spawnDetached([
+      "tmp",
+      "sweep",
+      ...input.dryRun === true ? ["--dry-run"] : []
+    ]);
+    return {
+      outcomes: [],
+      detached: true
+    };
+  }
+  const now = deps.now().getTime();
+  const candidates = [
+    ...findCandidates(deps.flutterRoots, FLUTTER_NAME, FLUTTER_MIN_AGE_MILLIS, now, deps.uid),
+    ...findCandidates(deps.probeRoots, PROBE_NAME, PROBE_MIN_AGE_MILLIS, now, deps.uid)
+  ];
+  const undecided = candidates.some((candidate) => candidate.keepReason === undefined);
+  const processes = undecided ? deps.listProcesses() : [];
+  const openFiles = undecided ? deps.listOpenFiles() : [];
+  const outcomes = candidates.map((candidate) => {
+    const keepReason = candidate.keepReason ?? usedBy(candidate, processes, openFiles, now);
+    if (keepReason !== undefined) {
+      return {
+        path: candidate.path,
+        status: "kept",
+        reason: keepReason
+      };
+    }
+    const unused = `${formatAge(candidate.ageMillis)} old, no live process uses it`;
+    if (input.dryRun === true) {
+      return {
+        path: candidate.path,
+        status: "would remove",
+        reason: unused
+      };
+    }
+    const error = removeDirectory(candidate.path);
+    return {
+      path: candidate.path,
+      status: error === undefined ? "removed" : "failed",
+      reason: error ?? unused
+    };
+  });
+  return {
+    outcomes,
+    detached: false
+  };
+}
+function findCandidates(roots, pattern, minAgeMillis, now, uid) {
+  const realRoots = new Set(roots.flatMap((root) => ifExists(() => realpathSync6(root)) ?? []));
+  const candidates = [];
+  for (const root of realRoots) {
+    for (const name of readdirSync10(root).filter((entry) => pattern.test(entry)).sort()) {
+      const path = join25(root, name);
+      const stats = ifExists(() => lstatSync4(path));
+      if (stats === undefined) {
+        continue;
+      }
+      const newestMillis = Math.max(stats.birthtimeMs, stats.mtimeMs);
+      const ageMillis = now - newestMillis;
+      candidates.push({
+        name,
+        path,
+        flutter: pattern === FLUTTER_NAME,
+        ageMillis,
+        birthMillis: stats.birthtimeMs > 0 ? stats.birthtimeMs : newestMillis,
+        keepReason: !stats.isDirectory() ? "not a real directory" : stats.uid !== uid ? `owned by uid ${stats.uid}` : ageMillis < minAgeMillis ? `${formatAge(ageMillis)} old, minimum ${formatAge(minAgeMillis)}` : undefined
+      });
+    }
+  }
+  return candidates;
+}
+function usedBy(candidate, processes, openFiles, now) {
+  const naming = processes.find((entry) => entry.command.includes(candidate.name));
+  if (naming !== undefined) {
+    return `named in the command line of pid ${naming.pid}`;
+  }
+  const openFile = openFiles.find((file) => file.includes(candidate.name));
+  if (openFile !== undefined) {
+    return `a process has ${openFile} open`;
+  }
+  const owner = candidate.flutter ? processes.find((entry) => FLUTTER_TOOL.test(entry.command) && now - entry.elapsedSeconds * 1000 <= candidate.birthMillis + START_TOLERANCE_MILLIS && !namesFlutterDirectory(entry, processes)) : undefined;
+  return owner === undefined ? undefined : `may belong to Flutter tool pid ${owner.pid}, which is older and names no directory of its own`;
+}
+function namesFlutterDirectory(tool, processes) {
+  const family = new Set([tool]);
+  for (const member of family) {
+    if (FLUTTER_NAME_IN_COMMAND.test(member.command)) {
+      return true;
+    }
+    processes.filter((entry) => entry.ppid === member.pid && !FLUTTER_TOOL.test(entry.command)).forEach((child) => family.add(child));
+  }
+  return false;
+}
+function removeDirectory(path) {
+  try {
+    rmSync5(path, {
+      force: true,
+      recursive: true
+    });
+    return;
+  } catch (error) {
+    if (error instanceof Error && typeof error.code === "string") {
+      return error.message;
+    }
+    throw error;
+  }
+}
+function lsofNames(uid) {
+  const text = captureArgv("lsof", [
+    "-nP",
+    "-w",
+    "-u",
+    String(uid),
+    "-Fn"
+  ]);
+  if (text === undefined) {
+    throw new LeaseError("cannot list open files: lsof failed");
+  }
+  return text.split(`
+`).filter((line) => line.startsWith("n")).map((line) => line.slice(1));
+}
+function ifExists(read) {
+  try {
+    return read();
+  } catch (error) {
+    if (isErrno(error, "ENOENT")) {
+      return;
+    }
+    throw error;
+  }
+}
+function formatAge(millis) {
+  const minutes = Math.floor(millis / MINUTE_MILLIS);
+  return minutes < 120 ? `${minutes} min` : `${Math.floor(minutes / 60)} h`;
 }
 
 // src/index.ts
@@ -55386,6 +55731,23 @@ lease.command("reap").description("Stop test runners (flutter_tester, flutter te
     process.exitCode = 1;
   }
 });
+var tmp = program2.command("tmp").description("Clean up temp directories that killed or crashed commands left behind.");
+tmp.command("sweep").description("Remove your flutter_tools.XXXXXX directories (30 minutes and older) and ac-probe.XXXXXX directories " + "(24 hours and older) that no live process names, has open or, for Flutter, may still own. " + "Prints a verdict per directory; removes nothing when ps or lsof fails.").option("--dry-run", "Print the verdicts without removing anything.").option("--detach", "Relaunch the sweep detached and exit at once (a hook must not wait).").action((opts) => {
+  try {
+    const report = sweepTempDirs(opts, defaultTmpSweepDeps());
+    for (const outcome of report.outcomes) {
+      process.stdout.write(`${outcome.status} ${outcome.path}: ${outcome.reason}
+`);
+    }
+  } catch (error) {
+    if (!(error instanceof LeaseError)) {
+      throw error;
+    }
+    process.stderr.write(`${error.message}
+`);
+    process.exitCode = 1;
+  }
+});
 var history = program2.command("history").description("Command-line front end for the local Claude Code history archive that backs the " + "search-history MCP tool.");
 history.command("search <pattern>").description("Search the history archive. pattern is tokenized full-text with prefix matching, not a " + "regex, and punctuation is dropped rather than matched, so 'C++' searches for 'c'. " + "Turkish folding works in both directions: 'gozden' finds 'gözden' and 'calisiyor' " + "finds 'çalışıyor', so type a Turkish word either way.").option("--path <value>", "Filter to project paths containing this substring.").option("--output-mode <value>", "content|sessions|projects|count|read. projects rolls the hits up per project, busiest first.", "content").option("--head-limit <value>", `Max hits per page (1-${HISTORY_HEAD_LIMIT_MAX}).`, String(HISTORY_HEAD_LIMIT_DEFAULT)).option("--offset <value>", "Page offset.", "0").option("--since <value>", "ISO date/time lower bound.").option("--until <value>", "ISO date/time upper bound.").option("--role <value>", "user|assistant|any", "any").option("--kind <value>", "prose|tool_use|tool_error|any", "any").option("--no-include-subagents", "Exclude subagent turns (included by default).").option("--agent-type <value>", "Filter to one subagent agent type, e.g. ac:librarian.").option("--source <value>", "claude-code|opencode|kiro; all three when omitted.").option("--session-id <value>", "Session to open a window on; required (and pattern is ignored) when --output-mode is read.").action(async (pattern, opts) => {
   const store = await openHistoryStore({ retention: resolveRetention() });
@@ -55418,7 +55780,7 @@ history.command("prune").description("Delete the turns past their age now and sh
   const retention = resolveRetention();
   const store = await openHistoryStore({ retention });
   try {
-    const before = statSync15(store.databasePath).size;
+    const before = statSync16(store.databasePath).size;
     process.stdout.write(`Deleting tool calls after ${retention.tools}, replies after ${retention.replies} and everything after ` + `${retention.all} days (0 keeps for good). This can take minutes.
 `);
     const { removed, finished } = store.prune();
@@ -55426,7 +55788,7 @@ history.command("prune").description("Delete the turns past their age now and sh
       throw new Error("another process is writing to the history archive; try again");
     }
     const compacted = store.compact();
-    const after = statSync15(store.databasePath).size;
+    const after = statSync16(store.databasePath).size;
     process.stdout.write(`Removed ${removed} expired turns and ${compacted.removed} repeated skill texts; ` + `${Math.round(before / 1e6)} MB to ${Math.round(after / 1e6)} MB.
 ` + (compacted.shrunk ? "" : `Another process is reading the file; it shrinks once that one is done.
 `));
@@ -55517,4 +55879,4 @@ registerReplaceCommands(program2);
 registerMemoryCommands(program2);
 await program2.parseAsync(process.argv);
 
-//# debugId=2B97B5C34FD55C1164756E2164756E21
+//# debugId=5FA7F56805B3AD1264756E2164756E21

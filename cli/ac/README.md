@@ -11,7 +11,8 @@ The runtime behind the `ac` Claude Code plugin. It serves the plugin's MCP tools
 | `ac plan-check <slug>` | Validates a plan's machine-readable shape (step checkboxes, Type, Tier, Commands, Evidence). Exits 1 on a malformed plan, 2 on a missing one. |
 | `ac plan-stats` | Scans a directory tree for plans and prints tier and codebase-state distributions, retry rungs and remediation lines. |
 | `ac cost` | Prices what ac runs cost across every session transcript, by main thread and subagent type. `--days`, `--since`, `--project` and `--all-sessions` narrow it. |
-| `ac lease add\|release\|sweep` | Records test resources a session started (a pid, an Android emulator, an iOS simulator, a playwright-cli session) and stops them at session end or the next session start. |
+| `ac lease add\|release\|sweep\|reap` | Records test resources a session started (a pid, an Android emulator, an iOS simulator, a playwright-cli session) and stops them at session end or the next session start. `reap` stops test runners that a killed command left running; `--dry-run` lists them. |
+| `ac tmp sweep` | Deletes the `flutter_tools.XXXXXX` and `ac-probe.XXXXXX` temp directories that killed commands left behind and no live process uses. `--dry-run` prints the verdict and the reason for each. |
 | `ac history search <pattern>` | Full-text search over the archive, with Turkish folding, from the shell. It is the command-line twin of the `search-history` MCP tool. |
 
 ## MCP tools

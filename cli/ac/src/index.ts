@@ -39,6 +39,7 @@ import { registerStitchCommands } from "./stitch-cli.ts";
 import { registerPrThreadsCommands } from "./pr-threads.ts";
 import { registerRepoCommands } from "./repo.ts";
 import { registerReplaceCommands } from "./replace.ts";
+import { defaultTmpSweepDeps, sweepTempDirs } from "./tmp-sweep.ts";
 
 const program = new Command();
 
@@ -339,6 +340,39 @@ lease
                 process.stdout.write(
                     `${outcome.status} pid ${outcome.pid} (${outcome.elapsedSeconds}s): ${outcome.detail}: ${outcome.command}\n`,
                 );
+            }
+        } catch (error) {
+            if (!(error instanceof LeaseError)) {
+                throw error;
+            }
+            process.stderr.write(`${error.message}\n`);
+            process.exitCode = 1;
+        }
+    });
+
+const tmp = program
+    .command("tmp")
+    .description("Clean up temp directories that killed or crashed commands left behind.");
+
+interface TmpSweepOpts {
+    readonly dryRun?: boolean;
+    readonly detach?: boolean;
+}
+
+tmp
+    .command("sweep")
+    .description(
+        "Remove your flutter_tools.XXXXXX directories (30 minutes and older) and ac-probe.XXXXXX directories "
+            + "(24 hours and older) that no live process names, has open or, for Flutter, may still own. "
+            + "Prints a verdict per directory; removes nothing when ps or lsof fails.",
+    )
+    .option("--dry-run", "Print the verdicts without removing anything.")
+    .option("--detach", "Relaunch the sweep detached and exit at once (a hook must not wait).")
+    .action((opts: TmpSweepOpts): void => {
+        try {
+            const report = sweepTempDirs(opts, defaultTmpSweepDeps());
+            for (const outcome of report.outcomes) {
+                process.stdout.write(`${outcome.status} ${outcome.path}: ${outcome.reason}\n`);
             }
         } catch (error) {
             if (!(error instanceof LeaseError)) {

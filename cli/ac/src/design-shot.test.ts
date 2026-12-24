@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { SCREENS_DIR } from "./design-build.ts";
 import { DesignError } from "./design-tokens.ts";
 import {
+    chromeArgs,
     crc32,
     DEFAULT_WIDTH,
     findChrome,
@@ -185,6 +186,17 @@ describe("findChrome", () => {
             .toBe("/usr/local/bin/chromium");
         expect(findChrome({}, exists(["/usr/bin/chromium"]))).toBeUndefined();
         expect(findChrome(env, exists([]))).toBeUndefined();
+    });
+});
+
+describe("chromeArgs", () => {
+    test("disables the macOS code-sign clone in one switch and uses the given profile", () => {
+        const args = chromeArgs("/tmp/some-profile");
+        const disabled = args.filter((arg) => arg.startsWith("--disable-features="));
+
+        expect(disabled).toHaveLength(1);
+        expect(disabled[0]).toContain("MacAppCodeSignClone");
+        expect(args).toContain("--user-data-dir=/tmp/some-profile");
     });
 });
 

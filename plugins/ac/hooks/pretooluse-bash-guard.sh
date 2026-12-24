@@ -8,7 +8,9 @@
 #     stale one would silence every question in the session.
 #   - Bash, always denied: the irreversible local verbs (a force push, a push that deletes remote refs,
 #     a hard reset, a clean that is not a dry run, a checkout or restore of the whole tree, a recursive
-#     forced rm) plus `sed -i` and `perl -i`, which belong to the Edit tool.
+#     forced rm) plus `sed -i` and `perl -i`, which belong to the Edit tool. The rm passes when every
+#     path is written out and is scratch ac makes itself: an ac-probe.XXXXXX directory or the tmp/ of
+#     an ac:qa run, which their agents are told to delete.
 #   - Bash, outward, allowed only when the marker's `allowed_outward` names them: `git push` (push),
 #     `gh pr create` (pr), `gh pr merge` (merge), `gh release create|delete|edit|upload` (release).
 #     `pr` also allows the push its branch needs, and `merge` the push and the PR, since neither can
@@ -31,7 +33,8 @@
 #
 # Known limits, all toward under-matching: a verb reached through eval, an alias or a variable
 # (`g push`, `$GIT push`) is not seen; a quoted separator splits a segment early, which can deny a
-# commit message that spells out a destructive command after a `;`. The Bash side carries no age
+# commit message that spells out a destructive command after a `;` and can hide a quoted path that
+# holds one from the rm check (`rm -rf <scratch> ";x"`). The Bash side carries no age
 # bound: a deny costs one command, and its reason says how to clear a marker left behind.
 
 set -u
@@ -121,6 +124,12 @@ is_allowed() {
 # 5. Classify every segment. Prints one `verb|value` line per hit; an empty value means always denied.
 classifier='
 function flagged(t) { return t ~ /^-[^-]/ }
+# The first test rejects variables, globs and `..`, so the path is the one the text shows.
+function scratch(t) {
+    if (t !~ /^[A-Za-z0-9._\/@+-]+$/ || t ~ /(^|\/)\.\.(\/|$)/) return 0
+    return t ~ /^\/(.*\/)?ac-probe\.[A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9]$/ \
+        || t ~ /(^|\/)\.ac\/qa\/runs\/[^\/]+\/tmp$/
+}
 {
     n = split($0, raw, " ")
     k = 0
@@ -156,15 +165,19 @@ function flagged(t) { return t ~ /^-[^-]/ }
     sub(/.*\//, "", cmd)
 
     if (cmd == "rm") {
-        r = 0; f = 0
+        r = 0; f = 0; ended = 0; paths = 0; other = 0
         for (i = p + 1; i <= k; i++) {
             t = tok[i]
-            if (t == "--") break
-            if (t == "--recursive") r = 1
+            if (t ~ /^[0-9]*>(\/dev\/null)?$/) continue
+            # BSD rm stops reading options at the first path: a later -name is a file it deletes.
+            if (paths && t ~ /^-/) other = 1
+            if (ended || (!flagged(t) && t !~ /^--/)) { paths++; if (!scratch(t)) other = 1; continue }
+            if (t == "--") ended = 1
+            else if (t == "--recursive") r = 1
             else if (t == "--force") f = 1
             else if (flagged(t)) { if (t ~ /[rR]/) r = 1; if (t ~ /f/) f = 1 }
         }
-        if (r && f) print "rm -rf|"
+        if (r && f && (other || !paths)) print "rm -rf|"
         next
     }
     if (cmd == "sed") {
@@ -236,9 +249,10 @@ function flagged(t) { return t ~ /^-[^-]/ }
     }
 }'
 
+# A substitution leaves a `$` where it opens, so the rm that takes its output does not look complete.
 hits="$(printf '%s\n' "$command_text" \
     | tr -d '\r' \
-    | awk '{ if (sub(/\\$/, "")) printf "%s ", $0; else print }' \
+    | awk '{ gsub(/[`(]/, " $ \n"); if (sub(/\\$/, "")) printf "%s ", $0; else print }' \
     | tr ';&|()`' '\n\n\n\n\n\n' \
     | awk "$classifier" 2>/dev/null)" || exit 0
 [ -n "$hits" ] || exit 0

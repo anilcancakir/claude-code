@@ -137,3 +137,12 @@ test("the per-slug stop-guard counter is not read as a marker", () => {
 
     expect(runHook(payload(WORKER)).stdout).toBe("");
 });
+
+test("a worker may edit inside a probe copy, and a path that climbs out of one is still scoped", () => {
+    const probe = join(root, "ac-probe.AbC123");
+    mkdirSync(probe);
+
+    expect(runHook(workerEditing(join(probe, "src", "copy.ts"))).stdout).toBe("");
+    expect(isDenied(runHook(workerEditing(`${probe}/missing/../../project/src/outside.ts`)))).toBe(true);
+    expect(isDenied(runHook(workerEditing(join(root, "ac-probe.AbC1234", "copy.ts"))))).toBe(true);
+});

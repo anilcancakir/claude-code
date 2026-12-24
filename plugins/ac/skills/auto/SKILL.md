@@ -38,8 +38,9 @@ that stops only that part (leave the step or slice open and skip its dependents)
 of `push`, `merge`, `pr`, `release` and `deploy`. Perform an outward action only when its value is listed, and only
 after the gate, at Phase 4. No flow you carry publishes while away: `ac:commit` skips its push under this marker. The same guard enforces the git and
 gh verbs and always denies force pushes and remote deletes, `git reset --hard`, `git clean` outside a dry run,
-whole-tree checkouts and restores, `rm -rf`, `sed -i` and `perl -i`; a deploy command is project-specific, so only
-this rule gates it. A denied command is recorded under `## Blocked` as deferred, never worked around.
+whole-tree checkouts and restores, `rm -rf`, `sed -i` and `perl -i`; an `rm -rf` passes only when every path is
+written out and is an `ac-probe.XXXXXX` directory or the `tmp/` of an `ac:qa` run. A deploy command is
+project-specific, so only this rule gates it. A denied command is recorded under `## Blocked` as deferred, never worked around.
 
 **Turn termination.** A turn ends on exactly one of: the Phase 4 closing report; a terminal branch that deleted
 the marker first; or a one-line wait status while subagents or background work you started still run (each
