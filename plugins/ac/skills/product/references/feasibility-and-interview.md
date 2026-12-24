@@ -48,6 +48,7 @@ Every item is evidence an agent can collect from the open web and `gh`; none of 
 
 ## Pass depth by mode
 
+- **From the conversation**: skip this pass. Send one brief only for an outside fact a decision rests on.
 - **New product**: the whole table and the full Market checklist. Sizing stays bottom-up and small (the break-even check); skip a top-down figure.
 - **Feature in an existing project**: from the Market checklist run Alternatives and Revealed spend only, unless the user asks for more. Read the code first, then run Feasibility, Riskiest assumption, Scope and Kill. Add Build, buy or integrate when the feature brings a new dependency.
 - A no-go on a core dimension stops the run for a decision: change the scope, continue with the risk named, or drop it.
@@ -72,7 +73,7 @@ Use the brief shape in phase 3 of `SKILL.md` (CONTEXT, GOAL, DEPTH, BUDGET, DOWN
 
 Coverage categories to sweep (adapted from spec-kit's clarify taxonomy): problem and users, outcome and metrics, scope and non-goals, journeys, data and entities, constraints and integrations, edge cases and failure, UX and visual direction, rollout.
 
-**Stop condition (proposal).** Stop when every PRD field holds a user statement or an accepted recommendation, the last round produced no new decision, and the user confirms the playback. Do not judge completeness alone: in a published evaluation LLM interviewers fully elicited at most 61 percent of requirements, ended interviews early and once invented a price.
+**Stop condition (proposal).** Stop when every spec section holds a user statement or an accepted recommendation, and the last round produced no new decision. The playback in phase 7 is where the user confirms the whole. Do not judge completeness alone: in a published evaluation LLM interviewers fully elicited at most 61 percent of requirements, ended interviews early and once invented a price.
 
 For a high product risk, an interview cannot validate the idea. Propose a spike or a prototype instead of more questions.
 

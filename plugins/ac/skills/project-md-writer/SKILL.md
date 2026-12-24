@@ -15,7 +15,7 @@ Scope: one file (or the split files the size rule names), plus one pointer line 
 | Layer | File | Loaded | Holds |
 |---|---|---|---|
 | Rules | CLAUDE.md, AGENTS.md | every session | commands, conventions, off-limits; route through `ac:claude-md-rules-creator` |
-| Why and scope | PROJECT.md | when an agent reads it | what, value, scope, constraints, decisions; a feature's PRD and roadmap from `/ac:product` feed its scope and non-goals |
+| Why and scope | PROJECT.md | when an agent reads it | what, value, scope, constraints, decisions; a feature's spec and roadmap from `ac:product` feed its scope and non-goals |
 | How it is built | ARCHITECTURE.md | when an agent reads it | architecture; route through `ac:architecture-md-writer` (DESIGN.md is how it looks, through `ac:design-md-writer`) |
 | State | a notes or plan file | per task | progress and next steps |
 

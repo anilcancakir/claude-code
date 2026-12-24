@@ -1,122 +1,102 @@
-# PRD, roadmap and task file templates
+# Spec and roadmap templates
 
-The three files `/ac:product` writes for a consumer to read. Every section earns its place; a section with nothing to say is dropped, not filled. Shapes follow the BMAD PRD spine (stable ids, a glossary, testable requirements, non-goals), Shape Up's appetite and no-gos, and a Now, Next, Later roadmap whose bundle fields map onto what `/ac:coordinate` needs to run bundles in parallel: `after` is its `depends_on`, `touches` its `hotspots`, `acceptance` its gate.
+The files `/ac:product` writes. The reader is a coding agent in a fresh session, so every section answers a question it would otherwise guess at. A section with nothing to say is dropped, not filled.
 
 ## Contents
 
-- PRD
+- Spec
 - Roadmap
-- Task file for `/ac:plan`
-- Handoff commands
+- Handoff
 - Rules
 
-## PRD
+## Spec
 
-Path `docs/prd/<slug>.md`. About two pages.
+Path: where the project already keeps its specs (`docs/prd/`, `docs/specs/`), else `docs/prd/<slug>.md`.
 
-```markdown
+````markdown
 # <Product or feature name>
 
-Status: draft | accepted. Last reviewed: <date>. Appetite: <a time budget, not an estimate>.
+Status: draft | accepted. Last reviewed: <date>. Builds on: <other specs or docs a builder must read, with paths; drop when none>.
 
 ## Problem
-<Who struggles with what today, the last concrete story, and what they use instead. Three to six sentences.>
+<Who struggles with what today and what they do instead. Two to five sentences.>
 
 ## Outcome
-- Success metric: <one number with a window>
-- Counter-metric: <what must not get worse>
-- Kill criterion: <the result that makes us stop, written before work starts>
+- Done when: <what a person can do at the end that they cannot do today, checkable>
+- Must not get worse: <the thing to protect>
 
-## Users and journeys
-- UJ-1 <named protagonist>: <the path in three to six steps, ending at the outcome>
+## Journeys
+- UJ-1 <name, role>: <three to six steps, ending at the outcome>
 
 ## Glossary
-- <term>: <one line; used verbatim everywhere below>
+- <term>: <one line; used verbatim everywhere below and in the code>
+
+## Decisions
+Settled. Do not reopen them while building.
+
+| # | Decision | Why | Rejected |
+|---|---|---|---|
+| D-1 | <what was decided, with its number, name or path> | <the reason> | <the alternative and why not> |
+
+## Existing code
+| Path | What it does today | What changes |
+|---|---|---|
+| `<path>` | <its role; the pattern to follow> | <or "read only"> |
 
 ## Requirements
-- FR-1 (UJ-1): <what the system does>.
-  - Given <state>, when <action>, then <observable result>.
+
+### FR-1 <short name> (UJ-1)
+<What the system does, one behaviour, in one or two sentences.>
+- Given <state>, when <action>, then <observable result>.
+- Given <the failure, empty or limit case>, when <action>, then <observable result>.
+- Check: `<command>` or <what to look at and what it shows>
+
+## Shapes
+<The data, API, file, screen text or state table the requirements share, as real examples: a JSON body with values, a table of states, the exact copy. Numbers with units.>
 
 ## Non-goals
-- <something that could reasonably be a goal and is chosen not to be>
+- <something a builder could reasonably add, and that is left out>: <why>
 
-## Rabbit holes and feasibility
-| Risk | Finding | Decision |
+## Risks
+| Risk | What we know | What we do |
 |---|---|---|
-| <value, usability, feasibility, viability, or a named unknown> | <the evidence, with its source> | <what we do about it> |
-
-## Market (confidence <High | Medium | Low per dimension>, retrieved <date>)
-- Alternatives: <the top three across direct, indirect and do-nothing, each with URL and price; the full list stays in `.ac/product/<slug>/feasibility.md`>
-- Job and situation: <phrased from quoted complaints>
-- Positioning (hypothesis): <for the interview, not a decision>
-- Demand evidence: <count of linked threads and reviews, trend direction; attention (stars, upvotes) shown apart>
-- Pricing benchmark: <range, metric, sources; unknown where hidden>
-- Break-even: <target monthly revenue / observed price = customers needed, against the assumed conversion range>
-- Channel hypotheses: <up to three, each with a cheap test and a kill criterion>
-- Unknowns and what would change the direction: <...>. Interview asks: <three time, reputation or money asks for the user>
 
 ## Assumptions and open questions
-- A-1 [<tag>]: <the assumption or question>. Blockers are marked; at most three.
-```
+- A-1 <assumption>: build it this way unless the user says otherwise.
+- Q-1 (blocks b2) <the question, with the options>
 
-## Roadmap
-
-Path `docs/ROADMAP.md`, one per repository. A feature in an existing project appends its bundles under Now or Next and continues the id sequence.
-
-```markdown
-# Roadmap
-
-Now, Next, Later. A bundle is a vertical slice that ships on its own. Two bundles may run in parallel when every `after` is met and their `touches` do not overlap.
-
-## Now
+## Build order
 
 ### b1 <outcome in one line>
 - covers: FR-1, FR-2
 - after: none
 - touches: <paths or areas>
-- appetite: <a time budget>
-- acceptance: Given <state>, when <action>, then <result>; proven by `<command>`
+- done when: <a command and its result, or what a person sees>
 - status: planned
+````
 
-## Next
+For a new product add, after Outcome: `Kill criterion:` (the result that makes us stop), and a `## Market` section from `feasibility.md`: the top three alternatives with URL and price, demand evidence with counts, a pricing range, the break-even against the user's target, and up to three channel hypotheses, each number tagged `sourced`, `derived` or `assumption`.
 
-### b3 <outcome in one line>
-- covers: FR-4
-- after: b1
-- touches, appetite and acceptance are filled when it moves to Now
+## Roadmap
 
-## Later
-- <a problem statement only; no solution yet>
-```
+`docs/ROADMAP.md`, one per repository, only when the project has one or the user asked for one. The bundles then live there under `Now`, `Next` and `Later` in the shape above, continuing its id sequence, and the spec's Build order names their ids. `Later` holds problem statements only.
 
-## Task file for `/ac:plan`
+## Handoff
 
-Path `.ac/tasks/<slug>-b<N>.yaml`, one per bundle. `/ac:plan` reads `type`, the user story and the acceptance criteria as the request body (the task YAML handling in the `ac:plan` skill).
+Print the one that fits; run it only when the user's request also asked for the build.
 
-```yaml
-type: feature
-source: docs/prd/<slug>.md
-user_story: As <the protagonist of the journey>, I want <the bundle's outcome> so that <the value>.
-acceptance_criteria:
-  - Given <state>, when <action>, then <result>
-```
-
-## Handoff commands
-
-Print them; never run them. The user decides which consumer fits.
-
-- One bundle, planned in detail: `/ac:plan .ac/tasks/<slug>-b1.yaml`
-- Several bundles in parallel lanes: `/ac:coordinate` takes a request string and drafts its own roadmap; it does not open `docs/ROADMAP.md` by itself. Write the settled bundles into the string and name the files: `/ac:coordinate "<outcome>. Settled bundles: b1 <outcome> (acceptance: <one line>); b2 <outcome>, after b1; ... Read docs/prd/<slug>.md and docs/ROADMAP.md before drafting. The bundles and their order are decided: confirm them, do not re-derive them."` The coordinator may still ask about boundaries.
-- A small bundle needs no command: describe it in a normal message and the working rules size it.
+- The first bundle: `Build b1 from <spec path>` as a normal message. The working rules run `ac:flow`, which reads the spec, keeps its decisions and builds that bundle.
+- Everything while the user is away: `/ac:auto build <spec path>`
 
 ## Rules
 
-- Ids are stable and never renumbered: `UJ-n`, `FR-n`, `A-n`, `b<N>`. A dropped item keeps its id and is marked dropped.
-- Every `FR` realizes at least one `UJ`, and every `FR` is covered by a bundle or listed as deferred under Later.
-- Every bundle has `covers`, `after`, `touches` and an `acceptance` a command or a person can check. A bundle with no `acceptance` has no gate in `/ac:coordinate`.
-- One test notation, Given, when, then. Not EARS as well.
-- No technology choices in the PRD; they belong in `PROJECT.md` or in a lane's decisions. No dates, no personas section, no ROI or stakeholder sections, no press-release prose.
-- When shared setup blocks the rest, the first bundle is `b0` (foundation) and every other bundle is `after: b0`.
-- `status` is `planned`, `in progress` or `done`, set by the user or when a bundle merges. `/ac:coordinate` keeps its own state under `.ac/coord/<slug>/` and does not read this field.
-- Market: every number is tagged `sourced`, `derived` or `assumption`, and `unknown` is a valid value; nothing is estimated to fill a gap. A feature carries only Alternatives and Pricing benchmark.
-- Size: a PRD past about two pages overflows into `docs/prd/<slug>-addendum.md`. A reader agent loses the middle of a very long input silently.
+Check them before showing the spec.
+
+- **It stands alone.** No "as discussed", "the current approach" or "see above conversation". Every path, name, number and example a builder needs is in the file or in a file it links.
+- **One reading.** No "fast", "simple", "properly", "etc." or "should support"; the number, the list or the example instead. One behaviour per requirement.
+- **Every requirement can be checked** by a command or by one look, and names at least one failure, empty or limit case. A requirement nobody can check becomes a decision or goes.
+- **Origins stay visible.** What the user decided is under Decisions, what you filled in is under Assumptions. A technical choice belongs under Decisions when the user made it or the repository forces it; the rest is the builder's.
+- **Ids are stable**: `UJ-n`, `D-n`, `FR-n`, `A-n`, `Q-n`, `b<N>`. A dropped item keeps its id, marked dropped. Every FR realises a journey and sits in a bundle or under Non-goals.
+- **A bundle ships on its own**: it cuts through every layer it needs and fits one sitting. Two bundles may run together when their `after` is met and their `touches` do not overlap. Setup that blocks the rest is `b0`. `status` is `planned`, `in progress` or `done`; whoever builds the bundle updates it.
+- **Size.** Aim for under 250 lines. A longer spec splits by area into files that each stand alone, with the first one linking the rest, because an agent loses the middle of a very long file.
+- No dates, personas, stakeholder sections or launch prose. One test notation: Given, when, then.
