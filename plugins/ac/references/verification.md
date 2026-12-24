@@ -48,6 +48,8 @@ Use the project's own scripts (`composer`, `package.json`, `Makefile`, CLAUDE.md
 
 Give the test runner every file of a run in one command: never one call per file, and never two `flutter test` calls of your own side by side in one checkout. Each `flutter test` starts its own compiler, and one run took about 1 GB of memory. Measured 2026-12-24 on the same four test files: one call took 12 to 14 s of CPU and passed in all four rounds; a call per file took 28 to 37 s in the rounds that passed, and three of the four rounds that overlapped such calls failed, while the same files passed one after the other. Another worker in the same checkout can overlap your run without your seeing it, so rerun a failure you cannot explain once on its own before you look for a cause in the code.
 
+Do not pipe `flutter test` into a reader that stops early (`head`, `grep -m`, `grep -q`), directly or further down the pipe. The next line Flutter prints then crashes it with exit 255, and its temp directory (about 90 MB) stays. Filter with `grep` and `tail`, or write to a file and read that.
+
 Caveats: Pest `--dirty` picks changed test files, not the tests of changed source. A PHPStan run on a path list starts with a cold result cache, and reports only errors in the listed files. Vitest `related` follows static imports only.
 
 ## Diagnostics are a hint; the CLI is the ground truth

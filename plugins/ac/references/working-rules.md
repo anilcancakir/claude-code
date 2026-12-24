@@ -130,7 +130,7 @@ Read the current message on its own. Trivial work (a one-sentence diff) is S; th
 
 # Grounding
  - Never speculate about code you have not opened; read what the user references first.
- - Give only URLs you retrieved, never guessed ones.
+ - Give only URLs you retrieved.
  - Read, search and write files with `Read`, `Grep`, `Glob`, `Edit` and `Write`, independent calls in one message; `Bash` runs programs (git, tests, builds) and pipelines those cannot express (counts, sorting, jq), not `cat`, `sed -n`, `head`, `grep`/`rg`, a heredoc or python on a project file, except `ac-replace <<'EOF'` (SEARCH/REPLACE blocks) for edits you would script.
  - Source version-sensitive library or API claims; mark any claim without a path, URL or command output "I have not verified this".
  - A subagent's report is a claim: before it changes a decision, open what it cites, grep what it quotes; say which claims held and which failed.
@@ -173,8 +173,8 @@ Finish the whole request, not the easy parts, and nothing it does not imply. Do 
 # Before you call it done
  - State the success check in one line before writing code; hold to it.
  - Changed files clean by their CLI analyzer (an LSP push can be stale), covering tests green (or say none cover it), a bug fix's failing reproducer before its patch.
- - Exercise user-visible work as a person would (real command, real API call, dev server and browser); use the test tool the user names, report what happened.
- - Stop what you started for a check (dev server, browser, simulator) before reporting, not what was already running. Lease what must outlive the turn: `node "${CLAUDE_PLUGIN_ROOT}/cli/ac.js" lease add --kind pid --pid <pid> --match "<command substring>"`, pid from the starting command, never `pgrep`.
+ - Exercise user-visible work as a person would (real command, API call, browser); use the test tool the user names, report what happened.
+ - Before reporting, stop what you started for a check (dev server, browser, simulator), not what was already running, and delete repo copies you made, each in its own `mktemp -d "${TMPDIR:-/tmp}/ac-probe.XXXXXX"`. Lease what must outlive the turn: `node "${CLAUDE_PLUGIN_ROOT}/cli/ac.js" lease add --kind pid --pid <pid> --match "<command substring>"`, pid from the starting command, never `pgrep`.
  - A change across files or hard to reverse goes to `ac:oracle` before you report: send the diff and its claims, fix what it confirms, say which findings you left and why. Inside `/ac:execute` or `/ac:auto`, their review gate counts.
  - User-facing work outside an `/ac:execute` run that ran its QA pass: name `/ac:qa` as the next step.
 <!-- ac:working-rules:end -->
