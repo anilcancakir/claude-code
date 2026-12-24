@@ -1,22 +1,31 @@
 # QA tool detection
 
-Read by `ac:qa` (to fill `Tool` and `Viewports` in `brief.md`) and by `ac:qa-tester` (to run cases). Pick the project's own browser or test tool first; playwright-cli is the fallback, not the default. Any preflight failure below ends the run as `could-not-run` with the reason in the report; it never becomes a question to the user.
+Read by `ac:qa` (to fill `Tool` and `Viewports` in `brief.md`) and by `ac:qa-tester` (to run cases). The kind of target picks the tool that drives new cases; a browser suite the project already ships runs once, as a regression case. Any preflight failure below ends in a fallback or in `could-not-run` with the reason in the report; it never becomes a question to the user.
 
 ## Choosing the tool
 
-Check markers in this order and take the first match, unless the project's `CLAUDE.md` or `.ac/qa/learnings.md` names another tool for QA.
+Take the first row that matches, unless the project's `CLAUDE.md` or `.ac/qa/learnings.md` names another tool for QA.
 
-1. `Tapir`, a Flutter app that wires the `tapir` package. It comes first because it drives the running Flutter app through its own Semantics tree, on any device.
-2. `Playwright Test`
-3. `Cypress`
-4. `Laravel Dusk`
-5. `Pest browser`
-6. `Flutter integration_test`
-7. `Unit runners only`, when a test runner exists but no browser tool does
-8. `Static site`, when there is no runner either and the output is plain HTML
-9. `playwright-cli fallback`, when the matched tool fails preflight or an out-of-tree run fails, and for any case the matched tool cannot express (responsive emulation, security probes)
+| Target | New cases run with | Fallback |
+|---|---|---|
+| Flutter app that wires the `tapir` package, its web build included | Tapir | agent-browser, for a web build only |
+| Flutter app without Tapir | agent-browser on a web build, else the project's `integration_test` suite | none |
+| Web app or static site | agent-browser | playwright-cli |
+| CLI, API or library | the command itself, `curl`, the project's test runner | none |
 
-Record the result in `brief.md` as the tool name plus the exact boot, suite and throwaway invocations from the section below.
+A Flutter app stays in Tapir, responsive cases included. A browser tool enters a Tapir run only for a web build, and only for what Tapir cannot do there: a security probe, real browser keys, or the network log. `ac:qa` prepares the agent-browser wrapper for such a run too and names it in `Tool`.
+
+Record the result in `brief.md` as the tool name plus the exact invocations from the sections below, and add the `Project suites` command when the project has one.
+
+## Light on the machine
+
+The user keeps working while a run goes on, so a run takes neither their focus nor their memory.
+
+- Browsers run headless. No `--headed`, no `open -a`, no `playwright-cli show`.
+- Never bring a window to the front: no `osascript ... activate`, no `Page.bringToFront`. A case that works only in the front window is BLOCKED with that reason.
+- One browser per run. A second one only for a case that needs two users at once, closed when that case ends.
+- Wait for a condition (`wait --text`, `tapir:wait_for`), never for a time: a `sleep` costs its full length even when the page was ready at once.
+- A snapshot is text and cheap; a screenshot you open costs far more. Open an image only to judge how something looks.
 
 ## Boot and readiness
 
@@ -24,7 +33,7 @@ Record the result in `brief.md` as the tool name plus the exact boot, suite and 
 
 | Target kind | Boot | Ready when |
 |---|---|---|
-| URL server | the dev command from the tool section below | `curl` returns HTTP 200 (loop below) |
+| URL server | the dev command from `CLAUDE.md` or `package.json`; a Flutter web build without Tapir: `flutter run -d web-server --web-port 8080` | `curl` returns HTTP 200 (loop below) |
 | Project start script | the documented script | its documented ready line appears in `<run dir>/server.log`, or a documented health command exits 0 |
 | Tapir session | `dart run tapir start ...` from the Tapir section below; it detaches, so the background wrapper below does not apply | `start` exits 0 and `dart run tapir status` prints `"alive":true` |
 | Simulator or emulator | the documented launch command | the app is up on the device: its documented ready line appears in `server.log` (for example `flutter run`'s key-commands banner) or its process runs there; the device reporting booted (`xcrun simctl list devices booted`, `adb wait-for-device`) is only the precondition |
@@ -53,27 +62,29 @@ Read the project's own breakpoints before choosing sizes: Tailwind `theme.screen
 
 | Width x height | Role |
 |---|---|
-| 375x812 | phone, run with device emulation |
+| 375x812 | phone, run with device emulation (the emulated device's own size is fine) |
 | 768x1024 | tablet portrait |
 | 1024x768 | tablet landscape, small laptop |
 | 1440x900 | desktop |
 
-Device emulation (user agent, touch, `isMobile`) and a bare resize are different tests: resize only changes the viewport, so only CSS media queries react. Use emulation for the phone size and resize for the rest (https://playwright.dev/docs/emulation). With playwright-cli that is `open --device="iPhone 15"` for the phone and `resize <w> <h>` for the others. With Tapir see its Responsive bullet.
+Device emulation (user agent, touch, scale factor) and a bare resize are different tests: resize only changes the viewport, so only CSS media queries react. Use emulation for the phone size and resize for the rest: `set device "iPhone 15"` and `set viewport <w> <h>` with agent-browser, `open --device="iPhone 15"` and `page.setViewportSize` with playwright-cli. With Tapir see its Responsive bullet.
 
 ## Tools
 
 ### Tapir
 
-- Marker: `tapir` under `dependencies` in `pubspec.yaml` and `TapirPlugin.install()` in `lib/main.dart`. A `fluttersdk_dusk` entry instead is the predecessor package, which has no `tapir:*` commands: treat it as no match, take the next marker, and add a `## Known gaps` bullet pointing at the migration guide (https://anilcancakir.com/tapir/docs/getting-started/migrating-from-fluttersdk-dusk.md).
+- CLI: `./bin/dowel` when the project has it, else `dart run tapir`. The commands are the same; this section writes `dart run tapir`.
+- Marker: `tapir` under `dependencies` in `pubspec.yaml` and `TapirPlugin.install()` in `lib/main.dart`. A `fluttersdk_dusk` entry instead is the predecessor package, which has no `tapir:*` commands: treat it as a Flutter app without Tapir, and add a `## Known gaps` bullet pointing at the migration guide (https://anilcancakir.com/tapir/docs/getting-started/migrating-from-fluttersdk-dusk.md).
 - Docs: https://anilcancakir.com/tapir/docs/llms.txt lists every command page. Every command is `dart run tapir <command>` from the app's project root (the directory holding `pubspec.yaml`), about 0.4 s each.
 - Boot: first `dart run tapir status`. It is this project's own session only with `"alive":true`, `"ownedByThisProject":true` and no `booting` (it falls back to a shared pointer naming whichever app started last, which may belong to another project), and then nothing is booted. Otherwise `ac:qa` runs `dart run tapir start --device=<id> --cdp-port=<port> --port=<port> --vm-service-port=<port> --timeout=240` in one foreground Bash call with `timeout: 330000`, the wait plus the time `start` needs to clean up.
   - Device: the one `CLAUDE.md` or `.ac/qa/learnings.md` names, else `chrome` when the project has `web/`, else a booted simulator or the host desktop from `flutter devices`. `--cdp-port` is what makes web screenshots and the viewport commands work and it removes `tapir_evaluate`, so leave it off for a native device.
+  - Window: `--cdp-port` opens a visible Chrome window. A macOS app opens in front once, at launch, so reuse a live session instead of starting another. Read `dart run tapir start --help` before a boot: add `--headless` (web) or `--background` (macOS) when it lists the flag.
   - Ports: choose free ones (`lsof -nP -iTCP:<port> -sTCP:LISTEN`) rather than the defaults 3100 (web) and 8181 (VM service), which another session's app often holds; `--cdp-port` has no default. The session is keyed by the project root, so another project's session is not touched.
   - `start` detaches, prints `✓ vmServiceUri=...` and exits 0 once the session is recorded. On the `--cdp-port` branch a failure stops what it launched. On a native device a first build (CocoaPods, Gradle) that outlasts `--timeout` exits 75 with `flutter run` still building and `booting: true` recorded: that is not a failure, so retry `dart run tapir status` until `booting` is gone (or boot with `--timeout=600`). Either way set `STARTED_SERVER`, because `dart run tapir stop` has to end whatever `start` launched. A cold web build can pass the 90 s default, hence `--timeout`. `dart run tapir logs` prints the captured `flutter run` log (Tapir writes no `server.log`), which a could-not-run report quotes. Never boot with `--release`: the plugin is guarded by `!kReleaseMode` and a release build registers nothing.
 - Stop: `dart run tapir stop` ends `flutter run` and its Chrome and removes the session. The detached `flutter run` outlives the shell, so lease it as a crash net with `lease add --kind pid --pid <pid from dart run tapir status> --match flutter`. A sweep signals that pid alone (it is not a process group leader), so `frontend_server` and Chrome can survive it; a web session leases `chromePid` too (`--match remote-debugging-port`, not tried). Release the leases after `dart run tapir stop`.
 - Existing suite: the project's own `flutter test` (`testing.command` in `CLAUDE.md`) as the regression case. Tapir has no suite of its own.
 - Throwaway spec: none. A case is a few commands or one `dart run tapir tapir:run "<step>" "<step>"` batch (steps are verbs such as `tap --ref=q4`, and the last step's output is printed in full); a batch worth rerunning in the retest goes in `<run dir>/specs/<case id>.sh`.
-- Preflight: `dart run tapir tapir:doctor` exits 0 with a `✓ Semantics tree forced on` row. Exit 1 means no `ext.tapir.*` is registered or the Semantics tree is off: one `dart run tapir hot-restart` and a second doctor run tell a missing `TapirPlugin.install()` from a stale session. A command that exits 75 right after a restart only needs a retry. Then `dart run tapir tapir:snap --interactiveOnly` prints refs. A failure falls back as the skill's Prepare phase says.
+- Preflight: `dart run tapir tapir:doctor` exits 0 with a `✓ Semantics tree forced on` row. Exit 1 means no `ext.tapir.*` is registered or the Semantics tree is off: one `dart run tapir hot-restart` and a second doctor run tell a missing `TapirPlugin.install()` from a stale session. A command that exits 75 right after a restart only needs a retry. Then `dart run tapir tapir:snap --interactiveOnly` prints refs. A failure falls back as the table at the top says.
 - Driving, with evidence going into `<run dir>/evidence/`:
 
   ```bash
@@ -90,77 +101,156 @@ Device emulation (user agent, touch, `isMobile`) and a bare resize are different
   dart run tapir hot-restart                             # drops Dart state, keeps the process; persisted storage (login, prefs) survives
   ```
 
-- Responsive: on a web session with `--cdp-port`, `dart run tapir tapir:resize_viewport --width=375 --height=812 --mobile --hold` in a background Bash call (the override ends with the command, and `--hold` kept a 375 by 812 screenshot in a live check), then snapshot and screenshot, then stop that call with `TaskStop`. `tapir:resize_viewport --reset` clears it. `tapir:device_profile --preset=<name>` emulates a device only while its own command runs and leaves just the window size behind, so use `resize_viewport` for the cases and `--reset` after a profile. A native device has no viewport command: one responsive case per device.
+- Fewer calls (each call is a turn):
+  - Setup goes in one batch: `dart run tapir tapir:run "reset_overlays" "navigate --route=/settings" "snap"`. It stops at the first failing step and prints the last step's output in full. `resize_viewport`, `device_profile` and `doctor` do not run inside a batch.
+  - Act and observe in one call: `tapir:tap --ref=e8 --snapshot=diff` returns only the lines the tap changed. It compares with the last unfiltered `tapir:snap`, so take one first; a snap with `--interactiveOnly`, `--grep` or `--within` does not move that baseline. `fill`, `type`, `navigate` and `scroll` take the flag too.
+  - Wait with `tapir:wait_for --text="Saved"`, which exits 1 when the text never comes. `tapir:tap --until="Saved"` exits 0 either way: read `untilMatched` in its output.
+- Fresh state on a web session: close overlays, go back to the start route, and only then `hot-restart`, because a restart keeps the route in the URL. Poll with `tapir:snap` afterwards; a `wait_for` sent during the restart can get lost. In a script (eight of eight starts in a live check, 2 to 5 s each):
+
+  ```bash
+  T() { dart run tapir "$@" 2>&1; }
+  fresh() {   # $1: a text only the untouched start page shows
+    T tapir:reset_overlays > /dev/null
+    for i in 1 2 3 4 5; do T tapir:get_routes | grep -q '"location": "/"' && break; T tapir:navigate_back > /dev/null; done
+    T hot-restart > /dev/null
+    for i in $(seq 1 15); do T tapir:snap | grep -q "$1" && return 0; done
+    echo "NOT FRESH"; return 1
+  }
+  fresh "Total: 30.00" && case_f01      # a case whose start failed does not run its steps
+  ```
+
+  `tapir:navigate --route=/` pushes a second copy of the start page instead of going back to the first. Leave the restart out when no Dart state has to go: one sometimes leaves the headless page drawing without end, which slows every later command.
+- One browser on the app at a time: while a second browser has a Tapir session's URL open, every `tapir:*` command times out after about 11 s, and it works again once that browser is closed. So run the cases that need `qa-browser` together, after the Tapir cases, and `close` it before the next Tapir command. Never `open` or `reload` the tab Tapir drives through `--cdp`: that can cut its debug connection, and the app stops.
+- Focus ring in a headless Chrome that Tapir or Dowel started: the page may not hold the browser's focus, and Flutter then draws no focused field at all. When no field shows focus, not even a plain text field after `tapir:focus`, report the focus cases as BLOCKED instead of filing a missing ring.
+- Keys on macOS while another app is in front: tap, fill, snap and screenshot work. `tapir:press_key` reaches the app only when a widget holds focus, so tap or `tapir:focus` the target first; the case is BLOCKED only when the key still has no effect.
+- Responsive: on a web session with `--cdp-port`, `dart run tapir tapir:resize_viewport --width=375 --height=812 --mobile --hold` in a background Bash call (the override ends with the command, and `--hold` kept a 375 by 812 screenshot in a live check), then snapshot and screenshot, then stop that call with `TaskStop`. `tapir:resize_viewport --reset` clears it. `tapir:device_profile --preset=<name>` emulates a device only while its own command runs and leaves just the window size behind, so use `resize_viewport` for the cases and `--reset` after a profile. The app still sees a desktop browser there and lays out desktop-sized controls, which hid a real overflow at 375 px in a live check. So take the phone case of a web session in `qa-browser` after the Tapir cases: `set device "Pixel 9"`, `open <url>`, wait for a text, `set viewport 375 812`, then read `console` for `overflowed` and take the screenshot. A native device has no viewport command: one responsive case per device.
 - Reading the output:
-  - A `✓` line is dispatch, not effect. On a web session an unknown ref prints `✓ Tapped e99` and exits 0 (https://github.com/anilcancakir/tapir/issues/94, open when this was written), so snapshot again after every action and judge by the new snapshot. `(no observable change)` can follow a tap that opened a dialog (https://github.com/anilcancakir/tapir/issues/95). A case that expects no change (a forbidden or disabled control) needs proof that the action reached the widget: a ref from the latest snapshot and no `not_found` in the `--json` body, else the case is BLOCKED.
+  - A `✓` line is dispatch, not effect: judge by the `--snapshot=diff` output or a new snapshot. Read the versions in `pubspec.lock`: below tapir 1.1.0 or dowel 1.0.5, take a separate `tapir:snap` after every action, because there an unknown ref on a web session prints `✓ Tapped e99` and exits 0 (https://github.com/anilcancakir/tapir/issues/94) and `(no observable change)` can follow a tap that opened a dialog (https://github.com/anilcancakir/tapir/issues/95). A case that expects no change (a forbidden or disabled control) needs proof that the action reached the widget: a ref from the latest snapshot and no `not_found` in the `--json` body, else the case is BLOCKED.
   - A stale ref after a rebuild needs a new snapshot. A text field snapshots as nested `textbox` nodes: use the ref marked `typeable: true`, or `tapir:fill`.
   - A snapshot starts with `⚠ N render error(s) captured` when the screen threw; `tapir:exceptions` has the detail, and it is a finding.
 
-### Playwright Test
+### agent-browser
 
-- Marker: `playwright.config.ts`, `.js` or `.mjs` at the project root, or `@playwright/test` in `package.json`.
-- Boot: usually the config's `webServer` block starts the app. If the config has none, `ac:qa` boots the dev command from `package.json` or `CLAUDE.md`, then runs the readiness probe.
-- Existing suite: `npx playwright test`.
-- Throwaway spec: a positional path does not widen discovery (tests are collected from `testDir`), so write a temp config in the run dir at `<run dir>/playwright.config.ts` and point `-c` at it. Playwright resolves `testDir`, `outputDir` and `webServer.cwd` against the config file's directory (`config.ts` L174, `webServerPlugin.ts` L76), so each must be reset:
+The default for every web page that is not a Flutter app with Tapir. One small native client talks to a headless browser that stays open for the run, so a command costs milliseconds.
 
-  ```ts
-  import { defineConfig } from '@playwright/test';
-  import base from '<absolute path to the project playwright.config.ts>';
+- Marker: `command -v agent-browser` succeeds. When it is missing, use the playwright-cli fallback and add a `## Known gaps` bullet naming `npm i -g agent-browser`; do not install it.
+- Prepare (`ac:qa` does this once): `sh <this skill's directory>/scripts/agent-browser-setup.sh <run dir> <run id>`. It writes the wrapper `<run dir>/qa-browser`, which pins this run's session and a headless config, and prints which browser it will start: `chrome-headless-shell` when Playwright has downloaded one (about a quarter of full Chrome's memory on a plain page), else the installed Chrome, headless as well. Exit 2 means agent-browser is missing. A browser nobody closed stops by itself after ten idle minutes, so it needs no lease.
+- Call the wrapper by its full, quoted path every time. A variable set in one Bash call is empty in the next, and an empty `$b open <url>` is the macOS `open` command, which puts the page in the user's own browser.
+- Preflight: `"<run dir>/qa-browser" open <url>` prints the page title, then `"<run dir>/qa-browser" snapshot -i` prints refs. A failure falls back to playwright-cli.
+- Commands, each written after the wrapper path:
 
-  export default defineConfig({
-    ...base,
-    testDir: './specs',
-    testMatch: '**/*.spec.ts',
-    outputDir: './evidence/pw-output',
-    webServer: base.webServer
-      ? { ...base.webServer, cwd: '<absolute project root>' }
-      : undefined,
-    projects: base.projects?.map((project) => ({ ...project, testDir: './specs' })),
-  });
+  ```text
+  open <url>
+  snapshot                                 all text and controls with refs; -s "#main" for one part, -i for headings and controls only
+  find label "Email" fill "qa@example.com"
+  find role button click --name "Save" --exact
+  click @e3                                the same by ref
+  wait --text "Saved"                      also --url "**/dashboard", --fn "<js condition>", --load networkidle, or a selector; exits 1 after 8 s
+  get text "#count"
+  press Tab                                then: eval "document.activeElement.outerHTML"
+  eval "document.documentElement.scrollWidth - document.documentElement.clientWidth"    above 0 is horizontal overflow
+  set viewport 768 1024                    a breakpoint
+  set device "iPhone 15"                   the phone: touch, mobile user agent, scale factor
+  set media dark
+  a11y --tags wcag2aa                      contrast and labels, measured rather than judged from an image
+  errors                                   uncaught exceptions
+  console
+  network requests --filter /api/
+  cookies --json                           httpOnly, secure and sameSite; redact the values
+  dialog accept                            or dialog dismiss: a confirm() or prompt() blocks every other command until then
+  screenshot --full <run dir>/evidence/<case-id>-<slug>.png
   ```
 
-  Run it from the project root: `npx playwright test -c <run dir>/playwright.config.ts`. Setting `testDir` also turns off gitignore filtering, which is what lets specs under the ignored `.ac/` directory run. Keep any `storageState` path absolute (not verified). A `webServer` given as an array needs the `cwd` reset on each entry; a config that exports a function cannot be spread, so fall back to playwright-cli.
-- Preflight: `npx playwright test --list` exits 0 (config loads, browsers present); the project's `testing.quirks` in `CLAUDE.md` read for required env vars.
+- One call for several steps: `batch --bail` stops at the first failing step and exits 1. Pass each step as one quoted argument. The batch strips one level of quotes, so an `eval` needs its own: `"eval \"document.querySelector('#count').textContent\""`.
+- The check after an action: put `wait --text` for the expected text, then `get text` or `snapshot`, right behind the action in the same batch, once per action under test. When nothing should happen, use `wait --load networkidle` and then `snapshot`. Do not judge by `--observe`: it lists headings and controls, so it answers `unchanged` when only a message or a count changed, and in a batch it reports the last action alone.
 
-### Cypress
+  ```bash
+  "<run dir>/qa-browser" batch --bail "open <url>" "wait --text \"Sign in\"" "find label Email fill nobody" "find role button click --name \"Sign in\"" "wait --text \"Enter a valid e-mail\"" "snapshot"
+  ```
 
-- Marker: `cypress.config.ts`, `.js` or `.mjs`, or `cypress` in `package.json`.
-- Boot: Cypress does not start the app; `ac:qa` boots the dev command from `package.json` or `CLAUDE.md`, then runs the readiness probe.
-- Existing suite: `npx cypress run`.
-- Throwaway spec: unverified out of tree. Try once with an absolute spec path and a `specPattern` override, `npx cypress run --spec <run dir>/specs/<name>.cy.ts --config specPattern=<run dir>/specs/**/*.cy.ts`. If Cypress reports no spec found or fails to load the support file, record the attempt under `### Could not run` for that tool and fall back to playwright-cli. Do not retry variations.
-- Preflight: `npx cypress verify` exits 0.
+- Many cases in one call: a script file run with `bash`, one block per case, each starting fresh and printing its ID and what it saw right after the action under test.
 
-### Laravel Dusk
+  ```bash
+  b="<run dir>/qa-browser"; ev="<run dir>/evidence"
+  fresh() {
+    "$b" close > /dev/null 2>&1
+    "$b" state load "<run dir>/tmp/state.json" > /dev/null || echo "SIGN-IN NOT RESTORED"
+    "$b" open "$1" > /dev/null
+  }
+  echo "## F-01 add a task"; fresh <url>
+  "$b" batch --bail "find label Title fill Zed" "find role button click --name Add --exact" "wait --text Zed" "get text #count" | tee "$ev/F-01-add.txt"
+  echo "## F-02 a task survives a reload"; fresh <url>
+  "$b" batch --bail "find label Title fill Yan" "find role button click --name Add --exact" "wait --text Yan" "reload" "wait --text Yan" | tee "$ev/F-02-reload.txt"
+  ```
 
-- Marker: `laravel/dusk` in `composer.json` `require-dev`, plus `tests/Browser/` or `phpunit.dusk.xml`.
-- Boot: Dusk does not start a server (https://laravel.com/docs/12.x/dusk). `ac:qa` starts one, `php artisan serve --no-reload --port=8000`, on the host and port that `APP_URL` names, then the readiness probe. `APP_URL` has to match the served URL exactly or Dusk's requests miss the app.
-- Existing suite: `php artisan dusk`.
-- Throwaway spec: `php artisan dusk <path>` forwards the path to PHPUnit and always loads `phpunit.dusk.xml` (`DuskCommand.php` L139). Whether a file outside `tests/Browser` is picked up is unverified, so try once with `<run dir>/specs/<name>Test.php`; on "no tests executed" or a class-not-found error, fall back to playwright-cli. Dusk still writes its own screenshots to `tests/Browser/screenshots`; name that stray path in the report.
-- Preflight, all of which have to hold:
-  - Chrome and ChromeDriver share a major version: run `php artisan dusk:chrome-driver --detect`.
-  - The test environment does not use `RefreshDatabase` and does not point at an `:memory:` SQLite database, because the browser process and the test process are separate and cannot share either.
-  - No leftover `.env.dusk.*` swap: Dusk copies `.env.dusk.<env>` over `.env` and a crashed run leaves the stale copy behind. If `.env` differs from what `git status` and the project's docs expect, report it and stop; do not repair it.
+- Breakpoints: all sizes of a page fit in one batch, with `set viewport`, the overflow `eval` and `screenshot` for each.
+- Phone: `set device`, then `open` or `reload` the page, because touch starts with the next navigation. The device's own width (393 for "iPhone 15") is the phone case; as its last step `set viewport 375 812` and run the overflow `eval` once more, because a narrower phone can overflow where 393 fits. That call drops touch and the scale factor but keeps the phone's user agent, so `close` before the next size.
+- Fresh state per case: `close`, then `open <url>` starts with no cookies and no storage. To sign in once, run `state save <run dir>/tmp/state.json` after the login and `state load <run dir>/tmp/state.json` before `open` in each case that needs it. The file holds session cookies, so delete it before the report.
+- Two users at once: `S=b "<run dir>/qa-browser" open <url>` drives a second, separate browser. Close it with `S=b "<run dir>/qa-browser" close`.
+- A Flutter web build without Tapir is one canvas until its semantics are on: click `flt-semantics-placeholder` first (seen with playwright-cli, not tried here).
+- Cleanup: `"<run dir>/qa-browser" close` at the end of every run, a failed one included. Never `close --all`: it reaches the sessions of other runs.
+- More: `agent-browser skills get core` prints the tool's own guide, matched to the installed version.
 
-### Pest browser
+### playwright-cli fallback
 
-- Marker: `pestphp/pest-plugin-browser` in `composer.json`.
-- Boot: as the project documents it; the plugin drives Playwright, so `node_modules` needs `playwright` and its browsers. `ac:qa` runs the readiness probe for any URL the suite needs.
-- Existing suite: `./vendor/bin/pest tests/Browser`.
-- Throwaway spec: a file path argument works in-tree. Out of tree, the `Pest.php` `in()` bindings do not apply, so the spec has to carry its own `pest()->extend(...)`. That path is unverified: try once with `./vendor/bin/pest <run dir>/specs/<name>.php`, then fall back to playwright-cli on any failure.
-- Preflight: `composer show pestphp/pest-plugin-browser` and record the version in the report; the plugin has had heavy API churn (PRs #275 and #284), so a case written against another version may not run. `npx playwright --version` exits 0.
+For a web target when agent-browser is missing or fails preflight, and for a case it cannot express.
 
-### Flutter integration_test
+- Marker: `command -v playwright-cli` succeeds; otherwise `npx @playwright/cli` (a project with `playwright` installed locally can also use `npx playwright cli`). Neither available is `could-not-run`.
+- Prepare: write `<run dir>/playwright.json`. Name the channel, because a user config in `~/.playwright/` can set full Chrome.
 
-- Marker: `integration_test` under `dev_dependencies` (with `sdk: flutter`) in `pubspec.yaml`, and an `integration_test/` directory.
-- Boot: no server. A device or browser target is needed: list with `flutter devices`. For a web build that playwright-cli can reach, `ac:qa` serves it with `flutter run -d web-server --web-port 8080` and runs the readiness probe against `http://127.0.0.1:8080`.
-- Existing suite: `flutter test integration_test -d <device id>`. For web, `flutter drive --driver=test_driver/integration_test.dart --target=integration_test/<name>_test.dart -d chrome` with ChromeDriver on port 4444.
-- Throwaway spec: unverified out of tree. Try once with `flutter test <run dir>/specs/<name>_test.dart -d <device id>`; a package-resolution error means fall back, which is only possible for a served web build. With no web target, the cases are `BLOCKED` and the reason goes under `### Could not run`.
-- Preflight: `flutter doctor -v` shows no error for the chosen platform, and the device id appears in `flutter devices`.
+  ```json
+  {"browser": {"browserName": "chromium", "launchOptions": {"channel": "chromium-headless-shell"}}, "codegen": "none"}
+  ```
+
+- Every command starts a Node process, about half a second of CPU, so put a whole case in one script under `<run dir>/specs/` and run it in one call:
+
+  ```bash
+  playwright-cli -s=<run id> open --config=<run dir>/playwright.json <url>      # phone case: add --device="iPhone 15"
+  playwright-cli -s=<run id> --raw run-code --filename=<run dir>/specs/<case-id>.js
+  playwright-cli -s=<run id> snapshot --filename=<run dir>/evidence/<case-id>-<slug>.yaml
+  playwright-cli -s=<run id> close                       # last command of the run
+  ```
+
+  ```js
+  async page => {
+    const errors = [];
+    page.on('pageerror', e => errors.push(e.message));
+    await page.getByLabel('Name').fill('Zed');
+    await page.getByRole('button', { name: 'Add', exact: true }).click();
+    await page.getByText('Added Zed').waitFor();
+    await page.setViewportSize({ width: 768, height: 1024 });
+    await page.screenshot({ path: '<run dir>/evidence/<case-id>-<slug>.png' });
+    return { overflow: await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), errors };
+  }
+  ```
+
+  Wait with `waitFor`, `waitForURL` or `waitForResponse`, not `waitForTimeout`. The default place for files is `.playwright-cli/` in the working directory, so pass a path.
+- Preflight (run by `ac:qa` in its Prepare phase, never by `ac:qa-tester`, which installs nothing): `playwright-cli --help` exits 0, then the `open` above returns the page title. A missing browser is installed once with `playwright-cli install-browser chromium --only-shell`; if that fails, `could-not-run`.
+- Cleanup: `playwright-cli -s=<run id> close` at the end of every run, including after a failure. `close-all` and `kill-all` reach other runs' sessions and the user's own, so leave them alone.
+
+### Project suites
+
+A browser suite the project ships runs once, as the regression case, in its own headless mode. New cases are not written in it. Scope it to the changed area when the suite takes a filter or a path. Read `testing.quirks` in the project's `CLAUDE.md` first, for the environment variables the suite needs. A preflight that fails makes that one case SKIPPED with the reason, not the run.
+
+| Suite | Marker | Run | Before it runs |
+|---|---|---|---|
+| Playwright Test | `playwright.config.*` or `@playwright/test` in `package.json` | `npx playwright test` | `npx playwright test --list` exits 0; the config's `webServer` usually starts the app |
+| Cypress | `cypress.config.*` or `cypress` in `package.json` | `npx cypress run` | `npx cypress verify` exits 0; it does not start the app |
+| Laravel Dusk | `laravel/dusk` in `composer.json` and `tests/Browser/` | `php artisan dusk` | the checks below |
+| Pest browser | `pestphp/pest-plugin-browser` in `composer.json` | `./vendor/bin/pest tests/Browser` | `npx playwright --version` exits 0 |
+| Flutter integration_test | `integration_test` under `dev_dependencies` and an `integration_test/` directory | `flutter test integration_test -d <device id>` | the device is in `flutter devices`; on a desktop device it opens the app window. That command refuses a web device: there it is `flutter drive --driver=test_driver/integration_test.dart --target=integration_test/<name>_test.dart -d web-server` with ChromeDriver on port 4444 |
+
+Dusk needs all of these:
+
+- A server on the exact host and port `APP_URL` names (`php artisan serve --no-reload --port=8000`); Dusk starts none (https://laravel.com/docs/12.x/dusk).
+- Chrome and ChromeDriver on one major version: `php artisan dusk:chrome-driver --detect`.
+- A test environment without `RefreshDatabase` and without an `:memory:` SQLite database, because the browser and the test are separate processes.
+- No leftover `.env.dusk.*` swap: Dusk copies `.env.dusk.<env>` over `.env`, and a crashed run leaves the copy behind. If `.env` differs from what the project's docs expect, report it and stop; do not repair it.
 
 ### Unit runners only
 
-- Marker: a test runner is present (`package.json` `test` script, `vitest.config.*`, `jest.config.*`, `bun` tests, `pytest.ini`, `go test`, `phpunit.xml`, `cargo test`) and no browser tool above matched. This is the same detection `ac:plan` runs in its test infrastructure stage (2c.1); prefer the `testing: {command, single, quirks}` values in `CLAUDE.md` (the shape `/ac:init-project` writes) over re-deriving them.
-- Boot: none for a library or CLI; for a web app with no browser tool, `ac:qa` boots it as in the section above and the tester tests it with the playwright-cli fallback.
+- Marker: a test runner is present (`package.json` `test` script, `vitest.config.*`, `jest.config.*`, `bun` tests, `pytest.ini`, `go test`, `phpunit.xml`, `cargo test`) and the project has no UI. Prefer the `testing: {command, single, quirks}` values in `CLAUDE.md` (the shape `/ac:init-project` writes) over re-deriving them.
+- Boot: none for a library or CLI.
 - Existing suite: `testing.command`, falling back to the detected test command. Run it first as the regression case.
 - Throwaway spec: write the file under `<run dir>/specs/` and run it with the `testing.single` form for one file. Whether the runner discovers files outside its configured roots varies; if it reports no tests found, run the case as a shell command against the CLI or function entry point instead and record the output as evidence.
 - Preflight: the test command exits 0 on the unchanged suite or its failures are recorded as pre-existing before any case runs.
@@ -169,29 +259,4 @@ Device emulation (user agent, touch, `isMobile`) and a bare resize are different
 
 - Marker: no server code and no runner; an `index.html` at the root, or a build output directory (`dist/`, `public/`, `_site/`, `build/`) from a static generator (Astro, Eleventy, Hugo, Jekyll).
 - Boot: build first if the generator's build command is in `package.json` or `CLAUDE.md`, then `ac:qa` serves the output over HTTP: `python3 -m http.server 8080 --directory <output dir>`, then runs the readiness probe. Do not open `file://` URLs: root-relative links and fetches break there and produce false failures.
-- Existing suite: none; the page checks are the cases.
-- Throwaway spec: use the playwright-cli fallback below for every case.
 - Preflight: the output directory exists and contains the page under test.
-
-### playwright-cli fallback
-
-- Marker: `command -v playwright-cli` succeeds; otherwise `npx @playwright/cli` (a project with `playwright` installed locally can also use `npx playwright cli`). Neither available is `could-not-run`.
-- Boot: the server steps above for `Target`; playwright-cli opens pages, it does not start apps.
-- Existing suite: not applicable; this is the exploratory path.
-- Throwaway spec: none. Drive the page with commands, one named session per run (`-s=<run id>`), so parallel runs and leftovers do not collide:
-
-  ```bash
-  playwright-cli -s=<run id> open <url>                  # phone case: add --device="iPhone 15"
-  playwright-cli -s=<run id> snapshot --filename=<run dir>/evidence/<case-id>-<slug>.yaml
-  playwright-cli -s=<run id> fill <ref> "<text>"
-  playwright-cli -s=<run id> click <ref>
-  playwright-cli -s=<run id> resize 768 1024
-  playwright-cli -s=<run id> screenshot --filename=<run dir>/evidence/<case-id>-<slug>.png
-  playwright-cli -s=<run id> console
-  playwright-cli -s=<run id> requests
-  playwright-cli -s=<run id> close                       # last command of the run
-  ```
-
-  Prefer `snapshot` over `screenshot`: it is text, cheap, and gives the element refs the next command needs. Take a screenshot only for visual evidence (design and responsive cases). Pass `--filename` into `<run dir>/evidence/`; the default location is a `.playwright-cli/` directory in the working directory, outside the run dir. `open --device="<name>"` and `--mobile` emulate a phone; `resize <w> <h>` changes only the viewport.
-- Preflight (run by `ac:qa` in its Prepare phase, never by `ac:qa-tester`, which installs nothing): `playwright-cli --help` exits 0, then `playwright-cli open <url>` returns a page snapshot. A missing browser is installed once with `playwright-cli install-browser`; if that fails, `could-not-run`.
-- Cleanup: run `playwright-cli -s=<run id> close` at the end of every run, including after a failure. `close-all` and `kill-all` reach every session on the machine, a parallel QA run's and the user's own included, so leave them alone.

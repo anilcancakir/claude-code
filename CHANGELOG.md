@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- `/ac:qa` tests normal web pages with [agent-browser](https://www.npmjs.com/package/agent-browser), always headless, and falls back to playwright-cli where it is not installed (`npm i -g agent-browser`). The same 13 steps took 0.17 s of CPU against 5.6 s. On an app with 12 seeded bugs the old and the new tester both found all 12, at about the same time and cost.
+- `/ac:qa` runs a project's own Playwright, Cypress, Dusk or Pest browser suite once, as a regression case, and no longer writes new cases in it.
+- `/ac:qa` has tested rules for Tapir web sessions: a fresh start that goes back to the first page before `hot-restart`, no second browser on the app while Tapir drives it, and the phone case in a browser with a phone user agent, because `resize_viewport --mobile` keeps the desktop layout.
+
 ## [0.57.0] - 2026-12-22
 
 ### Changed
