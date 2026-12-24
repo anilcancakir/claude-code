@@ -27,6 +27,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `/ac:qa` runs a project's own Playwright, Cypress, Dusk or Pest browser suite once, as a regression case, and no longer writes new cases in it.
 - `/ac:qa` has tested rules for Tapir web sessions: a fresh start that goes back to the first page before `hot-restart`, no second browser on the app while Tapir drives it, and the phone case in a browser with a phone user agent, because `resize_viewport --mobile` keeps the desktop layout.
 - `/ac:qa` drives a Flutter app the way the project's installed `tapir` skill says, starts a Tapir web session without a visible Chrome window, and stops an unusable session before it falls back to a browser.
+- `/ac:qa` tests a Flutter app on Flutter's windowless `flutter-tester` device when the installed tapir and dowel support it (tapir 1.1.1 and dowel 1.1.0 do not yet). Such a run opens no browser and never touches an app session you have open; Chrome replaces it when you ask for it or when the change cannot run there, and what the device cannot show is reported as not covered.
 
 ### Removed
 
