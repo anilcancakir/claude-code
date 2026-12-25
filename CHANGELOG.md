@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.60.0] - 2026-12-25
+
 ### Changed
 
 - `ac-replace` helps a refused call along. A SEARCH that holds part of a line, or the wrong indentation, is answered with the file's own lines, or with the line numbers when several places match, and a refused call with several blocks keeps its input in a temp file, so only the wrong block has to be corrected.
