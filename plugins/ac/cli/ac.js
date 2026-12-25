@@ -55099,14 +55099,17 @@ function extractTarball(ghArgs, dir) {
 }
 
 // src/replace.ts
-import { accessSync, constants as constants6, readFileSync as readFileSync16, statSync as statSync15, writeFileSync as writeFileSync8 } from "node:fs";
-import { resolve as resolve11 } from "node:path";
+import { accessSync, constants as constants6, mkdtempSync as mkdtempSync2, readFileSync as readFileSync16, statSync as statSync15, writeFileSync as writeFileSync8 } from "node:fs";
+import { tmpdir as tmpdir6 } from "node:os";
+import { join as join25, resolve as resolve11 } from "node:path";
 var HEADER_PREFIX = "=== ";
 var FENCE_PREFIX = "```";
 var SEARCH = "<<<<<<< SEARCH";
 var DIVIDER = "=======";
 var REPLACE = ">>>>>>> REPLACE";
 var REPLACE_ALL = ">>>>>>> REPLACE ALL";
+var HINT_LINES = 5;
+var HINT_CHARS = 2000;
 var BOM = "\uFEFF";
 var REPLACE_HELP = `Aider-style blocks on stdin, through a quoted heredoc so the shell expands nothing:
 
@@ -55125,7 +55128,8 @@ with their indentation, and must match exactly once; end a block with ">>>>>>> R
 replace every occurrence instead. An empty REPLACE deletes the lines. Blocks run in order, so a later
 block sees the earlier ones' result. SEARCH cannot hold a line that is only "=======".
 
-Every block is checked before anything is written: one miss writes no file at all.
+Every block is checked before anything is written: one miss writes no file at all. A refused call with
+several blocks keeps its input in a temp file: correct that and run "ac-replace < <file>".
 Exit 0 applied, 1 a block did not match (nothing written), 2 bad input.`;
 
 class InputError extends Error {
@@ -55145,7 +55149,28 @@ ${REPLACE_HELP}`).action(async () => {
     };
     const input = process.stdin.isTTY ? "" : await readStdin();
     process.exitCode = runReplace(input, process.cwd(), io);
+    if (process.exitCode !== 0) {
+      keepRefused(input, process.cwd(), io);
+    }
   });
+}
+function keepRefused(input, cwd, io) {
+  if (input.split(`
+`).filter((line) => line === SEARCH).length < 2) {
+    return;
+  }
+  let kept;
+  try {
+    kept = join25(mkdtempSync2(join25(tmpdir6(), "ac-probe.")), "refused.txt");
+    writeFileSync8(kept, input);
+  } catch (error) {
+    io.writeError(`ac replace: input not kept: ${error instanceof Error ? error.message : String(error)}`);
+    return;
+  }
+  io.writeError(`ac replace: input kept in ${kept}; correct it there and run: ` + `cd ${shellQuote(cwd)} && ac-replace < ${shellQuote(kept)}`);
+}
+function shellQuote(text) {
+  return `'${text.replaceAll("'", "'\\''")}'`;
 }
 function runReplace(input, cwd, io) {
   let edits;
@@ -55386,19 +55411,46 @@ function splice(file, start, count, replacement) {
 }
 function missHint(file, block) {
   const trimmed = matchesAt(file.lines.map((line) => line.trim()), block.search.map((line) => line.trim()));
-  if (trimmed.length === 1) {
-    return `; line ${(trimmed[0] ?? 0) + 1} matches once whitespace at the line ends is ignored, so copy the ` + "file's exact indentation";
+  if (trimmed.length > 0) {
+    return `; ${lineList(trimmed)} ${trimmed.length === 1 ? "matches" : "match"} once whitespace at the line ` + `ends is ignored${copyAdvice(file, trimmed, block.search.length)}`;
   }
-  const offset = file.lines.join(`
-`).indexOf(block.search.join(`
-`));
-  if (offset === -1) {
-    return "";
+  const partial = partialMatchesAt(file.lines, block.search);
+  if (partial.length > 0) {
+    return `; it matches inside ${lineList(partial)}, and SEARCH takes whole lines` + copyAdvice(file, partial, block.search.length);
   }
-  const line = file.lines.join(`
-`).slice(0, offset).split(`
-`).length;
-  return `; it matches inside line ${line}, and SEARCH takes whole lines, so copy that line in full`;
+  return "";
+}
+function partialMatchesAt(lines, search) {
+  const [first = "", ...rest] = search;
+  if (rest.length === 0) {
+    return lines.flatMap((line, index) => line.includes(first) ? [index] : []);
+  }
+  const last = rest.pop() ?? "";
+  return lines.flatMap((line, index) => {
+    const matches = line.endsWith(first) && rest.every((middle, offset) => lines[index + 1 + offset] === middle) && lines[index + 1 + rest.length]?.startsWith(last) === true;
+    return matches ? [index] : [];
+  });
+}
+function lineList(starts) {
+  const shown = starts.slice(0, HINT_LINES).map((start) => start + 1).join(", ");
+  const hidden = starts.length - HINT_LINES;
+  return `${starts.length === 1 ? "line" : "lines"} ${shown}${hidden > 0 ? ` and ${hidden} more` : ""}`;
+}
+function copyAdvice(file, starts, count) {
+  if (starts.length > 1) {
+    return "; copy the one you mean in full, with a neighbouring line that makes it unique";
+  }
+  const start = starts[0] ?? 0;
+  const lines = file.lines.slice(start, start + Math.min(count, HINT_LINES));
+  const text = lines.join(`
+`);
+  if (text.length > HINT_CHARS) {
+    return "; it is too long to print, so copy it from the file";
+  }
+  const hidden = count - lines.length;
+  return `; the file has:
+${text}${hidden > 0 ? `
+(${plural(hidden, "more line")})` : ""}`;
 }
 function plural(count, noun) {
   return `${count} ${noun}${count === 1 ? "" : "s"}`;
@@ -55413,8 +55465,8 @@ async function readStdin() {
 
 // src/tmp-sweep.ts
 import { lstatSync as lstatSync4, readdirSync as readdirSync10, realpathSync as realpathSync6, rmSync as rmSync5 } from "node:fs";
-import { tmpdir as tmpdir6 } from "node:os";
-import { join as join25 } from "node:path";
+import { tmpdir as tmpdir7 } from "node:os";
+import { join as join26 } from "node:path";
 var MINUTE_MILLIS = 60000;
 var FLUTTER_NAME = /^flutter_tools\.[A-Za-z0-9]{6}$/;
 var FLUTTER_MIN_AGE_MILLIS = 30 * MINUTE_MILLIS;
@@ -55426,11 +55478,11 @@ var START_TOLERANCE_MILLIS = 2000;
 function defaultTmpSweepDeps() {
   const uid = currentUid();
   return {
-    flutterRoots: [tmpdir6()],
+    flutterRoots: [tmpdir7()],
     probeRoots: [
-      tmpdir6(),
+      tmpdir7(),
       "/tmp",
-      join25(process.env.CLAUDE_CODE_TMPDIR || "/tmp", `claude-${uid}`)
+      join26(process.env.CLAUDE_CODE_TMPDIR || "/tmp", `claude-${uid}`)
     ],
     uid,
     now: () => new Date,
@@ -55493,7 +55545,7 @@ function findCandidates(roots, pattern, minAgeMillis, now, uid) {
   const candidates = [];
   for (const root of realRoots) {
     for (const name of readdirSync10(root).filter((entry) => pattern.test(entry)).sort()) {
-      const path = join25(root, name);
+      const path = join26(root, name);
       const stats = ifExists(() => lstatSync4(path));
       if (stats === undefined) {
         continue;
@@ -55879,4 +55931,4 @@ registerReplaceCommands(program2);
 registerMemoryCommands(program2);
 await program2.parseAsync(process.argv);
 
-//# debugId=2DC96BEE0C11461664756E2164756E21
+//# debugId=78028E1033E0465764756E2164756E21

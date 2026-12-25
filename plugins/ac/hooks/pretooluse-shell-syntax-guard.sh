@@ -239,6 +239,7 @@ case "$construct" in
             + " foreground sleep holds the turn and nothing else can happen while it runs. Run the job with"
             + " `run_in_background` and wait for its completion notification, or, to wait for a condition, use the"
             + " Monitor tool with an until-loop such as `until <check>; do sleep 5; done`."
+            + " Nothing in this command ran, its other parts included."
         )
     }
 }'
@@ -254,6 +255,7 @@ case "$construct" in
             + $construct + "`). Claude Code reads that pair as the end of an arithmetic expansion, so it would stop"
             + " at a permission prompt that bypass mode does not skip. Put one space between the two closing"
             + " parentheses, `$(cmd | (cd dir && other) )`, or drop the inner parentheses."
+            + " Nothing in this command ran."
         )
     }
 }'
@@ -274,7 +276,7 @@ jq -n --arg construct "$construct" '{
             + " use `tr` for a case change, and an intermediate variable instead of `${${...}}` or a subscript"
             + " flag. Avoid bash-only forms such as `${var^^}` and `mapfile`, and quote `\"$var\"`, because zsh"
             + " does not word-split an unquoted variable. Or use the Grep and Glob tools, or write the logic to a"
-            + " script file and run that."
+            + " script file and run that. Nothing in this command ran."
         )
     }
 }'

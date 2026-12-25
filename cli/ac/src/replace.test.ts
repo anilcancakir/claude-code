@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import type { SpawnSyncReturns } from "node:child_process";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runReplace } from "./replace.ts";
@@ -39,6 +40,22 @@ function read(path: string): string {
 
 function run(input: string): number {
     return runReplace(input, scratch, io);
+}
+
+function replaceCommand(input: string, env: NodeJS.ProcessEnv = process.env): SpawnSyncReturns<string> {
+    return spawnSync(
+        "bun",
+        [
+            join(import.meta.dir, "index.ts"),
+            "replace",
+        ],
+        {
+            cwd: scratch,
+            env,
+            input,
+            encoding: "utf8",
+        },
+    );
 }
 
 describe("runReplace", () => {
@@ -233,8 +250,40 @@ describe("runReplace", () => {
         expect(run("=== a.dart\n<<<<<<< SEARCH\nfast: true\n=======\nfast: false\n>>>>>>> REPLACE\n")).toBe(1);
         expect(err[0]).toBe(
             "ac replace: a.dart block 1: SEARCH not found; it matches inside line 2, and SEARCH takes whole "
-                + "lines, so copy that line in full",
+                + "lines; the file has:\n  run(fast: true);",
         );
+    });
+
+    test("shows every line a partial SEARCH runs through, up to five", () => {
+        put("a.txt", "one 1\ntwo\nthree\nfour\nfive\nsix 6\n");
+
+        expect(run("a.txt\n<<<<<<< SEARCH\n1\ntwo\nthree\nfour\nfive\nsix\n=======\nx\n>>>>>>> REPLACE\n")).toBe(1);
+        expect(err[0]).toEndWith("the file has:\none 1\ntwo\nthree\nfour\nfive\n(1 more line)");
+    });
+
+    test("names every place a wrong indent could mean instead of printing the first", () => {
+        put("a.ts", "a\n    x: 1,\nb\n        x: 1,\n");
+
+        expect(run("a.ts\n<<<<<<< SEARCH\n  x: 1,\n=======\n  x: 2,\n>>>>>>> REPLACE\n")).toBe(1);
+        expect(err[0]).toBe(
+            "ac replace: a.ts block 1: SEARCH not found; lines 2, 4 match once whitespace at the line ends is "
+                + "ignored; copy the one you mean in full, with a neighbouring line that makes it unique",
+        );
+    });
+
+    test("names at most five places for a partial SEARCH that many lines hold", () => {
+        put("a.txt", "x1\n".repeat(7));
+
+        expect(run("a.txt\n<<<<<<< SEARCH\nx\n=======\ny\n>>>>>>> REPLACE\n")).toBe(1);
+        expect(err[0]).toContain("it matches inside lines 1, 2, 3, 4, 5 and 2 more, and SEARCH takes whole lines;");
+    });
+
+    test("prints no line that would flood the caller", () => {
+        put("a.min.js", `${"x".repeat(5_000)}needle\n`);
+
+        expect(run("a.min.js\n<<<<<<< SEARCH\nneedle\n=======\ny\n>>>>>>> REPLACE\n")).toBe(1);
+        expect(err[0]).toEndWith("inside line 1, and SEARCH takes whole lines; it is too long to print, so copy it "
+            + "from the file");
     });
 
     test("refuses a file that is not UTF-8 instead of rewriting it", () => {
@@ -278,7 +327,7 @@ describe("runReplace", () => {
         expect(run("=== a.dart\n<<<<<<< SEARCH\n  final int x;\n=======\n  final int y;\n>>>>>>> REPLACE\n")).toBe(1);
         expect(err[0]).toBe(
             "ac replace: a.dart block 1: SEARCH not found; line 2 matches once whitespace at the line ends "
-                + "is ignored, so copy the file's exact indentation",
+                + "is ignored; the file has:\n    final int x;",
         );
     });
 
@@ -348,22 +397,53 @@ describe("ac replace command", () => {
     test("reads the blocks from stdin and edits relative to the working directory", () => {
         put("a.txt", "old\n");
 
-        const result = spawnSync(
-            "bun",
-            [
-                join(import.meta.dir, "index.ts"),
-                "replace",
-            ],
-            {
-                cwd: scratch,
-                input: "=== a.txt\n<<<<<<< SEARCH\nold\n=======\nnew\n>>>>>>> REPLACE\n",
-                encoding: "utf8",
-            },
-        );
+        const result = replaceCommand("=== a.txt\n<<<<<<< SEARCH\nold\n=======\nnew\n>>>>>>> REPLACE\n");
 
         expect(result.stderr).toBe("");
         expect(result.stdout).toBe("a.txt:1 replaced 1 line with 1\n");
         expect(result.status).toBe(0);
         expect(read("a.txt")).toBe("new\n");
+    });
+
+    test("keeps a refused batch in a file that can be corrected and sent again", () => {
+        put("a.txt", "a\nb\n");
+
+        const refused = replaceCommand("a.txt\n<<<<<<< SEARCH\na\n=======\nA\n>>>>>>> REPLACE\n"
+            + "<<<<<<< SEARCH\nc\n=======\nC\n>>>>>>> REPLACE\n");
+        const kept = /kept in (\S+);/.exec(refused.stderr)?.[1] ?? "";
+
+        expect(refused.status).toBe(1);
+        expect(refused.stderr).toContain(`run: cd '${realpathSync(scratch)}' && ac-replace < '${kept}'`);
+        expect(kept).toMatch(/\/ac-probe\.\w{6}\//);
+        expect(read("a.txt")).toBe("a\nb\n");
+
+        const corrected = readFileSync(kept, "utf8").replace("SEARCH\nc\n", "SEARCH\nb\n");
+        rmSync(join(kept, ".."), { recursive: true });
+
+        expect(replaceCommand(corrected).status).toBe(0);
+        expect(read("a.txt")).toBe("A\nC\n");
+    });
+
+    test("keeps the refusal and its exit code when the copy cannot be saved", () => {
+        const refused = replaceCommand(
+            "gone.txt\n<<<<<<< SEARCH\na\n=======\nA\n>>>>>>> REPLACE\n"
+                + "<<<<<<< SEARCH\nb\n=======\nB\n>>>>>>> REPLACE\n",
+            {
+                ...process.env,
+                TMPDIR: join(scratch, "missing"),
+            },
+        );
+
+        expect(refused.status).toBe(2);
+        expect(refused.stderr).toMatch(/^ac replace: gone\.txt: no such file.*\nac replace: input not kept: .*\n$/);
+    });
+
+    test("keeps no file for a single refused block", () => {
+        put("a.txt", "a\n");
+
+        const refused = replaceCommand("a.txt\n<<<<<<< SEARCH\nc\n=======\nC\n>>>>>>> REPLACE\n");
+
+        expect(refused.status).toBe(1);
+        expect(refused.stderr).not.toContain("kept in");
     });
 });

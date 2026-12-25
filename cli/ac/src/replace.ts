@@ -1,5 +1,6 @@
-import { accessSync, constants, readFileSync, statSync, writeFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { accessSync, constants, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import type { Command } from "commander";
 
 const HEADER_PREFIX = "=== ";
@@ -8,6 +9,10 @@ const SEARCH = "<<<<<<< SEARCH";
 const DIVIDER = "=======";
 const REPLACE = ">>>>>>> REPLACE";
 const REPLACE_ALL = ">>>>>>> REPLACE ALL";
+/** File lines, or line numbers, a miss prints at most, so a long SEARCH cannot flood the caller. */
+const HINT_LINES = 5;
+/** Characters of file text a miss prints at most; a longer excerpt is left out, since a cut line cannot be copied. */
+const HINT_CHARS = 2_000;
 const BOM = "﻿";
 
 const REPLACE_HELP = `Aider-style blocks on stdin, through a quoted heredoc so the shell expands nothing:
@@ -27,7 +32,8 @@ with their indentation, and must match exactly once; end a block with ">>>>>>> R
 replace every occurrence instead. An empty REPLACE deletes the lines. Blocks run in order, so a later
 block sees the earlier ones' result. SEARCH cannot hold a line that is only "=======".
 
-Every block is checked before anything is written: one miss writes no file at all.
+Every block is checked before anything is written: one miss writes no file at all. A refused call with
+several blocks keeps its input in a temp file: correct that and run "ac-replace < <file>".
 Exit 0 applied, 1 a block did not match (nothing written), 2 bad input.`;
 
 /** One SEARCH/REPLACE block, its texts held as lines without line terminators. */
@@ -84,7 +90,39 @@ export function registerReplaceCommands(program: Command): void {
             };
             const input = process.stdin.isTTY ? "" : await readStdin();
             process.exitCode = runReplace(input, process.cwd(), io);
+            if (process.exitCode !== 0) {
+                keepRefused(input, process.cwd(), io);
+            }
         });
+}
+
+/**
+ * Saves a refused input of several blocks, so the caller corrects one block instead of writing all of them
+ * again. The directory name is the one `ac tmp sweep` deletes after a day. The printed command names `cwd`,
+ * because block paths resolve against it and the caller's next shell may start in another checkout.
+ */
+function keepRefused(input: string, cwd: string, io: ReplaceIo): void {
+    if (input.split("\n").filter((line) => line === SEARCH).length < 2) {
+        return;
+    }
+    let kept: string;
+    try {
+        kept = join(mkdtempSync(join(tmpdir(), "ac-probe.")), "refused.txt");
+        writeFileSync(kept, input);
+    } catch (error) {
+        // The refusal and its exit code are the answer; an unusable temp directory only costs the copy.
+        io.writeError(`ac replace: input not kept: ${error instanceof Error ? error.message : String(error)}`);
+
+        return;
+    }
+    io.writeError(
+        `ac replace: input kept in ${kept}; correct it there and run: `
+            + `cd ${shellQuote(cwd)} && ac-replace < ${shellQuote(kept)}`,
+    );
+}
+
+function shellQuote(text: string): string {
+    return `'${text.replaceAll("'", "'\\''")}'`;
 }
 
 /**
@@ -393,18 +431,63 @@ function missHint(file: FileBuffer, block: Block): string {
         file.lines.map((line) => line.trim()),
         block.search.map((line) => line.trim()),
     );
-    if (trimmed.length === 1) {
-        return `; line ${(trimmed[0] ?? 0) + 1} matches once whitespace at the line ends is ignored, so copy the `
-            + "file's exact indentation";
+    if (trimmed.length > 0) {
+        return `; ${lineList(trimmed)} ${trimmed.length === 1 ? "matches" : "match"} once whitespace at the line `
+            + `ends is ignored${copyAdvice(file, trimmed, block.search.length)}`;
     }
 
-    const offset = file.lines.join("\n").indexOf(block.search.join("\n"));
-    if (offset === -1) {
-        return "";
+    const partial = partialMatchesAt(file.lines, block.search);
+    if (partial.length > 0) {
+        return `; it matches inside ${lineList(partial)}, and SEARCH takes whole lines`
+            + copyAdvice(file, partial, block.search.length);
     }
-    const line = file.lines.join("\n").slice(0, offset).split("\n").length;
 
-    return `; it matches inside line ${line}, and SEARCH takes whole lines, so copy that line in full`;
+    return "";
+}
+
+/** Line indexes where `search` starts as plain text, at most once per line. */
+function partialMatchesAt(lines: readonly string[], search: readonly string[]): number[] {
+    const [first = "", ...rest] = search;
+    if (rest.length === 0) {
+        return lines.flatMap((line, index) => (line.includes(first) ? [index] : []));
+    }
+    const last = rest.pop() ?? "";
+
+    return lines.flatMap((line, index) => {
+        const matches = line.endsWith(first)
+            && rest.every((middle, offset) => lines[index + 1 + offset] === middle)
+            && lines[index + 1 + rest.length]?.startsWith(last) === true;
+
+        return matches ? [index] : [];
+    });
+}
+
+/** `line 4`, or `lines 4, 9 and 3 more` past the hint limit. */
+function lineList(starts: readonly number[]): string {
+    const shown = starts.slice(0, HINT_LINES).map((start) => start + 1).join(", ");
+    const hidden = starts.length - HINT_LINES;
+
+    return `${starts.length === 1 ? "line" : "lines"} ${shown}${hidden > 0 ? ` and ${hidden} more` : ""}`;
+}
+
+/**
+ * What to copy into SEARCH: the file's own lines when one place matches. Several places get no text, because
+ * lines ready to paste would steer the caller to the first one, which may not be the one it means.
+ */
+function copyAdvice(file: FileBuffer, starts: readonly number[], count: number): string {
+    if (starts.length > 1) {
+        return "; copy the one you mean in full, with a neighbouring line that makes it unique";
+    }
+
+    const start = starts[0] ?? 0;
+    const lines = file.lines.slice(start, start + Math.min(count, HINT_LINES));
+    const text = lines.join("\n");
+    if (text.length > HINT_CHARS) {
+        return "; it is too long to print, so copy it from the file";
+    }
+    const hidden = count - lines.length;
+
+    return `; the file has:\n${text}${hidden > 0 ? `\n(${plural(hidden, "more line")})` : ""}`;
 }
 
 function plural(count: number, noun: string): string {

@@ -97,6 +97,9 @@ function denyReason(result: HookResult): string {
     };
     expect(output.hookSpecificOutput?.hookEventName).toBe("PreToolUse");
     expect(output.hookSpecificOutput?.permissionDecision).toBe("deny");
+    expect(output.hookSpecificOutput?.permissionDecisionReason).toEndWith(
+        "\n\nNothing in this command ran, its other parts included.",
+    );
 
     return output.hookSpecificOutput?.permissionDecisionReason ?? "";
 }

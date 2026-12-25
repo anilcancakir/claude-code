@@ -285,7 +285,7 @@ else
     why="'$matched' cannot be undone from inside the session (or, for sed -i and perl -i, belongs to the Edit tool), so it stays denied under any away run whatever the request named."
 fi
 
-deny "ac away guard: $why
+deny "ac away guard: $why Nothing in this command ran, its other parts included.
 
 Record the action as deferred under ## Blocked in $decisions (what, why it was denied) and continue every other independent part of the run; the user picks it up from the closing report. Edit files with the Edit tool and remove named files with a plain rm. Do not work around this guard.
 

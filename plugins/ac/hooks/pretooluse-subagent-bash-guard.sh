@@ -754,7 +754,10 @@ findings="$(perl -e "$scan_src" -- "$cmd" "$blanked" "${HOME:-}" "$cwd" "${CLAUD
 [ -n "$findings" ] || exit 0
 
 deny() {
-    jq -cn --arg r "$1" '{hookSpecificOutput: {hookEventName: "PreToolUse",
+    # In a chain such as an edit and its tests, the other parts are easily taken for done.
+    jq -cn --arg r "$1
+
+Nothing in this command ran, its other parts included." '{hookSpecificOutput: {hookEventName: "PreToolUse",
       permissionDecision: "deny", permissionDecisionReason: $r}}'
     exit 0
 }
