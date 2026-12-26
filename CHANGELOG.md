@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.62.0] - 2026-12-26
+
 ### Added
 
 - `ac:label-hub` and `ac label` run an image labelling job in any project. Claude, Kiro or your own model labels each picture with a confidence, and you answer only the items under a threshold and a random blind sample on a local page. `ac label compare` shows which model is right most often on that sample, `status` proposes a threshold from it, and `ac label export` writes a training-ready dataset (Hugging Face image folder, classifier folders, YOLO or COCO). Tasks and your answers live in `.ac/label/`, committed with the project.
