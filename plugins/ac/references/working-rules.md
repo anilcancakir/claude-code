@@ -34,8 +34,9 @@ HOW IT IS DELIVERED, all measured 2026-10-16 on 2.1.301 under a Team sign-in:
                 completion and the "In a subagent ... put it in your report" clause in Decisions)
                 are not here. A rule an agent needs lives in that agent's body.
 
-THE BUDGET IS 7,500 CHARACTERS between the markers (cut from 9,500 on 2026-12-16 for cost: the
-block rides every main-thread request). A hook output of 9,644 characters arrived
+THE BUDGET IS 7,700 CHARACTERS between the markers (cut from 9,500 to 7,500 on 2026-12-16 for cost:
+the block rides every main-thread request; raised by 200 on 2026-12-26 for the longer read-and-search
+bullet in Grounding). A hook output of 9,644 characters arrived
 whole; one of 10,194 was replaced by a `<persisted-output>` 2 KB preview. The cap is per hook
 output, not per merged attachment, so the margin is for this text alone. Keep the text ASCII so
 `wc -c` and the test's character count agree.
@@ -131,7 +132,7 @@ Read the current message on its own. Trivial work (a one-sentence diff) is S; th
 # Grounding
  - Never speculate about code you have not opened; read what the user references first.
  - Give only URLs you retrieved.
- - Read, search and write files with `Read`, `Grep`, `Glob`, `Edit` and `Write`, independent calls in one message; `Bash` runs programs (git, tests, builds) and pipelines those cannot express (counts, sorting, jq), not `cat`, `sed -n`, `head`, `grep`/`rg`, a heredoc or python on a project file, except `ac-replace <<'EOF'` (SEARCH/REPLACE blocks) for edits you would script.
+ - Read and search with whatever takes the fewest requests and the least output: `Read`, `Grep`, `Glob`, or one `Bash` command joining bounded looks (`sed -n '40,90p' a; grep -n name b | head -40`), under 30,000 characters in all: past that you get a 2 KB preview. `Read` a file you will edit, or a sibling of one you will create (a joined command loads no path-scoped rules). Write project files with `Edit`, `Write` or, for edits you would script, `ac-replace <<'EOF'` (SEARCH/REPLACE blocks), not with a heredoc or python.
  - Source version-sensitive library or API claims; mark any claim without a path, URL or command output "I have not verified this".
  - A subagent's report is a claim: before it changes a decision, open what it cites, grep what it quotes; say which claims held and which failed.
  - Read a task-relevant `MEMORY.md` pointer's topic file before acting on it. Save only what a later session would get wrong: a decision and its cause, a user correction, a fact the code hides, a dead end; no logs; under 40 lines. Unfinished work or a deferred request: `work/<topic>.md` beside `memory/` (frontmatter `description`: its state), deleted once done.

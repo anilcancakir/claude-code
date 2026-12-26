@@ -36,19 +36,19 @@
 #      and passes. The deny fires once per command:
 #      a marker under ${TMPDIR:-/tmp}/ac-bash-edit-guard/, keyed on session id and the command's cksum,
 #      lets the identical command through the second time. AC_BASH_EDIT_GUARD=0 turns this rule off.
-#   f. for the main thread, general-purpose and every ac agent, a command that is nothing but a project
-#      file operation the dedicated tools do with less output: a read (`cat <file>`, `sed -n 'N,Mp'
-#      <file>`, `head [-n N] <file>`, optionally piped into one bare `head`, several joined by ; or &&),
-#      a search (`rg`, or `grep` recursive or over named files, alone and unpiped) or a heredoc write
-#      (`cat > <file> <<EOF`; not for the agents that hold no Write). ac:auto-verifier is exempt, since it
-#      runs criterion commands verbatim and reads their exit codes. Over two
-#      months `sed -n` ranges returned 178.5M chars, `cat <file>` 113M and grep or rg 148M. Any other
-#      command word, a substitution, a cat flag, a regex sed address, a grep flag the Grep tool lacks, a
-#      generated tree (node_modules, vendor, build...), a path outside CLAUDE_PROJECT_DIR (the payload cwd
-#      when unset) or under a temp, system or transcript directory, and a lock, map, minified or binary
-#      file all pass. The deny fires once per class (read, search, write) per agent: a marker under
+#   f. for the main thread, general-purpose and every ac agent that holds Write, a heredoc write of a
+#      project file (`cat > <file> <<EOF` or `cat <<EOF > <file>`, optionally after one cd, nothing after
+#      the closing delimiter). ac:auto-verifier is exempt, since it runs criterion commands verbatim.
+#      An unquoted delimiter whose body expands anything, a path outside CLAUDE_PROJECT_DIR (the payload
+#      cwd when unset) or under a temp, system or transcript directory, and a lock, map, minified or
+#      binary file all pass. The deny fires once per agent: a marker under
 #      ${TMPDIR:-/tmp}/ac-bash-file-guard/, keyed on agent id (session id on the main thread), lets the
-#      agent's later commands of that class run. AC_BASH_FILE_GUARD=0 turns this rule off.
+#      agent's later heredoc writes run. AC_BASH_FILE_GUARD=0 turns this rule off.
+#      This rule leaves shell reads and searches alone. In the ten days to 2026-12-26 denying them cost
+#      1,126 requests (904 reads, 222 searches), each over a context of 130k tokens at the median, and only
+#      39% of the read denials led to a Read. The gain is the request saved, not the output: a median
+#      `sed -n` or `cat` returned two to three times a median Read, and a Bash result over 30,000
+#      characters comes back as a 2 KB preview.
 #   g. for the four plan workers, a whole test suite: `flutter test`, `php artisan test`, `pest`, `phpunit`,
 #      `paratest` or `composer test` with no file, directory or filter. In the four days to 2026-12-24 senior
 #      workers sent about 120 `flutter test` commands that named no test path, on a machine that was already
@@ -78,11 +78,11 @@ set -u
 max_bytes=104857600
 
 # 0. Read the payload. jq is the only parser; without it we cannot judge, so allow.
-#    Without an agent_type only the edit and file rules apply, so a payload naming none of their
+#    Without an agent_type only the edit and heredoc rules apply, so a payload naming none of their
 #    commands ends here, before jq starts; the exact test on the command itself follows below.
 input="$(cat 2>/dev/null)" || exit 0
 case "$input" in
-    *'"agent_type"'* | *sed* | *perl* | *cat* | *head* | *grep* | *rg*) ;;
+    *'"agent_type"'* | *sed* | *perl* | *cat*) ;;
     *) exit 0 ;;
 esac
 command -v jq >/dev/null 2>&1 || exit 0
@@ -120,12 +120,12 @@ cmd="$(printf '%s' "$input" | jq -r '.tool_input.command // empty' 2>/dev/null)"
 [ -n "$cmd" ] || exit 0
 file_on=1
 [ "${AC_BASH_FILE_GUARD:-1}" = 0 ] && file_on=0
-# A caller outside the ac agents is judged for shell edits and file operations only, so most commands end
+# A caller outside the ac agents is judged for shell edits and heredoc writes only, so most commands end
 # here, before perl starts.
 if [ "$in_scope" = 0 ]; then
     case "$cmd" in
         *sed* | *perl*) ;;
-        *cat* | *head* | *grep* | *rg*) [ "$file_on" = 1 ] || exit 0 ;;
+        *cat*'<<'*) [ "$file_on" = 1 ] || exit 0 ;;
         *) exit 0 ;;
     esac
 fi
@@ -378,7 +378,7 @@ scan_src='
     return 1;
   }
 
-  my (@segs, @segc, @toks);
+  my (@segs, @toks);
   my $start = -1;
   my $n = length $blank;
   for (my $i = 0; $i <= $n; $i++) {
@@ -395,7 +395,7 @@ scan_src='
     }
     if ($c =~ /[ \t\r]/ || $c =~ /[;|&\n()`]/) {
       if ($start >= 0) { push @toks, [$start, $i]; $start = -1; }
-      if ($c !~ /[ \t\r]/) { push @segs, [@toks]; push @segc, $c; @toks = (); }
+      if ($c !~ /[ \t\r]/) { push @segs, [@toks]; @toks = (); }
       next;
     }
     # A word that opens with # is a comment to the end of the line, so its words are not operands.
@@ -520,8 +520,8 @@ scan_src='
     }
   }
 
-  # Rule f. A command that is nothing but a file read, a search or a heredoc write goes to Read, Grep or
-  # Write. At most one FILE line, printed after every other finding, so rules a to e still decide first.
+  # Rule f. A heredoc write of a project file goes to Write. At most one FILE line, printed after every other
+  # finding, so rules a to e still decide first.
   my @exempt_roots = grep { $_ ne "" }
     ($tmpd, "/tmp", "/private/tmp", "/var/folders", "/private/var/folders", "/dev", "/proc", $projects);
 
@@ -538,14 +538,6 @@ scan_src='
     return $name =~ /\.min\./ || $name eq "package-lock.json" ? 1 : 0;
   }
 
-  # The Grep tool honours .gitignore, so a search aimed into a generated tree has a reason to use the shell.
-  sub in_generated {
-    my $p = shift;
-    return 0 if $p eq $proj;
-    return scalar grep { /^(?:node_modules|vendor|\.dart_tool|build|dist|Pods|\.pub-cache|\.git)$/ }
-      split m{/}, substr($p, length($proj) + 1);
-  }
-
   # resolve() against a directory a leading cd moved to, which rules a to e never trust.
   sub fres {
     my ($t, $base) = @_;
@@ -554,84 +546,6 @@ scan_src='
     my $p = resolve($t->{r}, $t->{b});
     ($cwd, $has_cd) = ($c0, $h0);
     return $p;
-  }
-
-  # The command word and arguments of a segment, or nothing when it redirects anywhere but stderr to
-  # /dev/null or is not a plain command.
-  sub fwords {
-    my $t = shift;
-    my @w;
-    for (my $k = 0; $k < @$t; $k++) {
-      my $b = $t->[$k]{b};
-      if ($b =~ /^\d*[<>]/) {
-        next if $b eq "2>/dev/null";
-        if ($b eq "2>" && $k + 1 < @$t && $t->[$k + 1]{b} eq "/dev/null") { $k++; next; }
-        return ();
-      }
-      push @w, $t->[$k];
-    }
-    shift @w while @w && $w[0]{b} =~ /^[A-Za-z_][A-Za-z0-9_]*=/;
-    return () unless @w && $w[0]{b} =~ m{^[A-Za-z0-9_./+-]+$};
-    my $c = shift(@w)->{b};
-    $c =~ s{.*/}{};
-    return ($c, \@w);
-  }
-
-  # The operands of a head that takes at most a line count, or undef.
-  sub head_args {
-    my @args = @{ shift() };
-    my @ops;
-    for (my $i = 0; $i < @args; $i++) {
-      my $b = $args[$i]{b};
-      next if $b =~ /^-(?:n?\d+)$/ || $b =~ /^--lines=\d+$/;
-      if ($b eq "-n" && $i + 1 < @args && $args[$i + 1]{b} =~ /^\d+$/) { $i++; next; }
-      return undef if $b =~ /^-/;
-      push @ops, $args[$i];
-    }
-    return \@ops;
-  }
-
-  sub read_target {
-    my ($c, $args, $base) = @_;
-    my @args = @$args;
-    if ($c eq "cat") {
-      return @args == 1 && $args[0]{b} !~ /^-/ ? fres($args[0], $base) : undef;
-    }
-    if ($c =~ /^g?sed$/) {
-      return undef unless @args == 3 && $args[0]{b} eq "-n" && $args[2]{b} !~ /^-/;
-      my $s = $args[1]{r};
-      $s =~ s/^(["\x27])(.*)\1$/$2/s;
-      return $s =~ /^(?:\d+|\$)(?:,(?:\d+|\$))?p$/ ? fres($args[2], $base) : undef;
-    }
-    if ($c eq "head") {
-      my $ops = head_args($args);
-      return defined $ops && @$ops == 1 ? fres($ops->[0], $base) : undef;
-    }
-    return undef;
-  }
-
-  sub search_target {
-    my ($c, $args, $base) = @_;
-    my $kind = $c eq "rg" ? "rg" : "grep";
-    my $parsed = parse($kind, $args);
-    my ($fl, $val, @ops) = ($parsed->{flag}, $parsed->{val}, @{ $parsed->{pos} });
-    # -F, -q and -P have no Grep tool form either: fixed strings, an exit code as the answer, PCRE lookaround.
-    my @lacks = qw(v invert-match L files-without-match z Z null-data null a text json u hidden f file files replace
-      F fixed-strings q quiet P pcre2 type-list);
-    return undef if grep { $fl->{$_} } @lacks;
-    return undef if grep { /^no-ignore/ } keys %$fl;
-    return undef if grep { $_ eq "text" } @{ $val->{"binary-files"} // [] };
-    return undef if ($fl->{o} || $fl->{"only-matching"}) && ($fl->{b} || $fl->{"byte-offset"});
-    # rg -r prints a replacement, which the Grep tool has no form for.
-    return undef if $kind eq "rg" && $fl->{r};
-    shift @ops unless $fl->{e} || $fl->{regexp};
-    my $recursive = $kind eq "rg" || $fl->{r} || $fl->{R} || $fl->{recursive} || $fl->{"dereference-recursive"};
-    return undef unless $recursive || @ops;
-    my @targets = @ops ? (map { fres($_, $base) } @ops) : ($base);
-    for my $p (@targets) {
-      return undef if !defined $p || $p eq "" || file_exempt($p) || in_generated($p);
-    }
-    return $targets[0];
   }
 
   # cat > FILE <<DELIM or cat <<DELIM > FILE, optionally after one cd, with nothing after the closing
@@ -678,71 +592,8 @@ scan_src='
     return "FILE\twrite\t$p";
   }
 
-  sub file_rule {
-    return undef if $proj eq "";
-    my $write = heredoc_write();
-    return $write if defined $write;
-    return undef if $blank =~ /[()`]/;
-
-    # 1. Non-empty segments, each with the separators that end it (a newline counts as ;).
-    my @fs;
-    for my $s (0 .. $#segs) {
-      my $sep = $segc[$s] eq "\n" ? ";" : $segc[$s];
-      if (@{ $segs[$s] }) {
-        my @t = map { { b => substr($blank, $_->[0], $_->[1] - $_->[0]), r => substr($raw, $_->[0], $_->[1] - $_->[0]) } } @{ $segs[$s] };
-        push @fs, { t => \@t, sep => $sep };
-      } elsif (@fs) {
-        $fs[-1]{sep} .= $sep;
-      }
-    }
-    $_->{sep} =~ s/;+/;/g for @fs;
-    return undef unless @fs;
-
-    # 2. One leading cd moves the base the operands resolve against.
-    my $base = $cwd;
-    my ($c, $args) = fwords($fs[0]{t});
-    return undef unless defined $c;
-    if ($c eq "cd") {
-      return undef unless @$args == 1 && @fs > 1 && $fs[0]{sep} =~ /^(?:&&|;)$/;
-      $base = fres($args->[0], $cwd);
-      return undef unless defined $base;
-      shift @fs;
-      ($c, $args) = fwords($fs[0]{t});
-      return undef unless defined $c;
-    }
-
-    # 3. A search stands alone, with no pipe.
-    if ($c =~ /^(?:[ef]?grep|rg)$/) {
-      return undef unless @fs == 1;
-      my $p = search_target($c, $args, $base);
-      return defined $p ? "FILE\tsearch\t$p" : undef;
-    }
-
-    # 4. Reads, each optionally piped into a bare head, joined by ; or && with echo or printf between them.
-    my @paths;
-    for (my $i = 0; $i < @fs; $i++) {
-      my ($wc, $wa) = fwords($fs[$i]{t});
-      return undef unless defined $wc;
-      my $sep = $fs[$i]{sep};
-      if ($wc ne "echo" && $wc ne "printf") {
-        my $p = read_target($wc, $wa, $base);
-        return undef unless defined $p;
-        push @paths, $p;
-        if ($sep eq "|" && $i + 1 < @fs) {
-          my ($hc, $ha) = fwords($fs[++$i]{t});
-          my $ops = defined $hc && $hc eq "head" ? head_args($ha) : undef;
-          return undef unless defined $ops && !@$ops;
-          $sep = $fs[$i]{sep};
-        }
-      }
-      return undef unless $sep =~ /^(?:&&|;)$/;
-    }
-    return undef if !@paths || grep { file_exempt($_) } @paths;
-    return "FILE\tread\t$paths[0]";
-  }
-
   if ($file_on) {
-    my $f = file_rule();
+    my $f = heredoc_write();
     push @found, $f if defined $f;
   }
 
@@ -856,29 +707,20 @@ Run the tests you wrote or edited and the ones that cover the files you changed,
             # ac:auto-verifier runs each criterion's command exactly as written, its exit code being the verdict.
             case "$agent_type" in auto-verifier | ac:auto-verifier) continue ;; esac
             # These agents hold no Write tool, so a heredoc is their only way to write.
-            if [ "$name" = write ]; then
-                case "$agent_type" in
-                    explore | ac:explore | oracle | ac:oracle | librarian | ac:librarian | plan-reviewer | \
-                        ac:plan-reviewer | plan-code-review | ac:plan-code-review | design-director | \
-                        ac:design-director) continue ;;
-                esac
-            fi
+            case "$agent_type" in
+                explore | ac:explore | oracle | ac:oracle | librarian | ac:librarian | plan-reviewer | \
+                    ac:plan-reviewer | plan-code-review | ac:plan-code-review | design-director | \
+                    ac:design-director) continue ;;
+            esac
             owner="$(printf '%s' "$input" | jq -r '.agent_id // empty' 2>/dev/null)"
             [ -n "$owner" ] || owner="$session_id"
             case "$owner" in '' | *[!A-Za-z0-9_-]*) continue ;; esac
             marker_dir="${TMPDIR:-/tmp}/ac-bash-file-guard"
             marker="$marker_dir/$owner-$name"
-            # One deny per class per agent teaches the tool; a repeat is a case the tool cannot serve.
+            # One deny per agent teaches the tool; a repeat is a case the tool cannot serve.
             [ -e "$marker" ] && continue
             { mkdir -p "$marker_dir" && : > "$marker"; } 2>/dev/null || continue
-            case "$name" in
-                read)
-                    deny "ac file guard: read files with the Read tool (file_path, offset, limit), several Read calls in one message when independent; it returns only the range you ask for and a re-read of an unchanged file costs almost nothing. This guard steers each read pattern once per agent; if Read cannot do this (binary, a path it may not reach, a very long line), run the command again." ;;
-                search)
-                    deny "ac file guard: search with the Grep tool (pattern, path, glob or type, output_mode content with -n and -C, or files_with_matches, head_limit); it caps output by default. This guard steers each search pattern once per agent; if Grep cannot do this (a flag it lacks, a path it may not reach), run the command again." ;;
-                write)
-                    deny "ac file guard: create the file with the Write tool (or change it with Edit); it shows the change as a diff and keeps the checks that run after a write in step. This guard steers each heredoc write once per agent; if Write cannot do this (a path it may not reach, content the shell computes), run the command again." ;;
-            esac ;;
+            deny "ac file guard: create the file with the Write tool (or change it with Edit); it shows the change as a diff and keeps the checks that run after a write in step. This guard steers each heredoc write once per agent; if Write cannot do this (a path it may not reach, content the shell computes), run the command again." ;;
     esac
     IFS="$nl"
 done

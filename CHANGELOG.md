@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Shell reads and searches (`cat`, `sed -n`, `head`, `grep`, `rg`) are no longer denied or forbidden to agents: each denial cost a whole request and most agents stayed in the shell anyway. A heredoc write of a project file is still steered to Write once per agent.
+
 ## [0.60.0] - 2026-12-25
 
 ### Changed

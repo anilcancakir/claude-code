@@ -552,7 +552,10 @@ test("a main-thread command no rule can match exits before jq starts", () => {
     chmodSync(join(bin, "jq"), 0o755);
     const env = { PATH: `${bin}:${process.env.PATH}` };
 
-    expect(runEditHook(editPayload("git status --short", undefined, "s-fast"), env)).toEqual(silent);
+    for (const command of ["git status --short", "grep -rn foo src", "rg -n foo src", "head -n 5 README.md"]) {
+        expect({ command, result: runEditHook(editPayload(command, undefined, "s-fast"), env) })
+            .toEqual({ command, result: silent });
+    }
     expect(existsSync(log)).toBe(false);
 
     denyReason(runEditHook(editPayload("sed -i 's/a/b/' f.txt", undefined, "s-fast"), env));
@@ -565,9 +568,6 @@ test("AC_BASH_EDIT_GUARD=0 turns only the edit rule off", () => {
     denyReason(runEditHook(editPayload("find / -name x", "ac:plan-worker-senior"), { AC_BASH_EDIT_GUARD: "0" }));
 });
 
-// Rule f: a whole-file read, a search or a heredoc write through the shell is steered to Read, Grep or Write,
-// once per class per agent. The test root sits under TMPDIR (and on macOS under /var/folders), both of which the
-// rule exempts, so these tests use a project under /var/tmp and name it through CLAUDE_PROJECT_DIR.
 describe("whole test suites from a plan worker", () => {
     const WHOLE_SUITES = [
         "flutter test",
@@ -633,6 +633,9 @@ describe("whole test suites from a plan worker", () => {
     });
 });
 
+// Rule f: a heredoc write of a project file is steered to Write, once per agent; reads and searches through the
+// shell always pass. The test root sits under TMPDIR (and on macOS under /var/folders), both of which the rule
+// exempts, so these tests use a project under /var/tmp and name it through CLAUDE_PROJECT_DIR.
 describe("file operations through the shell", () => {
     let fileProject: string;
 
@@ -685,7 +688,7 @@ describe("file operations through the shell", () => {
 
     function expectDeny(commands: string[], needle: string, agentType = "ac:plan-worker-junior"): void {
         commands.forEach((command, i) => {
-            const result = runFileHook(filePayload(command, agentType, `a-deny-${agentType.replace(":", "-")}-${i}`));
+            const result = runFileHook(filePayload(command, agentType, `a-deny-${i}`));
             const reason = result.stdout === "" ? "" : denyReason(result);
 
             expect({ command, steered: reason.includes(needle) }).toEqual({ command, steered: true });
@@ -694,33 +697,13 @@ describe("file operations through the shell", () => {
 
     const HEREDOC_WRITE = "cat > notes.md <<'EOF'\n# notes\nsome $text `here`\nEOF";
 
-    test("each class is denied once per agent, then passes, and is denied again for another agent", () => {
-        for (const [first, second, needle] of [
-            ["cat README.md", "sed -n '1,5p' src/app.ts", "Read tool"],
-            ["rg -n foo src", "grep -rn bar .", "Grep tool"],
-            [HEREDOC_WRITE, "cat <<EOF > src/b.ts\nplain\nEOF", "Write tool"],
-        ] as const) {
-            expect(denyReason(runFileHook(filePayload(first, "ac:plan-worker-junior", "a-one")))).toContain(needle);
-            expect(runFileHook(filePayload(first, "ac:plan-worker-junior", "a-one"))).toEqual(silent);
-            expect(runFileHook(filePayload(second, "ac:plan-worker-junior", "a-one"))).toEqual(silent);
-            expect(denyReason(runFileHook(filePayload(second, "ac:plan-worker-junior", "a-two")))).toContain(needle);
-        }
-    });
-
-    test("the main thread and general-purpose are covered, the main thread keyed on its session", () => {
-        for (const [agent, agentId] of [[undefined, undefined], ["general-purpose", "a-gp"]] as const) {
-            expect(denyReason(runFileHook(filePayload("cat README.md", agent, agentId)))).toContain("Read tool");
-            expect(runFileHook(filePayload("cat README.md", agent, agentId))).toEqual(silent);
-            expect(denyReason(runFileHook(filePayload("grep -n foo README.md", agent, agentId)))).toContain("Grep tool");
-        }
-    });
-
-    test("an agent outside the ac namespace is left alone", () => {
-        expectPass(["cat README.md", "rg foo", HEREDOC_WRITE], "my-plugin:explore");
-    });
-
-    test("every read shape is steered to Read", () => {
-        expectDeny([
+    test.each([
+        ["the main thread", undefined, undefined],
+        ["general-purpose", "general-purpose", "a-gp"],
+        ["an ac worker", "ac:plan-worker-junior", "a-junior"],
+        ["ac:explore", "ac:explore", "a-explore"],
+    ] as const)("every read and search passes on its first call for %s", (_label, agent, agentId) => {
+        const commands = [
             "cat README.md",
             "sed -n '10,40p' src/app.ts",
             "sed -n 5p src/app.ts",
@@ -735,11 +718,6 @@ describe("file operations through the shell", () => {
             "cd src && cat app.ts",
             `cd ${fileProject} && sed -n '1,9p' README.md`,
             `cat "${fileProject}/README.md"`,
-        ], "Read tool");
-    });
-
-    test("every search shape is steered to Grep", () => {
-        expectDeny([
             "grep -rn foo src",
             "grep -n foo README.md",
             "grep -R foo",
@@ -748,7 +726,32 @@ describe("file operations through the shell", () => {
             "rg -l foo -g '*.ts'",
             "LC_ALL=C grep -rn foo src 2>/dev/null",
             "cd src && rg -n foo",
-        ], "Grep tool");
+        ];
+
+        for (const command of commands) {
+            expect({ command, result: runFileHook(filePayload(command, agent, agentId)) })
+                .toEqual({ command, result: silent });
+        }
+    });
+
+    test("a heredoc write is denied once per agent, then passes, and is denied again for another agent", () => {
+        const second = "cat <<EOF > src/b.ts\nplain\nEOF";
+
+        expect(denyReason(runFileHook(filePayload(HEREDOC_WRITE, "ac:plan-worker-junior", "a-one")))).toContain("Write tool");
+        expect(runFileHook(filePayload(HEREDOC_WRITE, "ac:plan-worker-junior", "a-one"))).toEqual(silent);
+        expect(runFileHook(filePayload(second, "ac:plan-worker-junior", "a-one"))).toEqual(silent);
+        expect(denyReason(runFileHook(filePayload(second, "ac:plan-worker-junior", "a-two")))).toContain("Write tool");
+    });
+
+    test("the main thread and general-purpose are covered, the main thread keyed on its session", () => {
+        for (const [agent, agentId] of [[undefined, undefined], ["general-purpose", "a-gp"]] as const) {
+            expect(denyReason(runFileHook(filePayload(HEREDOC_WRITE, agent, agentId)))).toContain("Write tool");
+            expect(runFileHook(filePayload(HEREDOC_WRITE, agent, agentId))).toEqual(silent);
+        }
+    });
+
+    test("an agent outside the ac namespace is left alone", () => {
+        expectPass([HEREDOC_WRITE], "my-plugin:explore");
     });
 
     test("every heredoc write shape is steered to Write", () => {
@@ -760,7 +763,7 @@ describe("file operations through the shell", () => {
         ], "Write tool");
     });
 
-    test("agents without Write get no heredoc deny, but a read is still steered", () => {
+    test("agents without Write get no heredoc deny", () => {
         for (const agent of [
             "ac:explore",
             "explore",
@@ -771,37 +774,32 @@ describe("file operations through the shell", () => {
             "ac:design-director",
         ]) {
             expectPass([HEREDOC_WRITE], agent);
-            expectDeny(["cat README.md"], "Read tool", agent);
         }
     });
 
-    test("ac:auto-verifier runs criterion commands as written, so no class is steered", () => {
+    test("ac:auto-verifier runs criterion commands as written, so a heredoc write is not steered", () => {
         for (const agent of ["ac:auto-verifier", "auto-verifier"]) {
-            expectPass([HEREDOC_WRITE, "cat README.md", "rg -F 'pin' src"], agent);
+            expectPass([HEREDOC_WRITE], agent);
         }
     });
 
-    test("scratch, system and transcript paths pass", () => {
+    const writeTo = (path: string): string => `cat > ${path} <<'EOF'\nx\nEOF`;
+
+    test("a heredoc into scratch, system and transcript paths passes", () => {
         expectPass([
-            `cat ${root}/x.txt`,
-            "cat /tmp/x.txt",
-            "cat /private/tmp/x.txt",
-            "sed -n '1,5p' /var/folders/ab/T/x.txt",
-            "head -n 5 /dev/null",
-            "head /proc/cpuinfo",
-            "cat > /tmp/x <<EOF\nscratch\nEOF",
-            `rg foo ${root}`,
+            writeTo(`${root}/x.txt`),
+            writeTo("/tmp/x.txt"),
+            writeTo("/private/tmp/x.txt"),
+            writeTo("/var/folders/ab/T/x.txt"),
+            writeTo("/dev/null"),
+            writeTo("/proc/x"),
         ]);
-        // Point HOME inside the project, so only the projects exemption can let the transcript read through.
-        expectPass(
-            ["cat ~/.claude/projects/p/memory/MEMORY.md", "rg foo ~/.claude/projects/p/s.jsonl"],
-            "ac:plan-worker-junior",
-            { HOME: fileProject },
-        );
+        // Point HOME inside the project, so only the projects exemption can let the transcript write through.
+        expectPass([writeTo("~/.claude/projects/p/memory/MEMORY.md")], "ac:plan-worker-junior", { HOME: fileProject });
     });
 
-    test("a path outside the project passes, and the payload cwd stands in for an unset project dir", () => {
-        expectPass(["cat /etc/hosts", "grep -n foo /etc/hosts", "sed -n '1,5p' /Users/x/other/a.md"]);
+    test("a heredoc outside the project passes, and the payload cwd stands in for an unset project dir", () => {
+        expectPass([writeTo("/etc/hosts"), writeTo("/Users/x/other/a.md")]);
 
         const env: Record<string, string | undefined> = { ...process.env, HOME: home, TMPDIR: root };
         delete env.CLAUDE_PROJECT_DIR;
@@ -813,107 +811,28 @@ describe("file operations through the shell", () => {
 
             return { exitCode: result.exitCode, stdout: result.stdout.toString() };
         };
-        expect(denyReason(run("cat README.md", "a-cwd-1"))).toContain("Read tool");
-        expect(run("cat /var/tmp/elsewhere/a.md", "a-cwd-2")).toEqual(silent);
+        expect(denyReason(run(HEREDOC_WRITE, "a-cwd-1"))).toContain("Write tool");
+        expect(run(writeTo("/var/tmp/elsewhere/a.md"), "a-cwd-2")).toEqual(silent);
     });
 
-    test("lock, map, transcript, minified and binary files pass", () => {
+    test("a heredoc into a lock, map, transcript, minified or binary file passes", () => {
         expectPass([
-            "cat s.jsonl",
-            "cat app.js.map",
-            "cat composer.lock",
-            "cat bun.lock",
-            "cat pubspec.lock",
-            "cat yarn.lock",
-            "cat package-lock.json",
-            "cat app.min.js",
-            "head logo.png",
-            "head photo.JPEG",
-            "cat data.sqlite",
-            "sed -n '1,5p' a.pdf",
-            "rg foo dump.db",
-        ]);
+            "s.jsonl",
+            "app.js.map",
+            "composer.lock",
+            "bun.lock",
+            "package-lock.json",
+            "app.min.js",
+            "logo.png",
+            "photo.JPEG",
+            "data.sqlite",
+            "a.pdf",
+            "dump.db",
+        ].map(writeTo));
     });
 
-    test("cat with a flag, a regex sed address or the l command passes", () => {
+    test("an append, an expanding body, a trailing command or an unresolved target passes", () => {
         expectPass([
-            "cat -A a.md",
-            "cat -v a.md",
-            "cat -e a.md",
-            "cat -n a.md",
-            "cat -s a.md",
-            "sed -n '/start/,/end/p' a.md",
-            "sed -n '1,5l' a.md",
-            "sed -n l a.md",
-            "head -c 100 a.md",
-        ]);
-    });
-
-    test("a grep or rg flag the Grep tool lacks passes", () => {
-        expectPass([
-            "grep -v foo a.md",
-            "grep -rv foo src",
-            "rg --invert-match foo",
-            "grep -rL foo src",
-            "grep --files-without-match -r foo src",
-            "rg -z foo",
-            "grep -Z -r foo src",
-            "grep -a foo a.md",
-            "rg --text foo",
-            "rg --json foo",
-            "rg -ob foo",
-            "rg -o -b foo",
-            "rg --no-ignore foo",
-            "rg -u foo",
-            "rg -uu foo",
-            "rg --hidden foo",
-            "rg -F 'a.b(' src",
-            "grep -rF 'a.b(' src",
-            "rg -q foo src",
-            "grep -rq foo src",
-            "rg -P '(?<=a)b' src",
-            "rg --pcre2 foo",
-            "rg --type-list",
-        ]);
-    });
-
-    test("a search inside a dependency, build or git directory passes", () => {
-        expectPass([
-            "rg foo node_modules/x",
-            "grep -rn foo vendor",
-            "rg foo .dart_tool",
-            "rg foo build",
-            "rg foo dist/a.js",
-            "rg foo ios/Pods",
-            "rg foo .pub-cache",
-            "grep -rn foo .git",
-            "cd node_modules && rg foo",
-        ]);
-    });
-
-    test("a substitution, a mixed command, a pipe or a redirect passes", () => {
-        expectPass([
-            "cat $(git ls-files | head -1)",
-            "cat `ls | head -1`",
-            'echo "$(cat README.md)"',
-            "git status; cat README.md",
-            "cat README.md && bun test",
-            "ls; head README.md",
-            "wc -l README.md",
-            "tail -n 20 README.md",
-            "jq . a.json",
-            "awk 'NR<5' a.md",
-            "cat README.md | grep foo",
-            "cat README.md | wc -l",
-            "rg foo | head",
-            "grep -rn foo src | head -5",
-            "sed -n '1,5p' a.md | sort",
-            "cat a.md > b.md",
-            "head a.md >> out.md",
-            "cat src/*.ts",
-            "cat a.md b.md",
-            "cat",
-            "grep foo",
             "cat >> notes.md <<'EOF'\nmore\nEOF",
             "cat > a.md <<EOF\n$(date)\nEOF",
             "cat > a.md <<'EOF'\nx\nEOF\nbun test",
@@ -922,8 +841,8 @@ describe("file operations through the shell", () => {
     });
 
     test("AC_BASH_FILE_GUARD=0 turns only the file rule off", () => {
-        expectPass(["cat README.md", "rg foo", HEREDOC_WRITE], "ac:plan-worker-junior", { AC_BASH_FILE_GUARD: "0" });
-        expectPass(["cat README.md"], "general-purpose", { AC_BASH_FILE_GUARD: "0" });
+        expectPass([HEREDOC_WRITE], "ac:plan-worker-junior", { AC_BASH_FILE_GUARD: "0" });
+        expectPass([HEREDOC_WRITE], "general-purpose", { AC_BASH_FILE_GUARD: "0" });
         expect(
             denyReason(
                 runFileHook(filePayload("sed -i 's/a/b/' README.md", "ac:plan-worker-junior", "a-off"), {
