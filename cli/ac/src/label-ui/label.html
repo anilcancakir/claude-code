@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Label</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="ui/app.css">
+<link rel="stylesheet" href="ui/label.css">
+</head>
+<body class="lb-page">
+<header class="rv-header lb-header">
+    <div class="lb-heading">
+        <div class="rv-eyebrow" id="eyebrow"></div>
+        <h1 id="title"></h1>
+    </div>
+    <nav class="lb-filters" id="filters"></nav>
+    <div class="rv-header-end">
+        <span class="rv-save" id="save" role="status"></span>
+        <span class="rv-count" id="count"></span>
+        <a class="rv-button rv-button--quiet" id="tasks-link" href="#" hidden></a>
+        <button type="button" class="rv-button" id="finish" hidden></button>
+        <button type="button" class="rv-button" id="help-button" aria-haspopup="dialog">?</button>
+    </div>
+</header>
+<p class="rv-banner lb-offline" id="offline" role="alert" hidden></p>
+<main id="main" class="lb-main"></main>
+<div class="lb-toast" id="toast" role="status" hidden></div>
+<dialog class="lb-help" id="help"></dialog>
+<script src="ui/common.js"></script>
+<script src="ui/label.js"></script>
+</body>
+</html>

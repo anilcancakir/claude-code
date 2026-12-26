@@ -15,9 +15,9 @@ import {
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import type { Command } from "commander";
+import { isAlive, isErrno } from "./hub-files.ts";
 import { runGh } from "./pr-watch.ts";
 import type { GhResult } from "./pr-watch.ts";
-import { isAlive, isErrno } from "./review-store.ts";
 
 const DEFAULT_MAX_MB = 200;
 const SPEC_PATTERN = /^([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)(?:@(\S+))?$/;

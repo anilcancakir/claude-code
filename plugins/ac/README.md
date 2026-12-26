@@ -24,6 +24,7 @@ Or add the marketplace and install in two steps:
 
 - `ac:flow`, the default flow for a medium or large request and for "plan this": your requests noted, parallel research, a short interview, a plan that is reviewed before a large build, slices on tiered workers, one review of the result.
 - `/ac:auto` for work that finishes while you are away, `ac:product` for a spec written out of a conversation or an idea, `/ac:qa` for QA, and `/ac:plan` with `/ac:execute` for a full plan document run wave by wave.
+- `ac:label-hub` for labelling images: a model labels with a confidence, you answer only the doubtful items and a blind sample in the browser, and `ac label export` writes the dataset.
 - Thirteen agents, an opt-in `ac:concise` output style, 30 hooks from 26 scripts (the list is in [`docs/hooks.md`](docs/hooks.md)), and an MCP server: local history search, plus docs, code and web lookup through the kodizm service with a token.
 
 The skill and agent tables, the hook list and the requirements are in the [repo root README](../../README.md).

@@ -33,6 +33,7 @@ import { resolveRetention } from "./history-retention.ts";
 import { openHistoryStore } from "./history-store.ts";
 import { syncKiro } from "./kiro-sync.ts";
 import { registerDesignCommands } from "./design-cli.ts";
+import { registerLabelCommands } from "./label-cli.ts";
 import { registerMemoryCommands } from "./memory-cli.ts";
 import { registerReviewCommands } from "./review-cli.ts";
 import { registerStitchCommands } from "./stitch-cli.ts";
@@ -612,6 +613,7 @@ program
     });
 
 registerReviewCommands(program);
+registerLabelCommands(program);
 registerDesignCommands(program);
 registerStitchCommands(program);
 registerPrThreadsCommands(program);

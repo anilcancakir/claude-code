@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `ac:label-hub` and `ac label` run an image labelling job in any project. Claude, Kiro or your own model labels each picture with a confidence, and you answer only the items under a threshold and a random blind sample on a local page. `ac label compare` shows which model is right most often on that sample, `status` proposes a threshold from it, and `ac label export` writes a training-ready dataset (Hugging Face image folder, classifier folders, YOLO or COCO). Tasks and your answers live in `.ac/label/`, committed with the project.
+- `ac label cascade` leaves you less to review. Haiku labels every picture, Sonnet gets only what Haiku was unsure about, and Opus what Sonnet was unsure about; with Kiro the order is Haiku, `auto`, `auto`. The last model also checks a random 10% of the answers the earlier ones were sure about. You see what is still open, the disagreements and a blind sample as small as you like: `ac label sample --size` can now shrink it.
+- `ac label` sends Claude the pictures inside the prompt, without tools and without a prompt cache, which cost 46% less than having them opened with the Read tool (Sonnet, five 1286x580 pictures: 0.028 against 0.052 USD). A picture over 2000 px or 3.75 MB, or one turned by EXIF, still goes through the Read tool.
+
 ## [0.61.0] - 2026-12-26
 
 ### Added

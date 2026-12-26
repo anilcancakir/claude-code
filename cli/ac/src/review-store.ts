@@ -1,19 +1,15 @@
 import {
     appendFileSync,
-    closeSync,
-    constants,
     existsSync,
     mkdirSync,
-    openSync,
     readFileSync,
-    renameSync,
     statSync,
     truncateSync,
-    unlinkSync,
     writeFileSync,
-    writeSync,
 } from "node:fs";
 import { join } from "node:path";
+import { isErrno, patchProjectGitignore, withFileLock, writeAtomic } from "./hub-files.ts";
+import type { GitignoreOutcome } from "./hub-files.ts";
 import { ID_PATTERN, parseHub, ReviewError } from "./review-model.ts";
 import type { Draft, Hub, Lang, ReviewEvent } from "./review-model.ts";
 import { renderReadme } from "./review-readme.ts";
@@ -31,9 +27,6 @@ export interface Transaction<T> {
     clearDraft?: string;
 }
 
-/** How `init` treated the project `.gitignore`. */
-export type GitignoreOutcome = "patched" | "unchanged" | "absent";
-
 const INNER_GITIGNORE = [
     "draft.json",
     "server.json",
@@ -41,15 +34,14 @@ const INNER_GITIGNORE = [
     "*.tmp",
 ].join("\n") + "\n";
 
-/** The `.ac/` folders a project commits: the hub, and the design files its README links to. */
+/**
+ * The `.ac/` folders a project commits: the hub, and the design files its README links to. Ignoring
+ * `.ac/design/` breaks every still in that README on GitHub.
+ */
 const TRACKED_DIRS = [
     "review",
     "design",
 ] as const;
-const LOCK_RETRY_MS = 25;
-const LOCK_TIMEOUT_MS = 5_000;
-const LOCK_STALE_MS = 30_000;
-const sleepCell = new Int32Array(new SharedArrayBuffer(4));
 
 /**
  * The `.ac/review/` directory of one project: `hub.json` (the committed document), `events.jsonl`
@@ -86,7 +78,7 @@ export class ReviewStore {
         const store = new ReviewStore(root, { now: opts.now });
         mkdirSync(store.dir, { recursive: true });
         writeFileSync(join(store.dir, ".gitignore"), INNER_GITIGNORE, "utf8");
-        const created = store.withLock(() => {
+        const created = withFileLock(store.lockPath, () => {
             if (store.exists()) {
                 store.writeReadme(store.read());
                 return false;
@@ -105,7 +97,7 @@ export class ReviewStore {
         return {
             store,
             created,
-            gitignore: patchProjectGitignore(join(root, ".gitignore")),
+            gitignore: patchProjectGitignore(join(root, ".gitignore"), TRACKED_DIRS),
         };
     }
 
@@ -143,7 +135,7 @@ export class ReviewStore {
 
     /** Runs `fn` on the hub under the lock and writes the document back; a throw writes nothing. */
     mutate<T>(fn: (hub: Hub) => T): T {
-        return this.withLock(() => {
+        return withFileLock(this.lockPath, () => {
             const hub = this.read();
             const result = fn(hub);
             this.writeHub(hub);
@@ -153,12 +145,12 @@ export class ReviewStore {
 
     /** Rewrites README.md from the current hub, for a change outside it such as a still that now exists. */
     refreshReadme(): void {
-        this.withLock(() => this.writeReadme(this.read()));
+        withFileLock(this.lockPath, () => this.writeReadme(this.read()));
     }
 
     /** Appends one event under the lock and returns it with its `seq` and `at`. */
     append(event: EventInput): ReviewEvent {
-        return this.withLock(() => this.appendUnlocked(event));
+        return withFileLock(this.lockPath, () => this.appendUnlocked(event));
     }
 
     /**
@@ -166,7 +158,7 @@ export class ReviewStore {
      * log never shows a change the hub lacks or the reverse. A throw from `fn` writes nothing.
      */
     transact<T>(fn: (hub: Hub) => Transaction<T>): T {
-        return this.withLock(() => {
+        return withFileLock(this.lockPath, () => {
             const hub = this.read();
             const { result, event, clearDraft } = fn(hub);
             this.writeHub(hub);
@@ -209,7 +201,7 @@ export class ReviewStore {
         if (rest.length > 0 || (target !== "item" && target !== "decision") || !ID_PATTERN.test(id ?? "")) {
             throw new ReviewError(`draft key must be item:<id> or decision:<id>, got "${key}"`);
         }
-        this.withLock(() => this.writeDraftUnlocked(key, draft));
+        withFileLock(this.lockPath, () => this.writeDraftUnlocked(key, draft));
     }
 
     private writeDraftUnlocked(key: string, draft: Draft | null): void {
@@ -288,172 +280,4 @@ export class ReviewStore {
         // Every complete line ends in a newline, so the last split element is "" or a partial line.
         return raw.split("\n").slice(0, -1);
     }
-
-    private withLock<T>(fn: () => T): T {
-        this.acquireLock();
-        try {
-            return fn();
-        } finally {
-            unlinkIfPresent(this.lockPath);
-        }
-    }
-
-    private acquireLock(): void {
-        const deadline = Date.now() + LOCK_TIMEOUT_MS;
-        for (;;) {
-            try {
-                const fd = openSync(this.lockPath, constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY);
-                try {
-                    writeSync(fd, String(process.pid));
-                } finally {
-                    closeSync(fd);
-                }
-                return;
-            } catch (error) {
-                if (!isErrno(error, "EEXIST")) {
-                    throw error;
-                }
-            }
-            if (this.removeStaleLock()) {
-                continue;
-            }
-            if (Date.now() >= deadline) {
-                throw new ReviewError(`timed out after ${LOCK_TIMEOUT_MS} ms waiting for ${this.lockPath}`);
-            }
-            Atomics.wait(sleepCell, 0, 0, LOCK_RETRY_MS);
-        }
-    }
-
-    /** Removes a lock older than the stale age or held by a dead pid; true when it is gone. */
-    private removeStaleLock(): boolean {
-        let modified: number;
-        let holder: string;
-        try {
-            modified = statSync(this.lockPath).mtimeMs;
-            holder = readFileSync(this.lockPath, "utf8");
-        } catch (error) {
-            if (isErrno(error, "ENOENT")) {
-                return true;
-            }
-            throw error;
-        }
-        // An empty holder is a lock whose owner has not written its pid yet; only age retires it.
-        const pid = Number.parseInt(holder, 10);
-        const stale = Date.now() - modified > LOCK_STALE_MS || (Number.isInteger(pid) && !isAlive(pid));
-        if (!stale) {
-            return false;
-        }
-        // Two waiters can both judge the same lock stale; the second must not delete the fresh lock the
-        // first created meanwhile. Renaming is atomic, so whoever moves the file away owns what it moved,
-        // and a moved lock that is not the one judged stale is put back.
-        const moved = `${this.lockPath}.${process.pid}.stale`;
-        try {
-            renameSync(this.lockPath, moved);
-        } catch (error) {
-            if (isErrno(error, "ENOENT")) {
-                return true;
-            }
-            throw error;
-        }
-        if (readFileSync(moved, "utf8") !== holder) {
-            renameSync(moved, this.lockPath);
-            return false;
-        }
-        unlinkIfPresent(moved);
-        return true;
-    }
-}
-
-/**
- * Lets `.ac/review/` and `.ac/design/` through a project `.gitignore` that ignores `.ac/`: a
- * whole-directory rule becomes `.ac/*` (git cannot re-include a path whose parent directory is
- * excluded), and each `.ac/*` rule gains the negations no later line already carries. The README
- * the hub writes links to `.ac/design/` stills, so ignoring that folder breaks every image on GitHub.
- */
-function patchProjectGitignore(path: string): GitignoreOutcome {
-    let raw: string;
-    try {
-        raw = readFileSync(path, "utf8");
-    } catch (error) {
-        if (isErrno(error, "ENOENT")) {
-            return "absent";
-        }
-        throw error;
-    }
-    const lines = raw.split("\n");
-    const patched: string[] = [];
-    let changed = false;
-    for (const [index, line] of lines.entries()) {
-        const rule = line.trimEnd();
-        const wholeDir = [".ac/", ".ac", "/.ac/", "/.ac"].includes(rule);
-        if (!wholeDir && rule !== ".ac/*" && rule !== "/.ac/*") {
-            patched.push(line);
-            continue;
-        }
-        patched.push(wholeDir ? (rule.startsWith("/") ? "/.ac/*" : ".ac/*") : line);
-        const later = lines.slice(index + 1).map((next) => next.trimEnd());
-        const missing = TRACKED_DIRS.filter((dir) => !later.some((next) => isNegationOf(next, dir)));
-        patched.push(...missing.map((dir) => `!.ac/${dir}/`));
-        changed ||= wholeDir || missing.length > 0;
-    }
-    if (!changed) {
-        return "unchanged";
-    }
-    writeFileSync(path, patched.join("\n"), "utf8");
-    return "patched";
-}
-
-function isNegationOf(rule: string, dir: string): boolean {
-    return [
-        `!.ac/${dir}/`,
-        `!.ac/${dir}`,
-        `!/.ac/${dir}/`,
-        `!/.ac/${dir}`,
-    ].includes(rule);
-}
-
-/** Writes through a sibling temp file and a rename, so the target is either old or new, never partial. */
-function writeAtomic(path: string, content: string): void {
-    const temporary = `${path}.${process.pid}.tmp`;
-    // The caller holds the lock, so a leftover temp of this pid is a crash remnant and is truncated.
-    const flags = constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC | constants.O_NOFOLLOW;
-    const fd = openSync(temporary, flags, 0o644);
-    try {
-        writeSync(fd, content);
-    } finally {
-        closeSync(fd);
-    }
-    renameSync(temporary, path);
-}
-
-/** Whether `pid` names a running process; one owned by another user counts as running. */
-export function isAlive(pid: number): boolean {
-    try {
-        process.kill(pid, 0);
-        return true;
-    } catch (error) {
-        if (isErrno(error, "ESRCH")) {
-            return false;
-        }
-        // EPERM: the process exists but belongs to another user.
-        if (isErrno(error, "EPERM")) {
-            return true;
-        }
-        throw error;
-    }
-}
-
-/** Removes `path`; a file that is already gone counts as removed. */
-export function unlinkIfPresent(path: string): void {
-    try {
-        unlinkSync(path);
-    } catch (error) {
-        if (!isErrno(error, "ENOENT")) {
-            throw error;
-        }
-    }
-}
-
-export function isErrno(error: unknown, code: string): boolean {
-    return error instanceof Error && (error as NodeJS.ErrnoException).code === code;
 }

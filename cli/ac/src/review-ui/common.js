@@ -260,6 +260,16 @@ const ReviewUI = (() => {
 
     let lang = "en";
 
+    /** Adds a page's own texts, `{ en: {...}, tr: {...} }`, to the shared table. */
+    function addStrings(strings) {
+        for (const [code, table] of Object.entries(strings)) {
+            STRINGS[code] = {
+                ...STRINGS[code],
+                ...table,
+            };
+        }
+    }
+
     function setLang(next) {
         lang = STRINGS[next] ? next : "en";
         document.documentElement.lang = lang;
@@ -1655,6 +1665,7 @@ const ReviewUI = (() => {
 
     return {
         VERDICTS,
+        addStrings,
         setLang,
         t,
         esc,

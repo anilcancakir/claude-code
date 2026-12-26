@@ -10,9 +10,9 @@ import {
     writeFileSync,
 } from "node:fs";
 import { basename, dirname, join, posix, relative, resolve, sep } from "node:path";
+import { isErrno } from "./hub-files.ts";
 import { isRefusedPath, ITEM_STATUSES, kindForPath, ReviewError } from "./review-model.ts";
 import type { Artifact, Hub, Item, ItemStatus } from "./review-model.ts";
-import { isErrno } from "./review-store.ts";
 import type { ReviewStore } from "./review-store.ts";
 import { REVIEW_UI_ASSETS } from "./review-ui.ts";
 

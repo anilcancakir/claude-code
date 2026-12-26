@@ -1,7 +1,8 @@
-import { spawn } from "node:child_process";
 import { readFileSync, statSync } from "node:fs";
 import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { Command } from "commander";
+import { HubError } from "./hub-files.ts";
+import { openBrowser, relaunchServe, sleep, waitForServer } from "./hub-serve.ts";
 import {
     addNote,
     importHub,
@@ -37,8 +38,6 @@ import type {
 import { ReviewStore } from "./review-store.ts";
 
 const DEFAULT_WATCH_INTERVAL_MS = 500;
-const DETACH_POLL_MS = 100;
-const DETACH_TIMEOUT_MS = 5_000;
 
 /** The order the summary line lists item statuses in: what needs the user first, what is done last. */
 const SUMMARY_ORDER: readonly ItemStatus[] = [
@@ -120,7 +119,7 @@ interface ExportOpts extends DirOpts {
     readonly force?: boolean;
 }
 
-/** Registers `ac review` and its subcommands on `program`. Review failures print to stderr and exit 1. */
+/** Registers `ac review` and its subcommands on `program`. HubError failures print to stderr and exit 1. */
 export function registerReviewCommands(program: Command): void {
     const review = program
         .command("review")
@@ -369,13 +368,13 @@ export function formatPin(pin: Pin, index: number): string {
     return `pin${index} ${label}${place}: ${oneLine(pin.text)}`;
 }
 
-/** Wraps an action so a ReviewError prints its message to stderr and sets exit code 1; anything else propagates. */
+/** Wraps an action so a HubError prints its message to stderr and sets exit code 1; anything else propagates. */
 function guarded<A extends unknown[]>(action: (...args: A) => void | Promise<void>): (...args: A) => Promise<void> {
     return async (...args: A): Promise<void> => {
         try {
             await action(...args);
         } catch (error) {
-            if (!(error instanceof ReviewError)) {
+            if (!(error instanceof HubError)) {
                 throw error;
             }
             process.stderr.write(`${error.message}\n`);
@@ -683,8 +682,8 @@ async function runServe(opts: ServeOpts): Promise<void> {
     }
     const port = opts.port === undefined ? undefined : parseInteger(opts.port, "--port", 0);
     if (opts.detach === true) {
-        relaunchServe(root, port);
-        const started = await waitForServer(() => readServerInfo(root));
+        relaunchServe("review", root, port);
+        const started = await waitForServer("review", () => readServerInfo(root));
         print(`SERVE url=${started.url} pid=${started.pid} root=${root} seq=${seq}`);
         if (opts.open === true) {
             openBrowser(started.url);
@@ -701,41 +700,6 @@ async function runServe(opts: ServeOpts): Promise<void> {
     };
     process.once("SIGINT", stop);
     process.once("SIGTERM", stop);
-}
-
-/** Runs this same entry script again as `review serve` in its own session, so it outlives the caller. */
-function relaunchServe(root: string, port: number | undefined): void {
-    const script = process.argv[1];
-    if (script === undefined) {
-        throw new ReviewError("cannot start the server in the background: the ac entry script path is unknown");
-    }
-    const args = ["review", "serve", "--dir", root, ...(port === undefined ? [] : ["--port", String(port)])];
-    spawn(process.execPath, [...process.execArgv, script, ...args], { detached: true, stdio: "ignore" }).unref();
-}
-
-async function waitForServer<T>(read: () => T | undefined): Promise<T> {
-    const deadline = Date.now() + DETACH_TIMEOUT_MS;
-    for (;;) {
-        const found = read();
-        if (found !== undefined) {
-            return found;
-        }
-        if (Date.now() >= deadline) {
-            throw new ReviewError(`review server did not start within ${DETACH_TIMEOUT_MS / 1000} s`);
-        }
-        await sleep(DETACH_POLL_MS);
-    }
-}
-
-function openBrowser(url: string): void {
-    const child = spawn(process.platform === "darwin" ? "open" : "xdg-open", [url], {
-        detached: true,
-        stdio: "ignore",
-    });
-    child.on("error", (error) => {
-        process.stderr.write(`could not open the browser: ${error.message}\n`);
-    });
-    child.unref();
 }
 
 async function runWatch(opts: WatchOpts): Promise<void> {
@@ -787,8 +751,4 @@ async function runExport(out: string, opts: ExportOpts): Promise<void> {
 function formatSize(bytes: number): string {
     const kilobytes = bytes / 1024;
     return kilobytes < 1024 ? `${kilobytes.toFixed(1)} KB` : `${(kilobytes / 1024).toFixed(1)} MB`;
-}
-
-function sleep(ms: number): Promise<void> {
-    return new Promise((done) => setTimeout(done, ms));
 }

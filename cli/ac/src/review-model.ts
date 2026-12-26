@@ -1,3 +1,5 @@
+import { HubError } from "./hub-files.ts";
+
 /** What an item's `src` points at, which decides how the browser renders it and how a pin anchors. */
 export const ITEM_KINDS = [
     "image",
@@ -269,8 +271,11 @@ export interface ReviewEvent {
     summary?: RoundSummary;
 }
 
-/** The one error type for every user-facing review failure; callers print its message as is. */
-export class ReviewError extends Error {
+/**
+ * A user-facing review failure: a document, argument or request the hub rejects. Callers catch its base,
+ * HubError, which also covers the shared lock, port and start-up failures.
+ */
+export class ReviewError extends HubError {
     override name = "ReviewError";
 }
 
