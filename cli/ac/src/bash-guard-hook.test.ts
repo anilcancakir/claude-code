@@ -273,7 +273,7 @@ test("another tool passes untouched under a live marker", () => {
     expectAllow(runTool("Read", { file_path: "/etc/hosts" }));
 });
 
-test("a forced recursive rm of ac's own scratch passes, and only of that", () => {
+test("a forced recursive rm of ac's own scratch passes", () => {
     seedAwayRun([]);
     const probe = "/private/var/folders/x/T/ac-probe.AbC123";
     const scratch = [
@@ -287,6 +287,13 @@ test("a forced recursive rm of ac's own scratch passes, and only of that", () =>
         `rm -rf ${probe} >/dev/null 2>&1`,
         `(cd /tmp && rm -rf ${probe})`,
     ];
+
+    expect(scratch.filter((command) => runHook(command).stdout !== "")).toEqual([]);
+});
+
+test("a forced recursive rm of anything beside or beyond ac's own scratch is denied", () => {
+    seedAwayRun([]);
+    const probe = "/private/var/folders/x/T/ac-probe.AbC123";
     const other = [
         `rm -rf ${probe} \`cat list\``,
         `rm -rf ${probe} $(cat list)`,
@@ -311,6 +318,5 @@ test("a forced recursive rm of ac's own scratch passes, and only of that", () =>
         "rm -rf",
     ];
 
-    expect(scratch.filter((command) => runHook(command).stdout !== "")).toEqual([]);
     expect(other.filter((command) => runHook(command).stdout === "")).toEqual([]);
 });

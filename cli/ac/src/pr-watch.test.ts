@@ -944,6 +944,78 @@ describe("rule 13: failure detail", () => {
         expect(notes(other, "DETAIL")).toEqual(["DETAIL lint: table only"]);
     });
 
+    // The shape of a Kodizm CI summary whose jobs all passed: only the bold seconds are over the limit.
+    const SPEED = [
+        "### Slow tests",
+        "",
+        "_>= 2 s per test, >= 10 s per class or file_",
+        "_Over 10 s per test or 30 s per class or file (bold) fails a pull request run._",
+        "",
+        "| Test | Job | Seconds |",
+        "| --- | --- | ---: |",
+        "| `it sleeps \\| waits` `test/a_test.dart:7` | flutter-test (1) | **11.0** |",
+        ...Array.from({ length: 20 }, (_, index) => `| \`slow ${index}\` \`test/b_test.dart:${index}\` | test (1) | 8.8 |`),
+        "",
+        "| Class | Seconds |",
+        "| --- | ---: |",
+        "| `Tests\\Feature\\StartTest` | **31.7** |",
+        "| `Tests\\Feature\\NearTest` | 27.6 |",
+    ].join("\n");
+
+    test("a Kodizm CI run that only the speed limit failed names what is over it, not the merely slow", async () => {
+        const fake = new FakeGitHub();
+        fake.checks = [[check("Kodizm CI", "fail", "FAILURE")]];
+        fake.checkRuns = [checkRun(9, "Kodizm CI", "failure", `| Job | Status |\n| --- | --- |\n| lint | passed |\n\n${SPEED}`)];
+
+        await watch(fake);
+
+        expect(notes(fake, "DETAIL")).toEqual([
+            "DETAIL Kodizm CI: over the speed limit: `it sleeps \\| waits` `test/a_test.dart:7` 11.0 s, "
+                + "`Tests\\Feature\\StartTest` 31.7 s; | Job | Status | | --- | --- | | lint | passed |",
+        ]);
+    });
+
+    test("a Kodizm CI run with failures names them first and what is over the speed limit after them", async () => {
+        const fake = new FakeGitHub();
+        fake.checks = [[check("Kodizm CI", "fail", "FAILURE")]];
+        fake.checkRuns = [checkRun(9, "Kodizm CI", "failure", `table\n\n### Failures\n\n- **test** t-1\n\n${SPEED}`)];
+
+        await watch(fake);
+
+        expect(notes(fake, "DETAIL")).toEqual([
+            "DETAIL Kodizm CI: - **test** t-1; over the speed limit: `it sleeps \\| waits` `test/a_test.dart:7` 11.0 s, "
+                + "`Tests\\Feature\\StartTest` 31.7 s",
+        ]);
+    });
+
+    const OVER = "over the speed limit: `it sleeps \\| waits` `test/a_test.dart:7` 11.0 s, `Tests\\Feature\\StartTest` 31.7 s";
+
+    test.each([
+        ["a job that never reported", "| lint | passed |\n\n### Errored jobs\n\n- `test (2)`: no result", "- `test (2)`: no result"],
+        ["a coverage floor", "| lint | passed |\n\n### Coverage\n\n| php | 71% | 80% |", "| php | 71% | 80% |"],
+        ["a job that failed without naming a test", "| lint | failed | 0 |", "| lint | failed | 0 |"],
+    ])("the speed limit does not hide %s", async (_, report, cause) => {
+        const fake = new FakeGitHub();
+        fake.checks = [[check("Kodizm CI", "fail", "FAILURE")]];
+        fake.checkRuns = [checkRun(9, "Kodizm CI", "failure", `${report}\n\n${SPEED}`)];
+
+        await watch(fake);
+
+        expect(notes(fake, "DETAIL")[0]).toEndWith(`${cause}; ${OVER} ${KODIZM_HINT}`);
+    });
+
+    test("a failure message that holds the slow-tests heading hides neither the failure nor the speed limit", async () => {
+        const fake = new FakeGitHub();
+        fake.checks = [[check("Kodizm CI", "fail", "FAILURE")]];
+        fake.checkRuns = [
+            checkRun(9, "Kodizm CI", "failure", `table\n\n### Failures\n\n- **test** t-1\n\n### Slow tests\n\nraw\n\n${SPEED}`),
+        ];
+
+        await watch(fake);
+
+        expect(notes(fake, "DETAIL")).toEqual([`DETAIL Kodizm CI: - **test** t-1; ${OVER}`]);
+    });
+
     test("a check run list that cannot be read is said so and the verdict still follows", async () => {
         const fake = new FakeGitHub();
         fake.checks = [[check("ci", "fail", "FAILURE")]];

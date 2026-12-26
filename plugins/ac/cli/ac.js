@@ -49863,12 +49863,16 @@ function describeFailure2(check, runs, slug, pr) {
   if (run === undefined) {
     return "unavailable (no check run of that name on this head)";
   }
-  const section = failureSection(run.summary);
+  const { report, speed } = check.name === KODIZM_CI ? splitSpeed(run.summary) : { report: run.summary, speed: "" };
+  const section = failureSection(report);
+  if (speed !== "" && section === undefined && !OTHER_CAUSE.test(report)) {
+    return `${speed}; ${flatten(report, DETAIL_LIMIT).text}`;
+  }
   const hint = check.name === KODIZM_CI && section === undefined ? kodizmLogsHint(slug, pr) : "";
-  const flat = flatten((section ?? run.summary).replace(/^[ \t]*(?:~{3,}|`{3,})[\w-]*[ \t]*$/gm, " "), DETAIL_LIMIT);
+  const flat = flatten((section ?? report).replace(/^[ \t]*(?:~{3,}|`{3,})[\w-]*[ \t]*$/gm, " "), DETAIL_LIMIT);
   if (flat.text !== "") {
     const full = flat.cut ? ` [full: gh api repos/${slug}/check-runs/${run.id} --jq .output.summary]` : "";
-    return `${flat.text}${full}${hint}`;
+    return `${flat.text}${full}${speed === "" ? "" : `; ${speed}`}${hint}`;
   }
   const runId = /\/actions\/runs\/(\d+)/.exec(run.detailsUrl)?.[1];
   if (runId === undefined) {
@@ -49908,6 +49912,18 @@ function logTail(log) {
   }
   const dropped = kept.length < output.length ? "... | " : "";
   return `${title === undefined ? "" : `${title}: `}${dropped}${kept.join(" | ")}`;
+}
+var OTHER_CAUSE = /^###[ \t]+(?:Errored jobs|Coverage)[ \t]*$|^\| .* \| (?:failed|errored) \|/m;
+function splitSpeed(summary) {
+  const heading = [...summary.matchAll(/^###[ \t]+Slow tests[ \t]*$/gm)].at(-1);
+  if (heading === undefined) {
+    return { report: summary, speed: "" };
+  }
+  const rows = [...summary.slice(heading.index).matchAll(/^\| (`.+`) \|(?:.* \|)? \*\*([\d.]+)\*\* \|$/gm)].map(([, name, seconds]) => `${name} ${seconds} s`);
+  return {
+    report: summary.slice(0, heading.index),
+    speed: rows.length === 0 ? "" : `over the speed limit: ${rows.join(", ")}`
+  };
 }
 function failureSection(summary) {
   const heading = /(?:^|\n)###[ \t]+Failures[^\n]*\n/.exec(summary);
@@ -55931,4 +55947,4 @@ registerReplaceCommands(program2);
 registerMemoryCommands(program2);
 await program2.parseAsync(process.argv);
 
-//# debugId=7C561D471F9143BB64756E2164756E21
+//# debugId=FD525CBC50E0B8D264756E2164756E21

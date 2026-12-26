@@ -892,13 +892,18 @@ function describeFailure(check: Check, runs: readonly CheckRun[], slug: string, 
         return "unavailable (no check run of that name on this head)";
     }
 
-    const section = failureSection(run.summary);
+    const { report, speed } = check.name === KODIZM_CI ? splitSpeed(run.summary) : { report: run.summary, speed: "" };
+    const section = failureSection(report);
+    if (speed !== "" && section === undefined && !OTHER_CAUSE.test(report)) {
+        // Every job passed, so there is no log to read; the job table says so.
+        return `${speed}; ${flatten(report, DETAIL_LIMIT).text}`;
+    }
     const hint = check.name === KODIZM_CI && section === undefined ? kodizmLogsHint(slug, pr) : "";
-    const flat = flatten((section ?? run.summary).replace(/^[ \t]*(?:~{3,}|`{3,})[\w-]*[ \t]*$/gm, " "), DETAIL_LIMIT);
+    const flat = flatten((section ?? report).replace(/^[ \t]*(?:~{3,}|`{3,})[\w-]*[ \t]*$/gm, " "), DETAIL_LIMIT);
     if (flat.text !== "") {
         const full = flat.cut ? ` [full: gh api repos/${slug}/check-runs/${run.id} --jq .output.summary]` : "";
 
-        return `${flat.text}${full}${hint}`;
+        return `${flat.text}${full}${speed === "" ? "" : `; ${speed}`}${hint}`;
     }
 
     // A GitHub Actions job writes its output to a log, not to the check run.
@@ -958,6 +963,32 @@ function logTail(log: string): string | undefined {
     const dropped = kept.length < output.length ? "... | " : "";
 
     return `${title === undefined ? "" : `${title}: `}${dropped}${kept.join(" | ")}`;
+}
+
+/**
+ * What in a Kodizm CI summary without failures can turn it red beside the speed limit: a job that errored, never
+ * reported or failed without naming a test, or a coverage floor (the section also stands when the floor is met).
+ */
+const OTHER_CAUSE = /^###[ \t]+(?:Errored jobs|Coverage)[ \t]*$|^\| .* \| (?:failed|errored) \|/m;
+
+/**
+ * Splits a Kodizm CI summary into the part before its slow-test tables, which are always last, and the tests, classes
+ * and files over the hard speed limit. That limit fails a pull request whose jobs all passed; the tables list every
+ * slow one and set only the seconds of these in bold.
+ */
+function splitSpeed(summary: string): { readonly report: string; readonly speed: string } {
+    // The last heading: a failure message is printed raw and can hold the same line.
+    const heading = [...summary.matchAll(/^###[ \t]+Slow tests[ \t]*$/gm)].at(-1);
+    if (heading === undefined) {
+        return { report: summary, speed: "" };
+    }
+    const rows = [...summary.slice(heading.index).matchAll(/^\| (`.+`) \|(?:.* \|)? \*\*([\d.]+)\*\* \|$/gm)]
+        .map(([, name, seconds]) => `${name} ${seconds} s`);
+
+    return {
+        report: summary.slice(0, heading.index),
+        speed: rows.length === 0 ? "" : `over the speed limit: ${rows.join(", ")}`,
+    };
 }
 
 /** The body of a `### Failures` heading, up to the next `###` heading. */
