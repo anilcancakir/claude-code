@@ -47762,7 +47762,7 @@ function errorMessage(error) {
 // package.json
 var package_default = {
   name: "@anilcancakir/ac-cli",
-  version: "0.60.0",
+  version: "0.61.0",
   description: "Companion CLI runtime for the ac Claude Code plugin. Serves the ac MCP tools, checks plans, prices runs and searches the local history archive.",
   private: true,
   type: "module",
@@ -56459,4 +56459,4 @@ registerTextCommands(program2);
 registerMemoryCommands(program2);
 await program2.parseAsync(process.argv);
 
-//# debugId=2C4BCDA9ACE4AE4B64756E2164756E21
+//# debugId=DD3FFDC285A3765764756E2164756E21

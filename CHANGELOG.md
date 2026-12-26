@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.61.0] - 2026-12-26
+
 ### Added
 
 - `ac-text <file or URL>...` prints the visible text of HTML pages in the shell, so agents no longer write a throwaway tag strip for each page or drawing. `--find <words>` prints only the places that hold the words, upper and lower case alike, Turkish letters included. It takes several sources in one call, stays under the size at which Claude Code hides a result, and checks every redirect of a URL against private addresses.
