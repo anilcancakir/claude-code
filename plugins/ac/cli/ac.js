@@ -26227,7 +26227,7 @@ __export(exports_esm2, {
 // src/index.ts
 import { statSync as statSync16 } from "node:fs";
 import { execFileSync as execFileSync2 } from "node:child_process";
-import { resolve as resolve12 } from "node:path";
+import { resolve as resolve13 } from "node:path";
 
 // node_modules/commander/index.js
 var { Argument } = require_argument();
@@ -47252,6 +47252,9 @@ function isPrivateOrLoopbackIpv4(address) {
   if (byte0 === 169 && byte1 === 254) {
     return true;
   }
+  if (byte0 === 100 && (byte1 & 192) === 64) {
+    return true;
+  }
   if (byte0 === 0) {
     return true;
   }
@@ -47418,6 +47421,21 @@ var LOCAL_WEB_FETCH_TOOL_DEFINITION = {
   }
 };
 async function runLocalFetch(url, deps = {}) {
+  const hop = await fetchPublicHop(url, deps);
+  if (hop.redirect) {
+    throw new Error("redirect not followed");
+  }
+  const markdown = renderMarkdown(new TextDecoder().decode(hop.body));
+  return {
+    content: [
+      {
+        type: "text",
+        text: markdown
+      }
+    ]
+  };
+}
+async function fetchPublicHop(url, deps = {}) {
   const parsed = new URL(url);
   const scheme = parsed.protocol.replace(/:$/, "");
   if (scheme !== "http" && scheme !== "https") {
@@ -47458,9 +47476,11 @@ async function runLocalFetch(url, deps = {}) {
       signal: controller.signal
     });
     if (response.status >= 300 && response.status < 400) {
-      throw new Error("redirect not followed");
+      await response.body?.cancel();
+      return { redirect: true, status: response.status, location: response.headers.get("location") };
     }
     if (!response.ok) {
+      await response.body?.cancel();
       throw new Error(`fetch failed with status ${response.status}`);
     }
     const body = response.body;
@@ -47478,16 +47498,7 @@ async function runLocalFetch(url, deps = {}) {
       }
       chunks.push(chunk);
     }
-    const html = new TextDecoder().decode(Buffer2.concat(chunks));
-    const markdown = renderMarkdown(html);
-    return {
-      content: [
-        {
-          type: "text",
-          text: markdown
-        }
-      ]
-    };
+    return { redirect: false, contentType: response.headers.get("content-type"), body: Buffer2.concat(chunks) };
   } finally {
     clearTimeout(timer);
   }
@@ -55479,6 +55490,506 @@ async function readStdin() {
   return Buffer.concat(chunks).toString("utf8");
 }
 
+// src/text.ts
+import { Buffer as Buffer3 } from "node:buffer";
+import { readFile } from "node:fs/promises";
+import { resolve as resolve12 } from "node:path";
+import { buffer } from "node:stream/consumers";
+import { TextDecoder as TextDecoder2 } from "node:util";
+var MAX_REDIRECTS = 5;
+var MAX_OUTPUT = 28000;
+var MAX_ERROR_LINE = 500;
+var MAX_ERRORS = Math.floor(MAX_OUTPUT / 3);
+var PRESCAN_BYTES = 64 * 1024;
+var GAP = "\x01";
+var SKIPPED = new Set(["script", "style", "noscript", "template", "title", "desc"]);
+var BLOCKS = new Set([
+  "address",
+  "article",
+  "aside",
+  "blockquote",
+  "body",
+  "br",
+  "caption",
+  "center",
+  "dd",
+  "details",
+  "dialog",
+  "dir",
+  "div",
+  "dl",
+  "dt",
+  "fieldset",
+  "figcaption",
+  "figure",
+  "footer",
+  "form",
+  "h1",
+  "h2",
+  "h3",
+  "h4",
+  "h5",
+  "h6",
+  "head",
+  "header",
+  "hgroup",
+  "hr",
+  "html",
+  "legend",
+  "li",
+  "main",
+  "menu",
+  "nav",
+  "ol",
+  "optgroup",
+  "option",
+  "p",
+  "pre",
+  "section",
+  "summary",
+  "table",
+  "tbody",
+  "tfoot",
+  "thead",
+  "tr",
+  "ul"
+]);
+var APART = new Set(["a", "button", "label", "small", "span", "strong", "time"]);
+var CODE = new Set(["code", "kbd", "pre", "samp"]);
+var TEXTUAL_APPLICATION = new Set([
+  "application/ecmascript",
+  "application/javascript",
+  "application/json",
+  "application/toml",
+  "application/x-javascript",
+  "application/x-ndjson",
+  "application/x-yaml",
+  "application/xml",
+  "application/yaml"
+]);
+var TURKISH_I = {
+  i: "iIİ",
+  I: "Iiı",
+  "İ": "İi",
+  "ı": "ıI"
+};
+var TEXT_HELP = `
+  ac-text page.html https://example.com/docs --find price --find "per month"
+  curl -s https://example.com | ac-text -`;
+function registerTextCommands(program) {
+  program.command("text").description("Print the visible text of HTML files, URLs or stdin (-).").argument("<source...>").usage("<file|url|->... [options]").option("--find <words>", "only print hits of these words (repeatable)", addPhrase).option("--context <n>", "characters around each hit", parseCount, 200).option("--max <n>", "hits per phrase", parsePositive, 5).option("--chars <n>", "characters per source without --find", parsePositive, 6000).showHelpAfterError().exitOverride((error) => process.exit(error.exitCode === 0 ? 0 : 2)).addHelpText("after", TEXT_HELP).action(async (sources, options) => {
+    const io = {
+      write: (line) => {
+        process.stdout.write(`${line}
+`);
+      },
+      writeError: (line) => {
+        process.stderr.write(`${line}
+`);
+      }
+    };
+    process.exitCode = await runText(sources, { ...options, find: options.find ?? [] }, process.cwd(), io);
+  });
+}
+async function runText(sources, options, cwd, io, deps = {}) {
+  let stdin;
+  const readStdin = () => stdin ??= (deps.readStdin ?? readProcessStdin)();
+  const settled = await Promise.allSettled(sources.map(async (source) => {
+    const text = toText(await load(source, cwd, readStdin, deps));
+    const shown = options.find.length > 0 ? findIn(text, options) : capSource(text, options.chars);
+    return shown.replaceAll(GAP, " ") || "(no visible text)";
+  }));
+  const blocks = [];
+  let errorLength = 0;
+  let unlisted = 0;
+  const report = (line) => {
+    io.writeError(line);
+    errorLength += line.length + 1;
+  };
+  settled.forEach((result, index) => {
+    const source = sources[index] ?? "";
+    if (result.status === "fulfilled") {
+      blocks.push(sources.length > 1 ? `== ${source}
+${result.value}` : result.value);
+      return;
+    }
+    const line = safeSlice(`ac text: ${source}: ${reasonOf(result.reason)}`, 0, MAX_ERROR_LINE);
+    if (unlisted === 0 && errorLength + line.length < MAX_ERRORS) {
+      report(line);
+    } else {
+      unlisted++;
+    }
+  });
+  if (unlisted > 0) {
+    report(`ac text: ${unlisted} more ${unlisted === 1 ? "source" : "sources"} failed`);
+  }
+  if (blocks.length > 0) {
+    io.write(capOutput(blocks.join(`
+`), MAX_OUTPUT - errorLength));
+  }
+  return settled.some((result) => result.status === "rejected") ? 1 : 0;
+}
+async function load(source, cwd, readStdin, deps) {
+  if (source === "-") {
+    const bytes = await readStdin();
+    if (bytes.length === 0) {
+      throw new Error("nothing on stdin");
+    }
+    return { bytes, contentType: null };
+  }
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(source)) {
+    return await loadUrl(source, deps);
+  }
+  return { bytes: await readFile(resolve12(cwd, source)), contentType: null };
+}
+async function loadUrl(url, deps) {
+  let target = url;
+  for (let redirects = 0;redirects <= MAX_REDIRECTS; redirects++) {
+    const hop = await fetchPublicHop(target, deps);
+    if (!hop.redirect) {
+      return { bytes: hop.body, contentType: hop.contentType };
+    }
+    if (hop.location === null) {
+      throw new Error(`status ${hop.status} without a Location`);
+    }
+    target = new URL(hop.location, target).href;
+  }
+  throw new Error(`more than ${MAX_REDIRECTS} redirects`);
+}
+async function readProcessStdin() {
+  return process.stdin.isTTY ? new Uint8Array : await buffer(process.stdin);
+}
+function toText({ bytes, contentType }) {
+  const media = contentType?.split(";")[0]?.trim().toLowerCase() || null;
+  if (media !== null && !isTextual(media)) {
+    throw new Error(`binary content type ${media}`);
+  }
+  const text = decode3(bytes, contentType);
+  if (media === null && text.includes("\x00")) {
+    throw new Error("binary data, not text");
+  }
+  const hasTag = /<(?:!doctype|!--|\/?[a-z][a-z0-9-]*(?=[\s/>]))/i.test(text);
+  const isHtml = media === null ? hasTag && !isJson(text) && !isOtherXml(text) : hasTag && (media === "text/html" || media === "application/xhtml+xml" || media === "image/svg+xml");
+  return isHtml ? visibleText(text) : text.trimEnd();
+}
+function isOtherXml(text) {
+  if (!/^\s*<(?:\?xml|rss)/i.test(text)) {
+    return false;
+  }
+  const prolog = /<\?[\s\S]*?\?>|<!--[\s\S]*?-->|<!DOCTYPE[^>[]*(?:\[[\s\S]*?\])?[^>]*>/gi;
+  const root = /<([a-z][\w:.-]*)/i.exec(text.slice(0, PRESCAN_BYTES).replace(prolog, ""))?.[1]?.toLowerCase();
+  return root !== "html" && root !== "svg";
+}
+function isTextual(media) {
+  return media.startsWith("text/") || media.endsWith("+json") || media.endsWith("+xml") || TEXTUAL_APPLICATION.has(media);
+}
+function isJson(text) {
+  if (!/^\s*[[{]/.test(text)) {
+    return false;
+  }
+  try {
+    JSON.parse(text);
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) {
+      throw error;
+    }
+    return false;
+  }
+  return true;
+}
+function decode3(bytes, contentType) {
+  const head = Buffer3.from(bytes.subarray(0, PRESCAN_BYTES)).toString("latin1");
+  const fromHeader = /charset\s*=\s*["']?([^\s;"']+)/i.exec(contentType ?? "")?.[1];
+  const fromMeta = /<meta\s[^>]*?charset\s*=\s*["']?\s*([^\s;"'/>]+)/i.exec(head)?.[1];
+  const decoder = decoderFor(fromHeader) ?? decoderFor(fromMeta?.toLowerCase().startsWith("utf-16") === true ? undefined : fromMeta) ?? new TextDecoder2;
+  return decoder.decode(bytes);
+}
+function decoderFor(label) {
+  if (label === undefined) {
+    return null;
+  }
+  try {
+    return new TextDecoder2(label);
+  } catch (error) {
+    if (!(error instanceof RangeError)) {
+      throw error;
+    }
+    return null;
+  }
+}
+function visibleText(html) {
+  const lines = [];
+  let parts = [];
+  let title = "";
+  const rows = [];
+  let codeDepth = 0;
+  let preDepth = 0;
+  let svgDepth = 0;
+  let svgTextDepth = 0;
+  let gapPending = false;
+  const flush = () => {
+    const text = parts.join("");
+    const line = preDepth > 0 ? text.replaceAll(`\r
+`, `
+`).replace(/^(?:[^\S\n]*\n)+/, "").trimEnd() : collapse(text);
+    if (line.replaceAll("|", "").trim() !== "") {
+      lines.push(line);
+    }
+    parts = [];
+  };
+  const lineBreak = () => {
+    if (preDepth > 0) {
+      if (parts.at(-1)?.endsWith(`
+`) === false) {
+        parts.push(`
+`);
+      }
+    } else if (rows.length > 0) {
+      parts.push(" ");
+    } else {
+      flush();
+    }
+  };
+  const emit = (text) => {
+    if (text === "") {
+      return;
+    }
+    if (gapPending && /[\p{L}\p{M}\p{N}]$/u.test(parts.at(-1) ?? "") && /^[\p{L}\p{N}]/u.test(text)) {
+      parts.push(GAP);
+    }
+    gapPending = false;
+    parts.push(text);
+  };
+  const enter = (name) => {
+    if (CODE.has(name)) {
+      codeDepth++;
+    }
+    if (name === "svg") {
+      svgDepth++;
+    }
+    if (name === "text" && svgDepth > 0) {
+      lineBreak();
+      svgTextDepth++;
+    }
+    if (name === "pre") {
+      if (preDepth === 0) {
+        flush();
+      }
+      preDepth++;
+    }
+    if (preDepth > 0 && name === "br") {
+      parts.push(`
+`);
+      return;
+    }
+    if (name === "td" || name === "th") {
+      const cells = rows.at(-1);
+      if (cells !== undefined) {
+        parts.push(cells > 0 ? " | " : " ");
+        rows[rows.length - 1] = cells + 1;
+        return;
+      }
+    }
+    if (name === "td" || name === "th" || BLOCKS.has(name)) {
+      lineBreak();
+    }
+    if (name === "tr") {
+      rows.push(0);
+    }
+  };
+  const leave = (name) => {
+    if (CODE.has(name)) {
+      codeDepth--;
+    }
+    if (name === "svg") {
+      svgDepth--;
+    }
+    if (name === "text" && svgDepth > 0) {
+      svgTextDepth--;
+      lineBreak();
+    }
+    if (name === "pre") {
+      if (preDepth === 1) {
+        flush();
+      }
+      preDepth--;
+    }
+    if (name === "tr") {
+      rows.pop();
+    }
+    if (name === "td" || name === "th" || BLOCKS.has(name)) {
+      lineBreak();
+    }
+  };
+  const document2 = parseHTML(html).document;
+  const nameOf = (node) => node?.localName?.toLowerCase() ?? "";
+  const isUnseen = (node) => node?.nodeType === 8 || nameOf(node) === "svg" || SKIPPED.has(nameOf(node));
+  const pending = [];
+  const queueChildren = (parent) => {
+    const children = parent.childNodes;
+    for (let index = children.length - 1;index >= 0; index--) {
+      pending.push(children[index]);
+      if (codeDepth === 0 && APART.has(nameOf(children[index]))) {
+        let before = index - 1;
+        while (isUnseen(children[before])) {
+          before--;
+        }
+        if (APART.has(nameOf(children[before]))) {
+          pending.push("gap");
+        }
+      }
+    }
+  };
+  queueChildren(document2);
+  for (let node = pending.pop();node !== undefined; node = pending.pop()) {
+    if (node === "gap") {
+      gapPending = true;
+    } else if ("end" in node) {
+      leave(node.end);
+    } else if (node.nodeType === 3) {
+      if (svgDepth === 0 || svgTextDepth > 0) {
+        emit(node.nodeValue ?? "");
+      }
+    } else if (node.nodeType === 1) {
+      const name = nameOf(node);
+      if (name === "textarea") {
+        emit(decodeEntities(node.textContent ?? ""));
+      } else if (!SKIPPED.has(name)) {
+        enter(name);
+        pending.push({ end: name });
+        queueChildren(node);
+      } else if (name === "title" && title === "" && svgDepth === 0) {
+        title = collapse(node.textContent ?? "");
+      }
+    }
+  }
+  flush();
+  return (title === "" ? lines : [title, ...lines]).join(`
+`);
+}
+function decodeEntities(raw) {
+  const { document: document2 } = parseHTML(`<title>${raw.replaceAll("<", "&lt;")}</title>`);
+  return document2.childNodes[0]?.textContent ?? raw;
+}
+function collapse(text) {
+  return text.replace(/\s+/g, " ").trim();
+}
+function capSource(text, chars) {
+  if (text.length <= chars) {
+    return text;
+  }
+  const shown = safeSlice(text, 0, chars);
+  return `${shown}
+[cut: ${formatCount(text.length - shown.length)} characters left; --find <words> shows the ` + "part you need, --chars <n> shows more]";
+}
+function findIn(text, options) {
+  const phrases = options.find.map((words) => ({
+    words,
+    hits: [...text.matchAll(phrasePattern(words))].map((match) => ({
+      start: match.index,
+      end: match.index + match[0].length
+    }))
+  }));
+  const windows = [];
+  const wanted = phrases.flatMap(({ hits }) => hits.slice(0, options.max)).map(({ start, end }) => ({ start: start - options.context, end: end + options.context })).sort((left, right) => left.start - right.start);
+  for (const { start, end } of wanted) {
+    const previous = windows.at(-1);
+    if (previous !== undefined && start <= previous.end) {
+      previous.end = Math.max(previous.end, end);
+    } else {
+      windows.push({ start, end });
+    }
+  }
+  const output = windows.length > 0 ? [windows.map(({ start, end }) => windowText(text, start, end)).join(`
+--
+`)] : [];
+  for (const { words, hits } of phrases) {
+    const hidden = hits.slice(options.max).filter((hit) => !windows.some((window2) => hit.start >= window2.start && hit.end <= window2.end)).length;
+    if (hits.length === 0) {
+      output.push(`no match: ${words}`);
+    } else if (hidden > 0) {
+      output.push(`[${hidden} more ${hidden === 1 ? "hit" : "hits"} for "${words}"; --max raises the limit]`);
+    }
+  }
+  return output.join(`
+`);
+}
+function windowText(text, start, end) {
+  let from = Math.max(0, start);
+  while (text[from - 1] === " " || text[from - 1] === "\t") {
+    from--;
+  }
+  const slice = safeSlice(text, from, end);
+  const lines = slice.replace(/^\s*\n/, "");
+  const atLineStart = lines !== slice || from === 0 || text[from - 1] === `
+`;
+  return (atLineStart ? lines : lines.trimStart()).trimEnd();
+}
+function phrasePattern(words) {
+  const source = Array.from(collapse(words), (char) => {
+    if (char === " ") {
+      return `[\\s${GAP}]+`;
+    }
+    const variants = TURKISH_I[char] ?? [...new Set([char, char.toLowerCase(), char.toUpperCase()])].filter((variant) => [...variant].length === 1).join("");
+    return variants.length > 1 ? `[${variants}]` : char.replace(/[$()*+./?[\\\]^{|}]/, "\\$&");
+  });
+  return new RegExp(source.join(`${GAP}?`), "gu");
+}
+function capOutput(text, budget) {
+  if (text.length + 1 <= budget) {
+    return text;
+  }
+  const notice = (left) => `
+[output cut at ${formatCount(MAX_OUTPUT)} characters: ` + `${formatCount(left)} characters left out; pass fewer sources, --find or a lower --chars]`;
+  const shown = safeSlice(text, 0, Math.max(0, budget - notice(text.length).length - 1));
+  return `${shown}${notice(text.length - shown.length)}`;
+}
+function safeSlice(text, start, end) {
+  const splitsPair = (at) => at > 0 && (text.codePointAt(at - 1) ?? 0) > 65535;
+  const from = Math.max(0, start);
+  const to = Math.min(text.length, end);
+  return text.slice(splitsPair(from) ? from - 1 : from, splitsPair(to) ? to - 1 : to);
+}
+function formatCount(count) {
+  return count.toLocaleString("en-GB");
+}
+function reasonOf(error) {
+  if (!(error instanceof Error)) {
+    return String(error);
+  }
+  if (error.name === "AbortError") {
+    return "timed out";
+  }
+  const code = error.code;
+  if (code === "ENOENT") {
+    return "no such file";
+  }
+  if (code === "EISDIR") {
+    return "is a directory";
+  }
+  const cause = error.cause instanceof Error ? `: ${error.cause.message}` : "";
+  return collapse(`${error.message}${cause}`);
+}
+function addPhrase(words, previous = []) {
+  if (collapse(words) === "") {
+    throw new InvalidArgumentError2("must not be empty");
+  }
+  return [...previous, words];
+}
+function parseCount(value) {
+  if (!/^\d+$/.test(value)) {
+    throw new InvalidArgumentError2("must be a whole number");
+  }
+  return Number(value);
+}
+function parsePositive(value) {
+  const count = parseCount(value);
+  if (count === 0) {
+    throw new InvalidArgumentError2("must be at least 1");
+  }
+  return count;
+}
+
 // src/tmp-sweep.ts
 import { lstatSync as lstatSync4, readdirSync as readdirSync10, realpathSync as realpathSync6, rmSync as rmSync5 } from "node:fs";
 import { tmpdir as tmpdir7 } from "node:os";
@@ -55932,7 +56443,7 @@ function resolvePrWatchHead(head) {
   }
 }
 program2.command("kiro-sync [dir]").description("Mirror a Claude Code project for Kiro CLI: .claude/rules, nested CLAUDE.md files and @imports become " + ".kiro/steering files, nameless skills get a named copy, and .mcp.json servers plus the " + "project's local-scope servers from ~/.claude.json merge into .kiro/settings/mcp.json. Prints a line only when something changed.").action((dir) => {
-  const result = syncKiro(resolve12(dir ?? process.cwd()));
+  const result = syncKiro(resolve13(dir ?? process.cwd()));
   if (result.written + result.removed > 0) {
     process.stdout.write(`kiro-sync: ${result.written} written, ${result.removed} removed (${result.root})
 `);
@@ -55944,7 +56455,8 @@ registerStitchCommands(program2);
 registerPrThreadsCommands(program2);
 registerRepoCommands(program2);
 registerReplaceCommands(program2);
+registerTextCommands(program2);
 registerMemoryCommands(program2);
 await program2.parseAsync(process.argv);
 
-//# debugId=FD525CBC50E0B8D264756E2164756E21
+//# debugId=2C4BCDA9ACE4AE4B64756E2164756E21

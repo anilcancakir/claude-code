@@ -7,9 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `ac-text <file or URL>...` prints the visible text of HTML pages in the shell, so agents no longer write a throwaway tag strip for each page or drawing. `--find <words>` prints only the places that hold the words, upper and lower case alike, Turkish letters included. It takes several sources in one call, stays under the size at which Claude Code hides a result, and checks every redirect of a URL against private addresses.
+
 ### Changed
 
 - Shell reads and searches (`cat`, `sed -n`, `head`, `grep`, `rg`) are no longer denied or forbidden to agents: each denial cost a whole request and most agents stayed in the shell anyway. A heredoc write of a project file is still steered to Write once per agent.
+- `ac pr-watch` names the tests, classes and files over Kodizm CI's speed limit, which fails a pull request whose jobs all passed. Its `DETAIL` line showed the first merely slow test before. A job that errored or a missed coverage floor still comes first.
+- `web-fetch` refuses hosts in 100.64.0.0/10 (carrier-grade NAT, which Tailscale also uses), as it does the other private ranges.
 
 ## [0.60.0] - 2026-12-25
 

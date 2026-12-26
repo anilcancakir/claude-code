@@ -39,6 +39,7 @@ import { registerStitchCommands } from "./stitch-cli.ts";
 import { registerPrThreadsCommands } from "./pr-threads.ts";
 import { registerRepoCommands } from "./repo.ts";
 import { registerReplaceCommands } from "./replace.ts";
+import { registerTextCommands } from "./text.ts";
 import { defaultTmpSweepDeps, sweepTempDirs } from "./tmp-sweep.ts";
 
 const program = new Command();
@@ -616,6 +617,7 @@ registerStitchCommands(program);
 registerPrThreadsCommands(program);
 registerRepoCommands(program);
 registerReplaceCommands(program);
+registerTextCommands(program);
 registerMemoryCommands(program);
 
 await program.parseAsync(process.argv);

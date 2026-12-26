@@ -53,6 +53,10 @@ function isPrivateOrLoopbackIpv4(address: string): boolean {
     if (byte0 === 169 && byte1 === 254) {
         return true;
     }
+    // 100.64.0.0/10: carrier-grade NAT, which Tailscale also hands to its hosts.
+    if (byte0 === 100 && (byte1 & 0xc0) === 64) {
+        return true;
+    }
     // 0.0.0.0/8: unspecified / "this network".
     if (byte0 === 0) {
         return true;

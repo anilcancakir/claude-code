@@ -62,7 +62,7 @@ import type { HistoryManifestEntry } from "./history-cursor.ts";
  * bound as a parameter against `turns.session_id`; `path` is a LIKE filter on the stored
  * `project_path` column. Neither is ever joined into a path, so a traversal-shaped value has no
  * target to reach. It is still refused rather than normalized, following the same refuse-do-not-
- * repair rule as `local-fetch.ts:105-202`: a `..` segment or a path separator in a session id has no
+ * repair rule as `fetchPublicHop` in `local-fetch.ts`: a `..` segment or a path separator in a session id has no
  * legitimate meaning, and quietly rewriting one into something plausible is how a traversal becomes
  * a silent success if a later caller ever does build a path from it.
  *

@@ -1,0 +1,5 @@
+#!/bin/sh
+# Visible text of HTML files, URLs or stdin: `ac-text --help` prints the options.
+# Claude Code puts this directory on the Bash tool's PATH while the plugin is enabled. It is a
+# separate name because a plugin bin/ comes after the user's PATH, where macOS already has an `ac`.
+exec node "$(dirname "$0")/../cli/ac.js" text "$@"

@@ -37,6 +37,11 @@ export interface LocalFetchDeps {
     readonly fetch?: FetchFn;
 }
 
+/** What one hop answered: a 3xx for the caller to judge, or the body of a 2xx. */
+export type PublicHop =
+    | { readonly redirect: true; readonly status: number; readonly location: string | null }
+    | { readonly redirect: false; readonly contentType: string | null; readonly body: Buffer };
+
 interface ParsedArticle {
     readonly content: string;
 }
@@ -100,6 +105,33 @@ export const LOCAL_WEB_FETCH_TOOL_DEFINITION: Tool = {
  *         or any fetch failure.
  */
 export async function runLocalFetch(url: string, deps: LocalFetchDeps = {}): Promise<CallToolResult> {
+    // 1. A 3xx is surfaced as a thrown error so the race layer keeps waiting for the remote.
+    const hop = await fetchPublicHop(url, deps);
+    if (hop.redirect) {
+        throw new Error("redirect not followed");
+    }
+
+    // 2. Decode UTF-8 and render to markdown.
+    const markdown = renderMarkdown(new TextDecoder().decode(hop.body));
+
+    return {
+        content: [
+            {
+                type: "text",
+                text: markdown,
+            },
+        ],
+    };
+}
+
+/**
+ * One GET with browser headers, its redirect not followed. Scheme, port and every resolved address are checked
+ * before the request leaves, so a caller that follows a redirect must call this again for the target.
+ *
+ * @throws Error on a disallowed scheme/port, private/unresolvable host, a status that is neither 2xx nor 3xx,
+ *         a body over 5MB, or any fetch failure (an `AbortError` after 25 s).
+ */
+export async function fetchPublicHop(url: string, deps: LocalFetchDeps = {}): Promise<PublicHop> {
     // 1. Validate scheme: only http(s) may reach the network.
     const parsed = new URL(url);
     const scheme = parsed.protocol.replace(/:$/, "");
@@ -157,11 +189,14 @@ export async function runLocalFetch(url: string, deps: LocalFetchDeps = {}): Pro
             signal: controller.signal,
         });
 
-        // 6. A 3xx is surfaced as a thrown error so the race layer keeps waiting for the remote.
+        // 6. A body nobody reads is cancelled, so its socket cannot hold a command line process open.
         if (response.status >= 300 && response.status < 400) {
-            throw new Error("redirect not followed");
+            await response.body?.cancel();
+
+            return { redirect: true, status: response.status, location: response.headers.get("location") };
         }
         if (!response.ok) {
+            await response.body?.cancel();
             throw new Error(`fetch failed with status ${response.status}`);
         }
 
@@ -182,17 +217,7 @@ export async function runLocalFetch(url: string, deps: LocalFetchDeps = {}): Pro
             chunks.push(chunk);
         }
 
-        // 8. Decode UTF-8 and render to markdown.
-        const html = new TextDecoder().decode(Buffer.concat(chunks));
-        const markdown = renderMarkdown(html);
-        return {
-            content: [
-                {
-                    type: "text",
-                    text: markdown,
-                },
-            ],
-        };
+        return { redirect: false, contentType: response.headers.get("content-type"), body: Buffer.concat(chunks) };
     } finally {
         clearTimeout(timer);
     }

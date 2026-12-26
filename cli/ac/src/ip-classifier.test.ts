@@ -60,6 +60,17 @@ test("isPrivateOrLoopback IPv6 public 2606:4700:4700::1111 returns false", () =>
     expect(isPrivateOrLoopback("2606:4700:4700::1111", 6)).toBe(false);
 });
 
+// 100.64.0.0/10: carrier-grade NAT, which Tailscale also hands to its hosts.
+
+test.each([
+    ["100.63.255.255", false],
+    ["100.64.0.0", true],
+    ["100.127.255.255", true],
+    ["100.128.0.0", false],
+])("isPrivateOrLoopback IPv4 shared address space edge %s is %p", (address, blocked) => {
+    expect(isPrivateOrLoopback(address, 4)).toBe(blocked);
+});
+
 // stripIpv6Brackets
 
 test("stripIpv6Brackets removes brackets from bracketed IPv6", () => {
