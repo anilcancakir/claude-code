@@ -6,6 +6,9 @@
 #   sh cli-verify-gate.sh          the hook: denies a `git commit` or `git push` in this repository
 #                                  whose cli/ac content matches none of the recorded fingerprints.
 #
+# It guards main. Another branch reaches main through a pull request, where CI runs the same three
+# checks, so its commits and pushes pass unless the push names main or the command switches branch.
+#
 # A fingerprint is the sha256 of the sorted "<path> <blob id>" lines under cli/ac. Blob ids do not
 # change when content is committed, so a record taken before a commit still matches the pushed HEAD.
 # Records live in the git common directory (the last 20, so parallel worktrees do not void each
@@ -125,6 +128,10 @@ targets=$(printf '%s' "$command_text" | awk -v SEP="$SEP" '
         }
         if (verb != "commit" && verb != "push") { ntok = 0; return }
         all = 0; include = 0; paths = ""; dd = 0
+        for (j = i + 1; verb == "push" && j <= ntok; j++) {
+            if (toks[j] == "--all" || toks[j] == "--branches" || toks[j] == "--mirror") all = 1
+            else if (toks[j] !~ /^-/) paths = paths (paths == "" ? "" : "\036") toks[j]
+        }
         for (j = i + 1; verb == "commit" && j <= ntok; j++) {
             t = toks[j]
             if (dd) { paths = paths (paths == "" ? "" : "\036") t; continue }
@@ -182,6 +189,17 @@ printf '%s\n' "$targets" | while IFS="$SEP" read -r verb dir all changed include
     top=$(cd "$target" 2> /dev/null && git rev-parse --show-toplevel 2> /dev/null) || continue
     is_ac=$(cd "$top" && is_ac_repo && echo yes)
     [ "$is_ac" = yes ] || continue
+
+    # A branch that only reaches main through a pull request is checked by CI there.
+    branch=$(cd "$top" && git symbolic-ref --quiet --short HEAD 2> /dev/null)
+    if [ -n "$branch" ] && [ "$branch" != main ] && [ "$changed" = 0 ]; then
+        [ "$verb" = commit ] && continue
+        push_target=$(cd "$top" && git rev-parse --abbrev-ref '@{push}' 2> /dev/null)
+        if [ "$all" = 0 ] && [ "${push_target##*/}" != main ] \
+            && ! printf '%s' "$paths" | tr '\036' '\n' | grep -qE '^\+?([^:]*:)?(refs/heads/)?main$'; then
+            continue
+        fi
+    fi
 
     # 4a. A pathspec commit carries worktree content the index does not show yet.
     if [ "$verb" = commit ] && [ -n "$paths" ]; then
