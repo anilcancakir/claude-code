@@ -51,8 +51,16 @@ index_lines() {
     git ls-files -s -- cli/ac | awk -F'\t' '{ split($1, f, " "); print $2 " " f[2] }' | LC_ALL=C sort
 }
 
-head_lines() {
-    git ls-tree -r HEAD -- cli/ac | awk -F'\t' '{ split($1, f, " "); print $2 " " f[3] }' | LC_ALL=C sort
+# The files under cli/ac at the revision $1.
+revision_lines() {
+    git ls-tree -r "$1" -- cli/ac | awk -F'\t' '{ split($1, f, " "); print $2 " " f[3] }' | LC_ALL=C sort
+}
+
+# What a push to main would send there: the source of the refspec among the \036-joined arguments $1
+# whose destination is main. Prints nothing when none names main.
+source_for_main() {
+    printf '%s\n' "$1" | tr '\036' '\n' \
+        | sed -nE -e 's#^\+?(refs/heads/)?main$#main#p' -e 's#^\+?([^:]+):(refs/heads/)?main$#\1#p' | head -n 1
 }
 
 marker() {
@@ -195,10 +203,7 @@ printf '%s\n' "$targets" | while IFS="$SEP" read -r verb dir all changed include
     if [ -n "$branch" ] && [ "$branch" != main ] && [ "$changed" = 0 ]; then
         [ "$verb" = commit ] && continue
         push_target=$(cd "$top" && git rev-parse --abbrev-ref '@{push}' 2> /dev/null)
-        if [ "$all" = 0 ] && [ "${push_target##*/}" != main ] \
-            && ! printf '%s' "$paths" | tr '\036' '\n' | grep -qE '^\+?([^:]*:)?(refs/heads/)?main$'; then
-            continue
-        fi
+        [ "$all" = 0 ] && [ "${push_target##*/}" != main ] && [ -z "$(source_for_main "$paths")" ] && continue
     fi
 
     # 4a. A pathspec commit carries worktree content the index does not show yet.
@@ -230,10 +235,15 @@ printf '%s\n' "$targets" | while IFS="$SEP" read -r verb dir all changed include
             index_lines > "$work/current"
         fi
     else
-        base=$(git rev-parse --abbrev-ref --symbolic-full-name '@{u}' 2> /dev/null) \
-            || base=$(git merge-base HEAD origin/HEAD 2> /dev/null) || base=""
-        [ -n "$base" ] && git diff --quiet "$base" HEAD -- cli/ac 2> /dev/null && continue
-        head_lines > "$work/current"
+        # The base is main's own remote branch, not the upstream: a pushed branch equals its upstream
+        # while none of it has reached main.
+        source=$(source_for_main "$paths")
+        [ "$all" = 1 ] && source=main
+        [ -n "$source" ] || source=HEAD
+        base=$(git merge-base "$source" origin/main 2> /dev/null) \
+            || base=$(git merge-base "$source" origin/HEAD 2> /dev/null) || base=""
+        [ -n "$base" ] && git diff --quiet "$base" "$source" -- cli/ac 2> /dev/null && continue
+        revision_lines "$source" > "$work/current"
     fi
 
     file=$(marker)

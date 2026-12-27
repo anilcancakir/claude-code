@@ -106,16 +106,35 @@ describe("branches that CI checks", () => {
         expectSilent(runHook("git push"));
     });
 
+    /** Leave the branch as `git push -u origin feat/x` does: tracked, with nothing left to push. */
+    function trackPushedBranch(): void {
+        git(repo, "commit", "-q", "-m", "x");
+        git(repo, "config", "remote.origin.url", "/nowhere");
+        git(repo, "config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*");
+        git(repo, "config", "branch.feat/x.remote", "origin");
+        git(repo, "config", "branch.feat/x.merge", "refs/heads/feat/x");
+        git(repo, "update-ref", "refs/remotes/origin/feat/x", "HEAD");
+    }
+
     test.each([
         "git push origin HEAD:main",
         "git push origin +feat/x:refs/heads/main",
         "git push origin main",
         "git push --all origin",
         "git push --mirror",
-    ])("still gates a push that reaches main: %s", (command) => {
-        git(repo, "commit", "-q", "-m", "x");
+    ])("still gates a push that reaches main after the branch was pushed: %s", (command) => {
+        trackPushedBranch();
+        git(repo, "branch", "-f", "main", "HEAD");
 
         expectDeny(runHook(command));
+    });
+
+    test("judges the branch a push sends to main, not the one checked out", () => {
+        trackPushedBranch();
+        git(repo, "switch", "-q", "main");
+
+        expectDeny(runHook("git push origin feat/x:main"));
+        expectSilent(runHook("git push origin main"));
     });
 
     test("still gates a plain push when the branch pushes to main", () => {
