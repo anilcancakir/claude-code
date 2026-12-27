@@ -89,6 +89,55 @@ afterEach(() => {
     rmSync(scratch, { recursive: true, force: true });
 });
 
+describe("branches that CI checks", () => {
+    beforeEach(() => {
+        git(repo, "update-ref", "refs/remotes/origin/main", "HEAD");
+        git(repo, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main");
+        git(repo, "switch", "-q", "-c", "feat/x");
+        write(repo, "cli/ac/src/a.ts", "export const a = 2;\n");
+        git(repo, "add", "-A");
+    });
+
+    test("allows an unverified commit and push of a branch other than main", () => {
+        expectSilent(runHook("git commit -m x"));
+        git(repo, "commit", "-q", "-m", "x");
+
+        expectSilent(runHook("git push -u origin feat/x"));
+        expectSilent(runHook("git push"));
+    });
+
+    test.each([
+        "git push origin HEAD:main",
+        "git push origin +feat/x:refs/heads/main",
+        "git push origin main",
+        "git push --all origin",
+        "git push --mirror",
+    ])("still gates a push that reaches main: %s", (command) => {
+        git(repo, "commit", "-q", "-m", "x");
+
+        expectDeny(runHook(command));
+    });
+
+    test("still gates a plain push when the branch pushes to main", () => {
+        git(repo, "commit", "-q", "-m", "x");
+        git(repo, "config", "remote.origin.url", "/nowhere");
+        git(repo, "config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*");
+        git(repo, "config", "branch.feat/x.remote", "origin");
+        git(repo, "config", "branch.feat/x.merge", "refs/heads/main");
+        git(repo, "config", "push.default", "upstream");
+
+        expectDeny(runHook("git push"));
+    });
+
+    test("still gates a detached HEAD and a command that switches branch first", () => {
+        expectDeny(runHook("git switch main && git commit -m x"));
+
+        git(repo, "commit", "-q", "-m", "x");
+        git(repo, "switch", "-q", "--detach");
+        expectDeny(runHook("git push origin HEAD:refs/heads/y"));
+    });
+});
+
 describe("commit gate", () => {
     test("denies a staged cli/ac change that verify never recorded", () => {
         write(repo, "cli/ac/src/a.ts", "export const a = 2;\n");
