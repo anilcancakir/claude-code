@@ -1,4 +1,6 @@
 import { Buffer } from "node:buffer";
+import { execFile } from "node:child_process";
+import { statSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { buffer } from "node:stream/consumers";
@@ -18,6 +20,9 @@ const MAX_ERROR_LINE = 500;
 const MAX_ERRORS = Math.floor(MAX_OUTPUT / 3);
 /** How far into a document a `<meta>` charset declaration or an XML root element is looked for. */
 const PRESCAN_BYTES = 64 * 1024;
+const PDF_TIMEOUT_MS = 30_000;
+/** Characters of PDF text kept; a book of a thousand pages is about 3 million. */
+const PDF_MAX_TEXT = 32 * 1024 * 1024;
 /** A space added between two elements: printed as one, but `--find` can also match across it as if absent. */
 const GAP = "\u0001";
 
@@ -56,7 +61,7 @@ const TURKISH_I: Readonly<Record<string, string>> = {
 };
 
 const TEXT_HELP = `
-  ac-text page.html https://example.com/docs --find price --find "per month"
+  ac-text page.html https://example.com/docs.pdf --find price "per month"
   curl -s https://example.com | ac-text -`;
 
 export interface TextOptions {
@@ -72,6 +77,8 @@ export interface TextOptions {
 
 export interface TextDeps extends LocalFetchDeps {
     readonly readStdin?: () => Promise<Uint8Array>;
+    /** The text of a PDF; `pdftotext` when absent. */
+    readonly pdfToText?: (bytes: Uint8Array) => Promise<string>;
 }
 
 export interface TextIo {
@@ -100,10 +107,10 @@ interface DomNode {
 export function registerTextCommands(program: Command): void {
     program
         .command("text")
-        .description("Print the visible text of HTML files, URLs or stdin (-).")
+        .description("Print the visible text of HTML or PDF files, URLs or stdin (-).")
         .argument("<source...>")
         .usage("<file|url|->... [options]")
-        .option("--find <words>", "only print hits of these words (repeatable)", addPhrase)
+        .option("--find <words>", "only print hits of these words; more phrases may follow", addPhrase)
         .option("--context <n>", "characters around each hit", parseCount, 200)
         .option("--max <n>", "hits per phrase", parsePositive, 5)
         .option("--chars <n>", "characters per source without --find", parsePositive, 6_000)
@@ -120,8 +127,35 @@ export function registerTextCommands(program: Command): void {
                     process.stderr.write(`${line}\n`);
                 },
             };
-            process.exitCode = await runText(sources, { ...options, find: options.find ?? [] }, process.cwd(), io);
+            const named = splitPhrases(sources, options.find ?? [], process.argv, process.cwd());
+            process.exitCode = await runText(named.sources, { ...options, find: named.find }, process.cwd(), io);
         });
+}
+
+/**
+ * Moves the phrases of `--find 'a' 'b'` out of the sources, where the option parser leaves all but the first. A
+ * word counts as a phrase only after a --find in `argv`, when it is no URL, no path by its shape and no existing
+ * file, and when another source is left; so a mistyped file name still fails as one.
+ */
+function splitPhrases(
+    named: readonly string[],
+    find: readonly string[],
+    argv: readonly string[],
+    cwd: string,
+): { sources: readonly string[]; find: readonly string[] } {
+    const afterFind = new Set(argv.slice(argv.findIndex((word) => /^--find(?:=|$)/.test(word)) + 1));
+    const isSource = (word: string): boolean =>
+        word === "-"
+        || /^(?:[a-z][a-z0-9+.-]*:\/\/|\.{0,2}\/|~)/i.test(word)
+        || /\.(?:html?|xhtml|svg|xml|txt|md|json|pdf)$/i.test(word)
+        || !afterFind.has(word)
+        || statSync(resolve(cwd, word), { throwIfNoEntry: false })?.isFile() === true;
+    const sources = named.filter(isSource);
+    if (find.length === 0 || sources.length === 0) {
+        return { sources: named, find };
+    }
+
+    return { sources, find: [...find, ...named.filter((word) => !isSource(word) && collapse(word) !== "")] };
 }
 
 /**
@@ -142,7 +176,7 @@ export async function runText(
     let stdin: Promise<Uint8Array> | undefined;
     const readStdin = (): Promise<Uint8Array> => stdin ??= (deps.readStdin ?? readProcessStdin)();
     const settled = await Promise.allSettled(sources.map(async (source): Promise<string> => {
-        const text = toText(await load(source, cwd, readStdin, deps));
+        const text = await toText(await load(source, cwd, readStdin, deps), deps.pdfToText ?? pdfToText);
         const shown = options.find.length > 0 ? findIn(text, options) : capSource(text, options.chars);
 
         return shown.replaceAll(GAP, " ") || "(no visible text)";
@@ -226,9 +260,21 @@ async function readProcessStdin(): Promise<Uint8Array> {
     return process.stdin.isTTY ? new Uint8Array() : await buffer(process.stdin);
 }
 
-/** The visible text of an HTML source, or the source itself when it is something else. */
-function toText({ bytes, contentType }: Loaded): string {
+/** The visible text of an HTML or PDF source, or the source itself when it is something else. */
+async function toText(
+    { bytes, contentType }: Loaded,
+    readPdf: (bytes: Uint8Array) => Promise<string>,
+): Promise<string> {
     const media = contentType?.split(";")[0]?.trim().toLowerCase() || null;
+    // By its first bytes too: servers also send a PDF as application/octet-stream.
+    if (media === "application/pdf" || Buffer.from(bytes.subarray(0, 5)).toString("latin1") === "%PDF-") {
+        const pdfText = (await readPdf(bytes)).replaceAll("\f", "\n").trimEnd();
+        if (pdfText.trim() === "") {
+            throw new Error("the PDF has no text layer (scanned pages?)");
+        }
+
+        return pdfText;
+    }
     if (media !== null && !isTextual(media)) {
         throw new Error(`binary content type ${media}`);
     }
@@ -244,6 +290,28 @@ function toText({ bytes, contentType }: Loaded): string {
         : hasTag && (media === "text/html" || media === "application/xhtml+xml" || media === "image/svg+xml");
 
     return isHtml ? visibleText(text) : text.trimEnd();
+}
+
+function pdfToText(bytes: Uint8Array): Promise<string> {
+    return new Promise((settle, fail) => {
+        const child = execFile(
+            "pdftotext",
+            ["-enc", "UTF-8", "-", "-"],
+            { timeout: PDF_TIMEOUT_MS, maxBuffer: PDF_MAX_TEXT },
+            (error, stdout, stderr) => {
+                if (error === null) {
+                    settle(stdout);
+                } else if (error.code === "ENOENT") {
+                    fail(new Error("a PDF needs pdftotext (poppler), which is not on the PATH"));
+                } else {
+                    fail(new Error(`pdftotext failed: ${stderr.trim() || error.message}`));
+                }
+            },
+        );
+        // It stops reading a broken PDF early; the exit status above is what reports that.
+        child.stdin?.on("error", () => undefined);
+        child.stdin?.end(bytes);
+    });
 }
 
 /** An XML or RSS document that is neither XHTML nor SVG, told by its root element. */

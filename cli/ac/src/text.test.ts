@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import type { SpawnSyncReturns } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runText } from "./text.ts";
@@ -280,6 +280,43 @@ describe("what is not HTML", () => {
 
         expect(await run(["https://a.test/a.png"], {}, net)).toBe(1);
         expect(err).toEqual(["ac text: https://a.test/a.png: binary content type image/png"]);
+        expect(out).toEqual([]);
+    });
+
+    test("reads a PDF through pdftotext, from a URL and from a file, page breaks as line breaks", async () => {
+        const seen: Uint8Array[] = [];
+        const deps: TextDeps = {
+            ...web({ "https://a.test/spec": page("%PDF-1.7 body", "application/pdf") }),
+            pdfToText: async (bytes) => {
+                seen.push(bytes);
+
+                return "Bend radius 5 mm\n\fPage two\n\f";
+            },
+        };
+
+        expect(await run(["https://a.test/spec", put("b.pdf", "%PDF-1.4 other")], {}, deps)).toBe(0);
+        expect(output()).toBe("== https://a.test/spec\nBend radius 5 mm\n\nPage two\n"
+            + "== b.pdf\nBend radius 5 mm\n\nPage two");
+        expect(seen.map((bytes) => Buffer.from(bytes).toString())).toEqual(["%PDF-1.7 body", "%PDF-1.4 other"]);
+    });
+
+    test("reports a PDF that cannot be read and still prints the other sources", async () => {
+        const deps: TextDeps = {
+            pdfToText: async () => {
+                throw new Error("a PDF needs pdftotext (poppler), which is not on the PATH");
+            },
+        };
+
+        expect(await run([put("b.pdf", "%PDF-1.4 x"), put("a.html", "<p>fine</p>")], {}, deps)).toBe(1);
+        expect(output()).toBe("== a.html\nfine");
+        expect(err).toEqual(["ac text: b.pdf: a PDF needs pdftotext (poppler), which is not on the PATH"]);
+    });
+
+    test("fails on a PDF without a text layer instead of finding nothing in it", async () => {
+        const deps: TextDeps = { pdfToText: async () => "\n\f\n\f" };
+
+        expect(await run([put("scan.pdf", "%PDF-1.4 x")], { find: ["price"] }, deps)).toBe(1);
+        expect(err).toEqual(["ac text: scan.pdf: the PDF has no text layer (scanned pages?)"]);
         expect(out).toEqual([]);
     });
 
@@ -569,6 +606,45 @@ describe("ac text command", () => {
         expect(result.stderr).toBe("");
         expect(result.stdout).toBe("== a.html\nbeta\nno match: gamma\n== -\ngamma\nno match: beta\n");
         expect(result.status).toBe(0);
+    });
+
+    test("takes every phrase listed after one --find, wherever the sources stand", () => {
+        put("a.html", "<p>alpha</p><p>beta</p><p>9 out of 10</p>");
+        const wanted = "beta\n--\n9 out of 10\nno match: km/h\n";
+
+        for (const args of [
+            ["a.html", "--find", "beta", "9 out of 10", "km/h", "--context", "0"],
+            ["--context", "0", "--find", "beta", "9 out of 10", "km/h", "a.html"],
+        ]) {
+            const result = textCommand(args);
+
+            expect(result.stderr).toBe("");
+            expect(result.stdout).toBe(wanted);
+            expect(result.status).toBe(0);
+        }
+    });
+
+    test("a phrase that is also a directory's name stays a phrase", () => {
+        put("a.html", "<p>alpha</p><p>build</p>");
+        mkdirSync(join(scratch, "build"));
+
+        const result = textCommand(["a.html", "--context", "0", "--find", "alpha", "build"]);
+
+        expect(result.stderr).toBe("");
+        expect(result.stdout).toBe("alpha\n--\nbuild\n");
+    });
+
+    test("still names a missing file beside a --find", () => {
+        put("a.html", "<p>alpha</p>");
+
+        for (const missing of ["gone.html", "./gone", "https://", "docs/gone.php"]) {
+            const result = textCommand(["a.html", missing, "--find", "alpha"]);
+
+            expect(result.status).toBe(1);
+            expect(result.stderr).toContain(`ac text: ${missing}: `);
+        }
+        // With no other source left it can only have been meant as one.
+        expect(textCommand(["gone", "--find", "alpha"]).stderr).toBe("ac text: gone: no such file\n");
     });
 
     test("exits 1 and names a missing file", () => {
