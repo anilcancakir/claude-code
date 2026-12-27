@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.63.0] - 2026-12-28
+
 ### Added
 
 - Agents generate images, videos and music in the background. On Claude Code `generate_image`, `generate_video` and `generate_music` start the render and return at once with an `ac-media` command that waits for the file; run with `run_in_background`, it notifies whoever started it when the file is saved. `ac-media generate_image` and the others also start and collect in one step. Before, a subagent waited out every render, and asking for one "in the background" opened an agent that only waited. Kiro and opencode calls still wait, and so does a call with `chat_id`.
