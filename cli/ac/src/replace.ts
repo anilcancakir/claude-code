@@ -13,6 +13,8 @@ const REPLACE_ALL = ">>>>>>> REPLACE ALL";
 const HINT_LINES = 5;
 /** Characters of file text a miss prints at most; a longer excerpt is left out, since a cut line cannot be copied. */
 const HINT_CHARS = 2_000;
+/** Characters printed of the text kept on each side of a replaced part of a line. */
+const KEPT_CHARS = 60;
 const BOM = "﻿";
 
 const REPLACE_HELP = `Aider-style blocks on stdin, through a quoted heredoc so the shell expands nothing:
@@ -27,10 +29,11 @@ const REPLACE_HELP = `Aider-style blocks on stdin, through a quoted heredoc so t
   EOF
 
 A file path line (relative to the working directory, optionally written "=== <path>") applies to the
-blocks after it; code fence lines between blocks are ignored. SEARCH is whole lines, copied exactly
-with their indentation, and must match exactly once; end a block with ">>>>>>> REPLACE ALL" to
-replace every occurrence instead. An empty REPLACE deletes the lines. Blocks run in order, so a later
-block sees the earlier ones' result. SEARCH cannot hold a line that is only "=======".
+blocks after it; code fence lines between blocks are ignored. SEARCH is text copied exactly from the
+file, indentation included, and must match exactly once: whole lines, or else a part of a line, whose
+rest is then kept and printed. End a block with ">>>>>>> REPLACE ALL" to replace every occurrence,
+whole lines only. An empty REPLACE deletes the text. Blocks run in order, so a later block sees the
+earlier ones' result. SEARCH cannot hold a line that is only "=======".
 
 Every block is checked before anything is written: one miss writes no file at all. A refused call with
 several blocks keeps its input in a temp file: correct that and run "ac-replace < <file>".
@@ -39,6 +42,8 @@ Exit 0 applied, 1 a block did not match (nothing written), 2 bad input.`;
 /** One SEARCH/REPLACE block, its texts held as lines without line terminators. */
 interface Block {
     readonly path: string;
+    /** The input line of its SEARCH marker, counted from 1. */
+    readonly line: number;
     readonly search: readonly string[];
     readonly replace: readonly string[];
     readonly all: boolean;
@@ -60,6 +65,13 @@ interface Edit {
 }
 
 type Outcome = { ok: true; report: string } | { ok: false; reason: string };
+
+/** One place where SEARCH is part of a line: its first line index and the text around it that stays. */
+interface PartialMatch {
+    readonly start: number;
+    readonly before: string;
+    readonly after: string;
+}
 
 export interface ReplaceIo {
     /** One stdout line, without a trailing newline. */
@@ -151,11 +163,17 @@ export function runReplace(input: string, cwd: string, io: ReplaceIo): number {
     const reports: string[] = [];
     const misses: string[] = [];
     const ordinals = new Map<FileBuffer, number>();
+    const changed = new Set<FileBuffer>();
     for (const { block, file } of edits) {
         const ordinal = (ordinals.get(file) ?? 0) + 1;
         ordinals.set(file, ordinal);
+        if (changesNothing(block)) {
+            reports.push(`${block.path} block ${ordinal} skipped: SEARCH and REPLACE are identical`);
+            continue;
+        }
         const outcome = applyBlock(file, block);
         if (outcome.ok) {
+            changed.add(file);
             reports.push(`${block.path}:${outcome.report}`);
         } else {
             misses.push(`${block.path} block ${ordinal}: ${outcome.reason}`);
@@ -172,7 +190,7 @@ export function runReplace(input: string, cwd: string, io: ReplaceIo): number {
     }
 
     // 3. Every block matched: write each file once.
-    for (const file of ordinals.keys()) {
+    for (const file of changed) {
         writeFileSync(file.absolute, file.bom + file.lines.map((line, index) => line + file.ends[index]).join(""));
     }
     for (const report of reports) {
@@ -220,11 +238,19 @@ function parseBlocks(input: string): Block[] {
     if (pending !== undefined) {
         throw new InputError(`line ${pending.line}: ${pending.path} has no SEARCH block after it`);
     }
-    if (blocks.length === 0) {
+    const [first] = blocks;
+    if (first === undefined) {
         throw new InputError("no blocks on stdin; run `ac-replace --help` for the format");
+    }
+    if (blocks.every(changesNothing)) {
+        throw new InputError(`line ${first.line}: SEARCH and REPLACE are identical`);
     }
 
     return blocks;
+}
+
+function changesNothing({ search, replace }: Block): boolean {
+    return search.join("\n") === replace.join("\n");
 }
 
 /** Reads the block whose SEARCH marker is at `start`; `next` is the input line after its closing marker. */
@@ -246,13 +272,11 @@ function parseBlock(lines: readonly string[], start: number, path: string): { bl
     if (search.lines.every((line) => line.trim() === "")) {
         throw new InputError(`${at}: SEARCH holds only blank lines; add a neighbouring line to anchor it`);
     }
-    if (search.lines.join("\n") === replace.lines.join("\n")) {
-        throw new InputError(`${at}: SEARCH and REPLACE are identical`);
-    }
 
     return {
         block: {
             path,
+            line: start + 1,
             search: search.lines,
             replace: replace.lines,
             all: lines[replace.next - 1] === REPLACE_ALL,
@@ -348,7 +372,20 @@ function applyBlock(file: FileBuffer, block: Block): Outcome {
     const starts = matchesAt(file.lines, block.search);
 
     if (starts.length === 0) {
-        return { ok: false, reason: `SEARCH not found${missHint(file, block)}` };
+        const partial = onlyPartialMatch(file, block);
+        if (partial === undefined) {
+            return { ok: false, reason: `SEARCH not found${missHint(file, block)}` };
+        }
+        const doubt = doubtAbout(file, block, partial);
+        if (doubt !== undefined) {
+            return {
+                ok: false,
+                reason: `SEARCH not found; it matches inside ${lineList([partial.start])}, but ${doubt}`
+                    + copyAdvice(file, [partial.start], block.search.length),
+            };
+        }
+
+        return { ok: true, report: applyPartial(file, block, partial) };
     }
     if (starts.length > 1 && !block.all) {
         return {
@@ -376,6 +413,94 @@ function applyBlock(file: FileBuffer, block: Block): Outcome {
         ok: true,
         report: `${where} replaced ${plural(block.search.length, "line")} with ${block.replace.length}`,
     };
+}
+
+/**
+ * The one line or run of lines where SEARCH is part of a line. `undefined` when there is none or more than one, and
+ * when SEARCH starts or ends on a blank line or lacks the indent that the further lines of REPLACE need.
+ */
+function onlyPartialMatch(file: FileBuffer, { search, replace, all }: Block): PartialMatch | undefined {
+    const [start, ...others] = partialMatchesAt(file.lines, search);
+    const first = search[0] ?? "";
+    const last = search.at(-1) ?? "";
+    if (all || start === undefined || others.length > 0 || first.trim() === "" || last.trim() === "") {
+        return undefined;
+    }
+
+    const firstLine = file.lines[start] ?? "";
+    const lastLine = file.lines[start + search.length - 1] ?? "";
+    const from = search.length === 1 ? firstLine.indexOf(first) : firstLine.length - first.length;
+    const before = firstLine.slice(0, from);
+    const after = lastLine.slice(search.length === 1 ? from + first.length : last.length);
+    const lacksIndent = before !== "" && before.trim() === "" && search.length === 1 && replace.length > 1;
+
+    return lacksIndent ? undefined : { start, before, after };
+}
+
+/** Why applying the partial match would likely write something the caller did not mean, or `undefined`. */
+function doubtAbout(file: FileBuffer, block: Block, { start, before, after }: PartialMatch): string | undefined {
+    const { search, replace } = block;
+    const first = search[0] ?? "";
+    if (search.length === 1 && after.includes(first)) {
+        return "it stands there more than once";
+    }
+    if (cutsWord(before, first) || cutsWord(search.at(-1) ?? "", after)) {
+        return "it cuts a word or number there";
+    }
+
+    // 1. `foo()` to `await foo()` still finds its SEARCH after it was applied, so a call sent twice would double it.
+    const searchText = search.join("\n");
+    const replaceText = replace.join("\n");
+    const at = replaceText.indexOf(searchText);
+    if (
+        at !== -1
+        && [...file.lines.slice(0, start), before].join("\n").endsWith(replaceText.slice(0, at))
+        && [after, ...file.lines.slice(start + search.length)].join("\n")
+            .startsWith(replaceText.slice(at + searchText.length))
+    ) {
+        return "REPLACE already stands there";
+    }
+
+    // 2. A REPLACE written as the whole line. Brackets alone do not tell: `f(x)` may well stand before a `)`.
+    const isTelling = (text: string): boolean => /[\p{L}\p{N}_;]/u.test(text);
+    const firstNew = replace[0] ?? "";
+    const doublesIndent = before !== "" && before.trim() === "" && indentOf(firstNew) > indentOf(first);
+    const doublesHead = isTelling(before) && firstNew.startsWith(before);
+    const doublesTail = isTelling(after) && (replace.at(-1) ?? "").endsWith(after);
+
+    return doublesIndent || doublesHead || doublesTail ? "REPLACE repeats text that would stay around it" : undefined;
+}
+
+/** Whether a word, an accented letter or a decimal number runs across the seam of the two texts. */
+function cutsWord(left: string, right: string): boolean {
+    return (/[\p{L}\p{M}\p{N}_]$/u.test(left) && /^[\p{L}\p{M}\p{N}_]/u.test(right))
+        || (/\d$/.test(left) && /^\.\d/.test(right))
+        || (/\d\.$/.test(left) && /^\d/.test(right));
+}
+
+function indentOf(line: string): number {
+    return line.length - line.trimStart().length;
+}
+
+/** Swaps the text of a partial match and reports what stays around it, so a leftover is seen at once. */
+function applyPartial(file: FileBuffer, block: Block, { start, before, after }: PartialMatch): string {
+    const lines = [...block.replace];
+    // Nothing but the indent would be left of a deleted line, so it goes with the text.
+    if (lines.length > 0 || `${before}${after}`.trim() !== "") {
+        lines[0] = `${before}${lines[0] ?? ""}`;
+        lines[lines.length - 1] += after;
+    }
+    splice(file, start, block.search.length, lines);
+
+    const head = before.length > KEPT_CHARS ? `…${before.slice(-KEPT_CHARS)}` : before;
+    const tail = after.length > KEPT_CHARS ? `${after.slice(0, KEPT_CHARS)}…` : after;
+    const kept = [
+        ...(head === "" ? [] : [`"${head}" before it`]),
+        ...(tail === "" ? [] : [`"${tail}" after it`]),
+    ].join(", ");
+
+    return `${start + 1} replaced part of ${plural(block.search.length, "line")} with ${block.replace.length}; `
+        + `kept ${kept}`;
 }
 
 /** Line indexes where `search` matches whole lines, overlapping matches included. */
@@ -438,8 +563,9 @@ function missHint(file: FileBuffer, block: Block): string {
 
     const partial = partialMatchesAt(file.lines, block.search);
     if (partial.length > 0) {
-        return `; it matches inside ${lineList(partial)}, and SEARCH takes whole lines`
-            + copyAdvice(file, partial, block.search.length);
+        const rule = block.all ? `, and SEARCH takes whole lines with ${REPLACE_ALL}` : "";
+
+        return `; it matches inside ${lineList(partial)}${rule}${copyAdvice(file, partial, block.search.length)}`;
     }
 
     return "";

@@ -20,7 +20,7 @@ Kiro's own system prompt sits above this text and already covers concise answers
 
 # Tools
 
-- Files: `read_file` (a range of a large file, not all of it), `fs_write` for a new file (not `cat > file <<EOF`), `str_replace` for one edit. Several exact replacements, in one file or across files, go through `ac-replace` in one `execute_bash`, which replaces `sed -i`, `perl -i` and Python edit scripts (they apply a wrong match silently). Each file's path goes on its own line before its blocks; SEARCH is whole lines copied exactly and must match once; one miss writes nothing:
+- Files: `read_file` (a range of a large file, not all of it), `fs_write` for a new file (not `cat > file <<EOF`), `str_replace` for one edit. Several exact replacements, in one file or across files, go through `ac-replace` in one `execute_bash`, which replaces `sed -i`, `perl -i` and Python edit scripts (they apply a wrong match silently). Each file's path goes on its own line before its blocks; SEARCH is copied exactly and must match once, as whole lines or as a part of one line that stands nowhere else; one miss writes nothing:
   ```
   ac-replace <<'EOF'
   lib/a.dart

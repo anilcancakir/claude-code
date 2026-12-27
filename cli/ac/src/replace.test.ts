@@ -1,7 +1,17 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import type { SpawnSyncReturns } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import {
+    chmodSync,
+    mkdirSync,
+    mkdtempSync,
+    readFileSync,
+    realpathSync,
+    rmSync,
+    statSync,
+    utimesSync,
+    writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runReplace } from "./replace.ts";
@@ -244,21 +254,133 @@ describe("runReplace", () => {
         expect(read("a.txt")).toBe("﻿1st\nsecond\n");
     });
 
-    test("points at the line when SEARCH is only part of it", () => {
+    test("replaces a part of a line that stands in one place, and says what it kept around it", () => {
         put("a.dart", "void main() {\n  run(fast: true);\n}\n");
 
-        expect(run("=== a.dart\n<<<<<<< SEARCH\nfast: true\n=======\nfast: false\n>>>>>>> REPLACE\n")).toBe(1);
+        expect(run("=== a.dart\n<<<<<<< SEARCH\nfast: true\n=======\nfast: false\n>>>>>>> REPLACE\n")).toBe(0);
+        expect(read("a.dart")).toBe("void main() {\n  run(fast: false);\n}\n");
+        expect(out).toEqual([
+            "a.dart:2 replaced part of 1 line with 1; kept \"  run(\" before it, \");\" after it",
+        ]);
+    });
+
+    test("replaces from inside one line to inside another, line endings included", () => {
+        put("a.txt", "one 1\r\ntwo\r\nsix 6\r\n");
+
+        expect(run("a.txt\n<<<<<<< SEARCH\n1\ntwo\nsix\n=======\nx\ny\n>>>>>>> REPLACE\n")).toBe(0);
+        expect(read("a.txt")).toBe("one x\r\ny 6\r\n");
+    });
+
+    test("an empty REPLACE takes a part of a line out, and the whole line when only its indent is left", () => {
+        put("a.txt", "  keep(this, that);\n  gone();\nend\n");
+
+        expect(run("a.txt\n<<<<<<< SEARCH\n, that\n=======\n>>>>>>> REPLACE\n"
+            + "<<<<<<< SEARCH\ngone();\n=======\n>>>>>>> REPLACE\n")).toBe(0);
+        expect(read("a.txt")).toBe("  keep(this);\nend\n");
+    });
+
+    test("a missed indent is kept for a one-line block, and refused when REPLACE has more lines to indent", () => {
+        put("a.py", "def f():\n    a = 1\n");
+
+        expect(run("a.py\n<<<<<<< SEARCH\na = 1\n=======\na = 2\n>>>>>>> REPLACE\n")).toBe(0);
+        expect(read("a.py")).toBe("def f():\n    a = 2\n");
+
+        expect(run("a.py\n<<<<<<< SEARCH\na = 2\n=======\na = 3\nb = 4\n>>>>>>> REPLACE\n")).toBe(1);
+        expect(read("a.py")).toBe("def f():\n    a = 2\n");
+    });
+
+    test.each([
+        ["cuts a word", "count", "counter = 1\n"],
+        ["cuts a word at its start", "ter = 1", "counter = 1\n"],
+        ["cuts a letter from its accent", "cafe", "a cafe\u0301 b\n"],
+        ["cuts a decimal", "t = 1", "t = 1.5\n"],
+    ])("refuses a part of a line that %s", (_name, search, content) => {
+        put("a.txt", content);
+
+        expect(run(`a.txt\n<<<<<<< SEARCH\n${search}\n=======\nnew\n>>>>>>> REPLACE\n`)).toBe(1);
+        expect(read("a.txt")).toBe(content);
+        expect(err[0]).toContain("it matches inside line 1, but it cuts a word or number there; the file has:\n");
+    });
+
+    test.each([
+        ["twice in one line", "{a: 1, b: {a: 1}}\n", "it matches inside line 1, but it stands there more than once;"],
+        ["in two lines", "(a: 1)\n[a: 1]\n", "it matches inside lines 1, 2; copy the one you mean"],
+    ])("refuses a part of a line that stands %s", (_name, content, reason) => {
+        put("a.txt", content);
+
+        expect(run("a.txt\n<<<<<<< SEARCH\na: 1\n=======\nnew\n>>>>>>> REPLACE\n")).toBe(1);
+        expect(read("a.txt")).toBe(content);
+        expect(err[0]).toContain(reason);
+    });
+
+    test.each([
+        ["the text after it", "run(fast: true, x);\n", "run(fast: true", "run(fast: false, x);"],
+        ["the text before it", "final a = 1, b = 2;\n", "b = 2", "final a = 1, b = 3"],
+        ["the indent", "def f():\n    a = 1\n", "a = 1", "    a = 2"],
+    ])("refuses a REPLACE that would double %s", (_name, content, search, replace) => {
+        put("a.txt", content);
+
+        expect(run(`a.txt\n<<<<<<< SEARCH\n${search}\n=======\n${replace}\n>>>>>>> REPLACE\n`)).toBe(1);
+        expect(read("a.txt")).toBe(content);
+        expect(err[0]).toContain("but REPLACE repeats text that would stay around it;");
+    });
+
+    test("a closing bracket at the end of REPLACE is not a doubled tail", () => {
+        put("a.txt", "run(fast: true)\n");
+
+        expect(run("a.txt\n<<<<<<< SEARCH\nfast: true\n=======\nfast: isFast(x)\n>>>>>>> REPLACE\n")).toBe(0);
+        expect(read("a.txt")).toBe("run(fast: isFast(x))\n");
+    });
+
+    test("the same call sent twice is refused the second time", () => {
+        put("a.txt", "  x = foo();\n");
+        const call = "a.txt\n<<<<<<< SEARCH\nfoo()\n=======\nawait foo()\n>>>>>>> REPLACE\n";
+
+        expect(run(call)).toBe(0);
+        expect(run(call)).toBe(1);
+        expect(read("a.txt")).toBe("  x = await foo();\n");
+        expect(err[0]).toContain("but REPLACE already stands there;");
+    });
+
+    test("leaves a file alone when all its blocks were skipped", () => {
+        put("a.txt", "a\n");
+        put("b.txt", "b\n");
+        const past = new Date("2026-01-01T00:00:00Z");
+        utimesSync(join(scratch, "a.txt"), past, past);
+
+        expect(run("a.txt\n<<<<<<< SEARCH\na\n=======\na\n>>>>>>> REPLACE\n"
+            + "b.txt\n<<<<<<< SEARCH\nb\n=======\nB\n>>>>>>> REPLACE\n")).toBe(0);
+        expect(statSync(join(scratch, "a.txt")).mtimeMs).toBe(past.getTime());
+        expect(read("b.txt")).toBe("B\n");
+    });
+
+    test("REPLACE ALL never touches a part of a line", () => {
+        put("a.txt", "run(fast: true);\n");
+
+        expect(run("a.txt\n<<<<<<< SEARCH\nfast: true\n=======\nfast: false\n>>>>>>> REPLACE ALL\n")).toBe(1);
         expect(err[0]).toBe(
-            "ac replace: a.dart block 1: SEARCH not found; it matches inside line 2, and SEARCH takes whole "
-                + "lines; the file has:\n  run(fast: true);",
+            "ac replace: a.txt block 1: SEARCH not found; it matches inside line 1, and SEARCH takes whole "
+                + "lines with >>>>>>> REPLACE ALL; the file has:\nrun(fast: true);",
         );
     });
 
-    test("shows every line a partial SEARCH runs through, up to five", () => {
-        put("a.txt", "one 1\ntwo\nthree\nfour\nfive\nsix 6\n");
+    test("a whole line wins over the same text inside another line", () => {
+        put("a.txt", "call(x);\nx\n");
 
-        expect(run("a.txt\n<<<<<<< SEARCH\n1\ntwo\nthree\nfour\nfive\nsix\n=======\nx\n>>>>>>> REPLACE\n")).toBe(1);
-        expect(err[0]).toEndWith("the file has:\none 1\ntwo\nthree\nfour\nfive\n(1 more line)");
+        expect(run("a.txt\n<<<<<<< SEARCH\nx\n=======\ny\n>>>>>>> REPLACE\n")).toBe(0);
+        expect(read("a.txt")).toBe("call(x);\ny\n");
+    });
+
+    test("skips a block that changes nothing and applies the others", () => {
+        put("a.txt", "a\nb\n");
+
+        expect(run("a.txt\n<<<<<<< SEARCH\na\n=======\na\n>>>>>>> REPLACE\n"
+            + "<<<<<<< SEARCH\nb\n=======\nB\n>>>>>>> REPLACE\n")).toBe(0);
+        expect(read("a.txt")).toBe("a\nB\n");
+        expect(out).toEqual([
+            "a.txt block 1 skipped: SEARCH and REPLACE are identical",
+            "a.txt:2 replaced 1 line with 1",
+        ]);
     });
 
     test("names every place a wrong indent could mean instead of printing the first", () => {
@@ -275,15 +397,15 @@ describe("runReplace", () => {
         put("a.txt", "x1\n".repeat(7));
 
         expect(run("a.txt\n<<<<<<< SEARCH\nx\n=======\ny\n>>>>>>> REPLACE\n")).toBe(1);
-        expect(err[0]).toContain("it matches inside lines 1, 2, 3, 4, 5 and 2 more, and SEARCH takes whole lines;");
+        expect(err[0]).toContain("it matches inside lines 1, 2, 3, 4, 5 and 2 more; copy the one you mean");
     });
 
     test("prints no line that would flood the caller", () => {
         put("a.min.js", `${"x".repeat(5_000)}needle\n`);
 
-        expect(run("a.min.js\n<<<<<<< SEARCH\nneedle\n=======\ny\n>>>>>>> REPLACE\n")).toBe(1);
-        expect(err[0]).toEndWith("inside line 1, and SEARCH takes whole lines; it is too long to print, so copy it "
-            + "from the file");
+        expect(run("a.min.js\n<<<<<<< SEARCH\nneedle\n=======\ny\n>>>>>>> REPLACE ALL\n")).toBe(1);
+        expect(err[0]).toEndWith("inside line 1, and SEARCH takes whole lines with >>>>>>> REPLACE ALL; it is too "
+            + "long to print, so copy it from the file");
     });
 
     test("refuses a file that is not UTF-8 instead of rewriting it", () => {
@@ -324,7 +446,8 @@ describe("runReplace", () => {
     test("points at the line when only the indentation differs", () => {
         put("a.dart", "class A {\n    final int x;\n}\n");
 
-        expect(run("=== a.dart\n<<<<<<< SEARCH\n  final int x;\n=======\n  final int y;\n>>>>>>> REPLACE\n")).toBe(1);
+        expect(run("=== a.dart\n<<<<<<< SEARCH\n  final int x;\n=======\n  final int y;\n  final int z;\n"
+            + ">>>>>>> REPLACE\n")).toBe(1);
         expect(err[0]).toBe(
             "ac replace: a.dart block 1: SEARCH not found; line 2 matches once whitespace at the line ends "
                 + "is ignored; the file has:\n    final int x;",
@@ -403,6 +526,16 @@ describe("ac replace command", () => {
         expect(result.stdout).toBe("a.txt:1 replaced 1 line with 1\n");
         expect(result.status).toBe(0);
         expect(read("a.txt")).toBe("new\n");
+    });
+
+    test("the shipped ac-replace finds its own bundle", () => {
+        const result = spawnSync(join(import.meta.dir, "../../../plugins/ac/bin/ac-replace"), ["--help"], {
+            encoding: "utf8",
+        });
+
+        expect(result.stderr).toBe("");
+        expect(result.stdout).toContain("Usage: ac replace");
+        expect(result.status).toBe(0);
     });
 
     test("keeps a refused batch in a file that can be corrected and sent again", () => {

@@ -11,6 +11,7 @@ const OUT_MANIFEST: string = join(STAGING_DIR, "package.json");
 const ENTRY: string = join(SCRIPT_DIR, "src", "index.ts");
 const OPENCODE_OUT_FILE: string = join(STAGING_DIR, "opencode-claude.js");
 const OPENCODE_ENTRY: string = join(SCRIPT_DIR, "src", "opencode-claude-plugin.ts");
+const REPLACE_ENTRY: string = join(SCRIPT_DIR, "src", "replace-main.ts");
 const SHEBANG: string = "#!/usr/bin/env node\n";
 const PROXY_OUT_DIR: string = join(REPO_ROOT, "plugins", "ac-lsp", "bin");
 const PROXY_STAGING_DIR: string = join(REPO_ROOT, "plugins", "ac-lsp", ".bin-build");
@@ -113,6 +114,28 @@ const opencodeResult = await Bun.build({
 
 if (!opencodeResult.success) {
     for (const log of opencodeResult.logs) {
+        console.error(log);
+    }
+    process.exit(1);
+}
+
+// ac-replace runs thousands of times a week, and Node spends most of each run loading the whole CLI, so it gets a
+// bundle of its own.
+const replaceResult = await Bun.build({
+    entrypoints: [
+        REPLACE_ENTRY,
+    ],
+    outdir: STAGING_DIR,
+    naming: {
+        entry: "replace.js",
+    },
+    target: "node",
+    format: "esm",
+    minify: false,
+});
+
+if (!replaceResult.success) {
+    for (const log of replaceResult.logs) {
         console.error(log);
     }
     process.exit(1);

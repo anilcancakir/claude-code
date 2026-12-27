@@ -15,7 +15,9 @@ DRY=""
 [ "${1:-}" = "--dry-run" ] && DRY=1
 
 # 1. The ac MCP server must be built, and every model id the agents pin must exist: Kiro falls back silently.
-[ -f "$AC_ROOT/cli/ac.js" ] || { echo "missing $AC_ROOT/cli/ac.js; run: cd cli/ac && bun run build" >&2; exit 1; }
+for bundle in ac.js replace.js; do
+  [ -f "$AC_ROOT/cli/$bundle" ] || { echo "missing $AC_ROOT/cli/$bundle; run: cd cli/ac && bun run build" >&2; exit 1; }
+done
 MODELS="$(kiro-cli chat --list-models -f json)"
 
 DRY="$DRY" SRC="$SRC" AC_ROOT="$AC_ROOT" KIRO_HOME="$KIRO_HOME" CLAUDE_HOME="$CLAUDE_HOME" NODE="$NODE" \
@@ -166,11 +168,11 @@ write("hooks/ac.json", json.dumps({
 }, indent=2) + "\n")
 
 # 6b. ac-replace on PATH, so agents call it by name as Claude Code's do. A wrapper, not a symlink: the plugin's
-# script finds ac.js relative to its own path. Rewritten when missing, a symlink, or ours; another file stays.
+# script finds replace.js relative to its own path. Rewritten when missing, a symlink, or ours; another file stays.
 bin_path = os.path.expanduser("~/.local/bin/ac-replace")
 wrapper = (
     "#!/bin/sh\n# Written by kiro/install.sh: exact SEARCH/REPLACE edits from stdin (ac-replace --help).\n"
-    f"exec {json.dumps(node)} {json.dumps(os.path.join(ac_root, 'cli', 'ac.js'))} replace \"$@\"\n"
+    f"exec {json.dumps(node)} {json.dumps(os.path.join(ac_root, 'cli', 'replace.js'))} replace \"$@\"\n"
 )
 current = None if os.path.islink(bin_path) or not os.path.exists(bin_path) else open(bin_path, errors="replace").read()
 ours = current is None or "Written by kiro/install.sh" in current
