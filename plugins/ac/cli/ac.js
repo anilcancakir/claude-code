@@ -46812,11 +46812,14 @@ function startedResult(handle) {
       type: "text",
       text: "The render has started and is not saved yet. Run this command with the Bash tool and " + "run_in_background: true, then go on with other work; it ends when the file is saved and prints the " + "path. With nothing else to do, or when your run ends with your answer, run it in the foreground " + `with a timeout of 600000.
 
-` + `ac-media ${MEDIA_RESULT_TOOL_NAME} <<'EOF'
-{"handle": "${handle}"}
-EOF`
+` + collectCommand(handle)
     }]
   };
+}
+function collectCommand(handle) {
+  return `ac-media ${MEDIA_RESULT_TOOL_NAME} <<'EOF'
+{"handle": "${handle}"}
+EOF`;
 }
 async function collectMedia(call, handle, options = {}, interval = POLL_INTERVAL_MS[MEDIA_RESULT_TOOL_NAME] ?? 1e4) {
   const now = options.now ?? Date.now;
@@ -46831,7 +46834,7 @@ async function collectMedia(call, handle, options = {}, interval = POLL_INTERVAL
   }
   for (;; ) {
     if (isAborted(signal)) {
-      return cancelled(handle);
+      return cancelled(handle, options);
     }
     let answer;
     try {
@@ -46839,15 +46842,15 @@ async function collectMedia(call, handle, options = {}, interval = POLL_INTERVAL
       failures = 0;
     } catch (err) {
       if (isAborted(signal)) {
-        return cancelled(handle);
+        return cancelled(handle, options);
       }
       failures++;
       if (failures >= POLL_FAILURE_LIMIT) {
-        return failure(`Could not check on the render: ${describeFailure(err)}. It may still finish; ` + `${collectLater(handle)}`);
+        return failure(`Could not check on the render: ${describeFailure(err)}. It may still finish; ` + collectLater(handle, options));
       }
     }
     if (answer?.isError === true) {
-      return failure(`${textOf2(answer)} The render itself is unaffected, so do not generate it again. ` + `${collectLater(handle)}`);
+      return failure(`${textOf2(answer)} The render itself is unaffected, so do not generate it again. ` + collectLater(handle, options));
     }
     if (answer !== undefined) {
       const state = stateOf(answer);
@@ -46864,7 +46867,7 @@ async function collectMedia(call, handle, options = {}, interval = POLL_INTERVAL
       return {
         content: [{
           type: "text",
-          text: `Still rendering after ${waited} seconds; nothing is lost. ${collectLater(handle)}`
+          text: `Still rendering after ${waited} seconds; nothing is lost. ${collectLater(handle, options)}`
         }]
       };
     }
@@ -46884,11 +46887,11 @@ async function finish(state, handle, options) {
     return failure(code === "media_expired" ? `The render failed (${code}): its file has expired on kodizm and cannot be collected any more.` : `The render failed (${code}).${said} A failed render still counts against the shared quota, so ask the ` + "user before generating again.");
   }
   if (state.url === undefined) {
-    return failure(`The render is done but its answer carries no link. ${collectLater(handle)}`);
+    return failure(`The render is done but its answer carries no link. ${collectLater(handle, options)}`);
   }
   if (state.mime?.startsWith("image/") === true && options.onImage !== undefined) {
     const delivered = await options.onImage({ link: state.url, marksRemoved: state.marksRemoved });
-    return delivered.isError === true ? failure(`${textOf2(delivered)} Call ${MEDIA_RESULT_TOOL_NAME} with handle "${handle}" for a fresh link; ` + "nothing new is generated.") : delivered;
+    return delivered.isError === true ? failure(`${textOf2(delivered)} ${freshLink(handle, options)}`) : delivered;
   }
   try {
     const saved = await downloadMedia(state.url, {
@@ -46906,7 +46909,7 @@ async function finish(state, handle, options) {
       }]
     };
   } catch (err) {
-    return failure(`The render is done but its download failed: ${describeFailure(err)}. Call ` + `${MEDIA_RESULT_TOOL_NAME} with handle "${handle}" for a fresh link; nothing new is generated.`);
+    return failure(`The render is done but its download failed: ${describeFailure(err)}. ` + freshLink(handle, options));
   }
 }
 function queuedHandleOf(result) {
@@ -46946,11 +46949,18 @@ function stateOf(result) {
     marksRemoved: typeof fields["marks_removed"] === "boolean" ? fields["marks_removed"] : undefined
   };
 }
-function collectLater(handle) {
-  return `Call ${MEDIA_RESULT_TOOL_NAME} with handle "${handle}" to collect it.`;
+function collectLater(handle, options) {
+  return options.byCommand === true ? `Collect it with this command:
+
+${collectCommand(handle)}` : `Call ${MEDIA_RESULT_TOOL_NAME} with handle "${handle}" to collect it.`;
 }
-function cancelled(handle) {
-  return failure(`The wait was cancelled; the render goes on. ${collectLater(handle)}`);
+function freshLink(handle, options) {
+  return options.byCommand === true ? `This command gets a fresh link; nothing new is generated:
+
+${collectCommand(handle)}` : `Call ${MEDIA_RESULT_TOOL_NAME} with handle "${handle}" for a fresh link; nothing new is generated.`;
+}
+function cancelled(handle, options) {
+  return failure(`The wait was cancelled; the render goes on. ${collectLater(handle, options)}`);
 }
 function textOf2(result) {
   return result.content.map((block) => block.type === "text" ? block.text : "").join(" ").trim();
@@ -56251,7 +56261,8 @@ function createProxy(options) {
         params: { progressToken, progress: ++progress, message }
       }),
       onImage: (image) => deliverFinishedImage(image, { signal: extra.signal }),
-      onQueued: waits ? undefined : startedResult
+      onQueued: waits ? undefined : startedResult,
+      byCommand: options.collectsByCommand ?? !waits
     };
     if (requestedName === IMAGE_TOOL_NAME) {
       try {
@@ -62235,7 +62246,7 @@ async function runMedia(tool, input, options, io) {
     io.writeError(`${tool} takes its arguments as one JSON object on stdin; run \`ac-media --help\` for the form`);
     return 2;
   }
-  const proxy = createProxy(options);
+  const proxy = createProxy({ ...options, collectsByCommand: true });
   const client = new Client({ name: "ac-media", version: AC_VERSION }, { capabilities: {} });
   const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
   try {
@@ -66007,4 +66018,4 @@ registerMediaCommands(program2);
 registerMemoryCommands(program2);
 await program2.parseAsync(process.argv);
 
-//# debugId=AFB598D5E0D7936564756E2164756E21
+//# debugId=E30DC754489A43DF64756E2164756E21

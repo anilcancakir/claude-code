@@ -18,6 +18,7 @@ interface RpcMessage {
 
 let calls: Array<[string, unknown]>;
 let saved: string[];
+let trackPath: string;
 let remote: ReturnType<typeof Bun.serve>;
 
 /** What one tool answers: a queued handle, a finished link or a refusal. */
@@ -26,7 +27,7 @@ function answerFor(name: string, origin: string): { isError?: boolean; text: str
         case "generate_music":
             return { text: "The track is now generating in the background.\n\nhandle: 0b7e-42\n" };
         case "media_result":
-            return { text: JSON.stringify({ status: "done", url: `${origin}/track.mp3`, mime: "audio/mpeg" }) };
+            return { text: JSON.stringify({ status: "done", url: `${origin}${trackPath}`, mime: "audio/mpeg" }) };
         case "generate_image":
             return { text: JSON.stringify({ output: { image_url: `${origin}/boat.png` } }) };
         default:
@@ -37,6 +38,7 @@ function answerFor(name: string, origin: string): { isError?: boolean; text: str
 beforeEach(() => {
     calls = [];
     saved = [];
+    trackPath = "/track.mp3";
     remote = Bun.serve({
         port: 0,
         async fetch(request) {
@@ -146,6 +148,14 @@ test("a refused render exits 1 with the remote's own words on stderr", async () 
     expect(code).toBe(1);
     expect(out).toBe("");
     expect(err).toContain("The hourly video quota is used up.");
+});
+
+test("a finished render that fails to download exits 1 with the command that collects it again", async () => {
+    trackPath = "/gone.mp3";
+    const { code, err } = await run("generate_music", "{\"prompt\": \"a jazz loop\"}");
+
+    expect(code).toBe(1);
+    expect(err).toContain("ac-media media_result <<'EOF'\n{\"handle\": \"0b7e-42\"}\nEOF");
 });
 
 test("a missing bearer exits 1 and names the variable to set", async () => {

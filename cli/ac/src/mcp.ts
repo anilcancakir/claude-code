@@ -474,6 +474,11 @@ export interface ProxyOptions {
      * waits, so no agent is held by it. Defaults to `true`.
      */
     waits?: boolean;
+    /**
+     * Whether messages name the `ac-media` command for a handle rather than the media_result tool. Defaults to the
+     * opposite of `waits`; `ac-media` itself waits and still sets it.
+     */
+    collectsByCommand?: boolean;
 }
 
 /** A proxy server not yet connected to a transport; `close` ends it and its upstream connection. */
@@ -486,7 +491,7 @@ export interface Proxy {
  * Runs the proxy on stdio until a signal ends the process. Only Claude Code has `ac-media` on its shell's PATH, so
  * the other clients' calls wait for a render.
  */
-export async function runMcpProxy(options: Omit<ProxyOptions, "waits">): Promise<void> {
+export async function runMcpProxy(options: Omit<ProxyOptions, "waits" | "collectsByCommand">): Promise<void> {
     const proxy = createProxy({ ...options, waits: (options.client ?? "claude-code") !== "claude-code" });
     await proxy.server.connect(new StdioServerTransport());
 
@@ -631,6 +636,7 @@ export function createProxy(options: ProxyOptions): Proxy {
                 }),
             onImage: (image) => deliverFinishedImage(image, { signal: extra.signal }),
             onQueued: waits ? undefined : startedResult,
+            byCommand: options.collectsByCommand ?? !waits,
         };
 
         // A generation draws on a quota shared with the other accounts, so it is attempted once: a retry

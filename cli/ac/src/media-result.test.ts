@@ -428,6 +428,28 @@ test("collectMedia reports a failed download as safe to collect again", async ()
     expect(textOf(result)).toContain("nothing new is generated");
 });
 
+test("collectMedia names the ac-media command, not the tool, for a reader without media_result", async () => {
+    const command = "ac-media media_result <<'EOF'\n{\"handle\": \"h-5\"}\nEOF";
+    const pending = Array.from({ length: 100 }, () => state({ status: "pending", handle: "h-5" }));
+    const answers = [
+        pending,
+        [new Error("down"), new Error("down"), new Error("down")],
+        [state({ status: "done", handle: "h-5" })],
+        [state({ status: "done", handle: "h-5", url: linkTo("/gone"), mime: "audio/mpeg" })],
+    ];
+
+    for (const script of answers) {
+        const result = await collectMedia(
+            scripted(script),
+            "h-5",
+            { directory, ...clock(), deadlineMs: 60_000, byCommand: true },
+        );
+
+        expect(textOf(result)).toContain(command);
+        expect(textOf(result)).not.toContain("Call media_result");
+    }
+});
+
 test("describeFailure appends the cause that undici hides behind 'fetch failed'", () => {
     const err = new TypeError("fetch failed", { cause: new Error("connect ECONNREFUSED 127.0.0.1:1") });
 
