@@ -14,7 +14,7 @@ Thank you for your interest in contributing to the `ac` plugin marketplace.
 # Install CLI dependencies
 cd cli/ac && bun install
 
-# Build the shipped bundle (writes to plugins/ac/cli/ac.js)
+# Build the shipped bundles (writes ac.js and replace.js to plugins/ac/cli/)
 cd cli/ac && bun run build
 
 # Typecheck (strict mode, verbatimModuleSyntax)
@@ -35,8 +35,8 @@ the plugin in Claude Code.
 - [ ] `bun run typecheck` exits clean (zero errors, zero warnings).
 - [ ] `bun test` exits clean (all tests pass).
 - [ ] `cd cli/ac && bun run test:node` exits clean (the `node:sqlite` suites).
-- [ ] If `cli/ac/` was touched, the bundle is rebuilt (`bun run build`) and `plugins/ac/cli/ac.js`
-      is included in the commit.
+- [ ] If `cli/ac/` was touched, the bundles are rebuilt (`bun run build`) and `plugins/ac/cli/ac.js`
+      and `plugins/ac/cli/replace.js` are included in the commit.
 - [ ] One concern per PR: a single bug fix, feature, or refactor. Mixed-scope PRs will be asked
       to split.
 
