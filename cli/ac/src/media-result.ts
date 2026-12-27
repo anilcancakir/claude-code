@@ -64,6 +64,8 @@ export interface MediaOptions {
      * so it is handed over instead of downloaded here; without this a picture is refused as an unaccepted type.
      */
     onImage?: (image: FinishedImage) => Promise<CallToolResult>;
+    /** Answers for a render just queued, in place of waiting for it. */
+    onQueued?: (handle: string) => CallToolResult;
     /** A wait before the first poll, for a handle just queued that cannot be ready yet. */
     firstPollAfterMs?: number;
     /** How long to keep polling before handing the handle back, in milliseconds. */
@@ -235,7 +237,29 @@ export async function generateMedia(
 
     const handle = queuedHandleOf(queued);
 
-    return handle === undefined ? queued : collectMedia(call, handle, options, POLL_INTERVAL_MS[toolName]);
+    if (handle === undefined) {
+        return queued;
+    }
+
+    return options.onQueued?.(handle) ?? collectMedia(call, handle, options, POLL_INTERVAL_MS[toolName]);
+}
+
+/**
+ * The answer that hands a queued render over to a background shell command.
+ *
+ * `queuedHandleOf` lets only word characters and `-` through, so the handle is safe inside the command.
+ */
+export function startedResult(handle: string): CallToolResult {
+    return {
+        content: [{
+            type: "text",
+            text: "The render has started and is not saved yet. Run this command with the Bash tool and "
+                + "run_in_background: true, then go on with other work; it ends when the file is saved and prints the "
+                + "path. With nothing else to do, or when your run ends with your answer, run it in the foreground "
+                + "with a timeout of 600000.\n\n"
+                + `ac-media ${MEDIA_RESULT_TOOL_NAME} <<'EOF'\n{"handle": "${handle}"}\nEOF`,
+        }],
+    };
 }
 
 /**

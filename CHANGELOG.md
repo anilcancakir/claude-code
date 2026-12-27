@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Agents generate images, videos and music in the background. On Claude Code `generate_image`, `generate_video` and `generate_music` start the render and return at once with an `ac-media` command that waits for the file; run with `run_in_background`, it notifies whoever started it when the file is saved. `ac-media generate_image` and the others also start and collect in one step. Before, a subagent waited out every render, and asking for one "in the background" opened an agent that only waited. Kiro and opencode calls still wait, and so does a call with `chat_id`.
+- `ac-text` reads PDFs, from a URL or a file, when `pdftotext` (poppler) is installed. A PDF without a text layer is an error, not a page without hits.
+
+### Changed
+
+- `media_result` is no longer listed on Claude Code; `ac-media media_result` collects a handle.
+- `ac-replace` accepts a SEARCH that is part of a line when it stands in exactly one place, as the Edit tool does, and prints what it kept around it. One call in eight was refused before, most of them for this. It still refuses a part that cuts a word or number, stands in several places or lacks the indent a longer REPLACE needs, and a REPLACE that would double the text around it, naming the reason; `REPLACE ALL` still takes whole lines only.
+- `ac-replace` skips a block whose SEARCH and REPLACE are identical and applies the others, instead of refusing the call.
+- `ac-replace` runs from a small bundle of its own, so a call no longer loads the whole CLI.
+- The SubagentStop guard no longer tells a subagent to stop a running `ac-media` render, which would lose a file whose quota is already spent, and the Stop guards of `/ac:execute` and `/ac:auto` count one as work that wakes the session.
+
+### Fixed
+
+- `ac-text --find 'a' 'b' 'c'` searches for all three phrases. It took every one after the first for a file and reported it missing, which hit one call in five.
+
 ## [0.62.0] - 2026-12-26
 
 ### Added

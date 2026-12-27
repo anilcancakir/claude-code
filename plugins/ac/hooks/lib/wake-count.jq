@@ -16,7 +16,7 @@
 #   strict (stop-guard.sh, stop-guard-auto.sh): a wrong allow switches a run's guard off for as
 #     long as the task lives, so only an allowlist counts: subagent, workflow, MCP task, cloud
 #     session, and a shell whose command is a recognised finite job (a test, build, analyze or
-#     lint run, an install, a `gh run watch`), found by a positive list rather than by guessing
+#     lint run, an install, a `gh run watch`, an `ac-media` render), found by a positive list rather than by guessing
 #     which of the endless long-running commands a stack might start. A shell with `until` or
 #     `while` anywhere in it does not count (an evidence-file wait whose file never appears never ends,
 #     and parsing where the loop condition stops is where a regex gets it wrong), nor a log
@@ -43,6 +43,18 @@ def finite:
     "\\b(test|tests|spec|build|analyze|analyse|lint|check|typecheck|tsc|compile|install|audit|format)\\b"
     + "|\\b(pytest|phpunit|pest|jest|vitest|rspec|pint|phpstan|larastan|eslint|ruff|mypy)\\b"
     + "|\\bgh +run +watch\\b|\\bgh +pr +checks\\b");
+
+# An `ac-media` render ends on the proxy's own deadline. The prompt it carries is prose that can hold "while",
+# "npm start" or a `;`, so quoted spans and the heredoc body are skipped rather than read. Anything else outside
+# them disqualifies it: a second command on the line or after the heredoc's end may never finish. A payload
+# clipped inside the heredoc counts, since a long prompt is what gets clipped.
+def renders:
+  "(?:'[^']*'|\"(?:\\\\.|[^\"\\\\])*\"|[^;&|`()\\n'\"])*" as $args
+  | gsub("[0-9]*>&[0-9-]+"; "") | gsub("&>>?"; ">")
+  | test("^[ \\t]*(?:(?:cd[ \\t]+[^\\s;&|`()]+|[A-Za-z_][A-Za-z0-9_]*=[^\\s;&|`()]*)[ \\t]*&&[ \\t]*)*"
+    + "[\"']?(?:[^\\s;&|\"']*/)?ac-media[\"']?[ \\t]+[\"']?(?:generate_[a-z]+|media_result)[\"']?" + $args
+    + "(?:\\s*\\z|<<-?[ \\t]*[\"']?(?<end>\\w+)[\"']?" + $args
+    + "\\n(?:[\\s\\S]*\\[\\+[0-9]+ chars\\]\\s*\\z|(?:[\\s\\S]*\\n)?[ \\t]*\\k<end>\\s*\\z))");
 
 def loops:
   test("\\b(until|while)\\b|\\bsleep +infinity\\b");
@@ -114,8 +126,9 @@ def wakes:
     (.command // "") as $c
     | if strict then ((.id // null) as $id | $id != null and any(monitors[]; . == $id))
         or ($c | bounded)
+        or ($c | renders)
         or (($c | finite) and ($c | loops | not) and ($c | follows | not) and ($c | long_lived | not))
-      else ($c | loops) or ($c | follows) or ($c | long_lived | not)
+      else ($c | loops) or ($c | follows) or ($c | renders) or ($c | long_lived | not)
       end
   else
     (.type // "") as $t

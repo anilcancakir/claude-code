@@ -31,6 +31,7 @@ import {
     MEDIA_RESULT_TOOL_NAME,
     MUSIC_TOOL_NAME,
     queuedHandleOf,
+    startedResult,
     VIDEO_TOOL_NAME,
 } from "./media-result.ts";
 import type { MediaOptions, RemoteCall } from "./media-result.ts";
@@ -81,27 +82,54 @@ const ALLOWED_REMOTE_TOOLS: ReadonlySet<string> = new Set([
     MEDIA_RESULT_TOOL_NAME,
 ]);
 
-/** What `generate_image` does and how often to call it; the description adds {@link PROMPT_GUIDE_TEXT}. */
-const IMAGE_TOOL_TEXT = "Generate one image with Gemini from a text prompt, save it to a local file and return the "
-    + "path with the picture. It draws on a shared hourly and daily quota, so call it only for an image "
-    + "the user asked for, and once per image.";
+/** What each media tool makes, what it costs and what its options do; how it returns depends on the client. */
+const MEDIA_TOOL_TEXT = {
+    [IMAGE_TOOL_NAME]: {
+        makes: "Generate one image with Gemini from a text prompt",
+        saves: "save it to a local file and return the path with the picture.",
+        costs: "It draws on a shared hourly and daily quota, so call it only for an image the user asked for, and "
+            + "once per image.",
+    },
+    [VIDEO_TOOL_NAME]: {
+        makes: "Generate one short video (mp4, a few seconds) with Gemini from a text prompt",
+        saves: "wait for it and save it to a local file; returns the path. Rendering takes a few minutes and the call "
+            + "waits it out.",
+        costs: "Video has the smallest shared quota (a handful an hour) and a failed render counts too, so call it "
+            + "only for a video the user asked for, once per video. Duration, style and audio are hints folded into "
+            + "the prompt; leave one out to let Gemini choose. There is no reference picture or start frame.",
+    },
+    [MUSIC_TOOL_NAME]: {
+        makes: "Generate one music track (mp3) with Gemini from a text prompt",
+        saves: "wait for it and save it to a local file; returns the path. A track takes about a minute, longer when "
+            + "Gemini retries, and the call waits it out.",
+        costs: "It draws on a shared hourly and daily quota and a failed track counts too, so call it only for a "
+            + "track the user asked for, once per track. The options are hints folded into the prompt; leave one out "
+            + "to let Gemini choose.",
+    },
+} as const;
 
-/** What `generate_video` does and costs, followed by {@link PROMPT_GUIDE_TEXT} like {@link IMAGE_TOOL_TEXT}. */
-const VIDEO_TOOL_TEXT = "Generate one short video (mp4, a few seconds) with Gemini from a text prompt, wait for it and "
-    + "save it to a local file; returns the path. Rendering takes a few minutes and the call waits it out. "
-    + "Video has the smallest shared quota (a handful an hour) and a failed render counts too, so call it only "
-    + "for a video the user asked for, once per video. Duration, style and audio are hints folded into the prompt; "
-    + "leave one out to let Gemini choose. There is no reference picture or start frame.";
+/** How a media call returns on Claude Code, where `ac-media` waits in a background shell. */
+const STARTS_TEXT = "The call starts the render and returns at once with an `ac-media` command that waits for the "
+    + "file: run it with the Bash tool and run_in_background: true and go on with other work; its completion notice "
+    + "means the saved path is in its output. Do not spawn an agent for a render, and do not stop a running one: its "
+    + "quota is already spent.";
 
-/** What `generate_music` does and costs, followed by {@link PROMPT_GUIDE_TEXT} like {@link IMAGE_TOOL_TEXT}. */
-const MUSIC_TOOL_TEXT = "Generate one music track (mp3) with Gemini from a text prompt, wait for it and save it to a "
-    + "local file; returns the path. A track takes about a minute, longer when Gemini retries, and the call "
-    + "waits it out. It draws on a shared hourly and daily quota and a failed track counts too, so call it "
-    + "only for a track the user asked for, once per track. The options are hints folded into the prompt; "
-    + "leave one out to let Gemini choose.";
+function startingText(name: keyof typeof MEDIA_TOOL_TEXT): string {
+    const { makes, costs } = MEDIA_TOOL_TEXT[name];
+
+    return `${makes}. ${STARTS_TEXT} ${costs} ${PROMPT_GUIDE_TEXT}`;
+}
+
+function waitingText(name: keyof typeof MEDIA_TOOL_TEXT): string {
+    const { makes, saves, costs } = MEDIA_TOOL_TEXT[name];
+
+    return `${makes}, ${saves} ${costs} ${PORT_PROMPT_GUIDE_TEXT}`;
+}
 
 /** The pointer to the media prompt guide, closing each media tool's description. */
 const PROMPT_GUIDE_TEXT = "For the prompt, use the Gemini media guidance in the ac:prompt-writer skill.";
+/** The same pointer for the Kiro and opencode installs, which ship the skill under another name. */
+const PORT_PROMPT_GUIDE_TEXT = "For the prompt, use the Gemini media guidance in the ac-prompt-writer skill.";
 
 /**
  * Model-facing text for the proxied remote tools, replacing what the remote server ships.
@@ -158,7 +186,7 @@ const REMOTE_TOOL_TEXT: Readonly<Record<string, { description: string; params: R
         },
     },
     [IMAGE_TOOL_NAME]: {
-        description: `${IMAGE_TOOL_TEXT} ${PROMPT_GUIDE_TEXT}`,
+        description: startingText(IMAGE_TOOL_NAME),
         params: {
             prompt: "What to draw.",
             reference_image_url: "Optional reference to edit or restyle: the image_url a previous call returned, "
@@ -175,7 +203,7 @@ const REMOTE_TOOL_TEXT: Readonly<Record<string, { description: string; params: R
         },
     },
     [VIDEO_TOOL_NAME]: {
-        description: `${VIDEO_TOOL_TEXT} ${PROMPT_GUIDE_TEXT}`,
+        description: startingText(VIDEO_TOOL_NAME),
         params: {
             prompt: "What the video shows: subject, action, setting, camera and light. Up to 8000 characters with "
                 + "the options.",
@@ -186,7 +214,7 @@ const REMOTE_TOOL_TEXT: Readonly<Record<string, { description: string; params: R
         },
     },
     [MUSIC_TOOL_NAME]: {
-        description: `${MUSIC_TOOL_TEXT} ${PROMPT_GUIDE_TEXT}`,
+        description: startingText(MUSIC_TOOL_NAME),
         params: {
             prompt: "The track to make, genre first, then mood, instruments, tempo and theme. Up to 8000 characters "
                 + "with the options.",
@@ -348,17 +376,15 @@ const SERVER_INSTRUCTIONS_BY_CLIENT: Readonly<Record<McpClient, string>> = {
  * tools point at `ac:prompt-writer`, which the Kiro and opencode installs ship as `ac-prompt-writer`, so those
  * clients get this text instead.
  */
-const PORT_PROMPT_GUIDE_TEXT = "For the prompt, use the Gemini media guidance in the ac-prompt-writer skill.";
-
 const HOST_NEUTRAL_TOOL_DESCRIPTIONS: Readonly<Record<string, string>> = {
     "web-fetch": "Fetch a page and return its content as markdown. Fallback for the host's own web fetch: "
         + "use it when that errors, times out, is blocked (403/429) or returns an empty, auth-walled or "
         + "unrendered page, and when you need the page text itself rather than a summary.",
     "web-search": "Search the web across several engines and return deduplicated results. Fallback for the "
         + "host's own web search: use it when that errors, is unavailable or rate-limited, or returns too little.",
-    [IMAGE_TOOL_NAME]: `${IMAGE_TOOL_TEXT} ${PORT_PROMPT_GUIDE_TEXT}`,
-    [VIDEO_TOOL_NAME]: `${VIDEO_TOOL_TEXT} ${PORT_PROMPT_GUIDE_TEXT}`,
-    [MUSIC_TOOL_NAME]: `${MUSIC_TOOL_TEXT} ${PORT_PROMPT_GUIDE_TEXT}`,
+    [IMAGE_TOOL_NAME]: waitingText(IMAGE_TOOL_NAME),
+    [VIDEO_TOOL_NAME]: waitingText(VIDEO_TOOL_NAME),
+    [MUSIC_TOOL_NAME]: waitingText(MUSIC_TOOL_NAME),
 };
 
 /**
@@ -405,7 +431,9 @@ export function buildCatalogue(remoteTools: readonly Tool[] | null, client: McpC
         // 2. Bearer: the allowlisted upstream surface, which carries remote's own web-fetch.
         //    Never add the local web-fetch definition here, or web-fetch duplicates.
         for (const tool of remoteTools) {
-            if (ALLOWED_REMOTE_TOOLS.has(tool.name)) {
+            // Claude Code collects a handle through `ac-media`; the tool would only be a way to block on it.
+            const isListed = client !== "claude-code" || tool.name !== MEDIA_RESULT_TOOL_NAME;
+            if (ALLOWED_REMOTE_TOOLS.has(tool.name) && isListed) {
                 const shaped = tool.name === IMAGE_TOOL_NAME
                     ? withChatText(withLocalReference(applyRemoteText(tool)))
                     : applyRemoteText(tool);
@@ -436,10 +464,43 @@ interface RemoteHandle {
     close: () => Promise<void>;
 }
 
-export async function runMcpProxy(
-    options: { token?: string; url?: string; client?: McpClient },
-): Promise<void> {
+export interface ProxyOptions {
+    /** The kdz- bearer; `KODIZM_MCP_TOKEN` when absent, local tools only when empty. */
+    token?: string;
+    url?: string;
+    client?: McpClient;
+    /**
+     * Whether a queued render is waited for. When `false` the call answers at once with the `ac-media` command that
+     * waits, so no agent is held by it. Defaults to `true`.
+     */
+    waits?: boolean;
+}
+
+/** A proxy server not yet connected to a transport; `close` ends it and its upstream connection. */
+export interface Proxy {
+    server: Server;
+    close: () => Promise<void>;
+}
+
+/**
+ * Runs the proxy on stdio until a signal ends the process. Only Claude Code has `ac-media` on its shell's PATH, so
+ * the other clients' calls wait for a render.
+ */
+export async function runMcpProxy(options: Omit<ProxyOptions, "waits">): Promise<void> {
+    const proxy = createProxy({ ...options, waits: (options.client ?? "claude-code") !== "claude-code" });
+    await proxy.server.connect(new StdioServerTransport());
+
+    const shutdown = (): void => {
+        void proxy.close().then(() => process.exit(0));
+    };
+
+    process.on("SIGINT", shutdown);
+    process.on("SIGTERM", shutdown);
+}
+
+export function createProxy(options: ProxyOptions): Proxy {
     const clientMode = options.client ?? "claude-code";
+    const waits = options.waits ?? true;
     const token = (options.token ?? process.env["KODIZM_MCP_TOKEN"] ?? "").trim();
     const url = (options.url ?? process.env["KODIZM_MCP_URL"] ?? DEFAULT_REMOTE_URL).trim();
 
@@ -569,6 +630,7 @@ export async function runMcpProxy(
                     params: { progressToken, progress: ++progress, message },
                 }),
             onImage: (image) => deliverFinishedImage(image, { signal: extra.signal }),
+            onQueued: waits ? undefined : startedResult,
         };
 
         // A generation draws on a quota shared with the other accounts, so it is attempted once: a retry
@@ -628,6 +690,10 @@ export async function runMcpProxy(
                 if (handle === undefined) {
                     return await deliverImage(generated, delivery);
                 }
+                // A chat turn is waited for: only this process knows the conversation's earlier pictures.
+                if (!waits && delivery.chat === undefined) {
+                    return startedResult(handle);
+                }
 
                 return await collectMedia(call, handle, {
                     ...mediaOptions,
@@ -641,8 +707,8 @@ export async function runMcpProxy(
         }
 
         // A video or track renders in the background on kodizm and answers a handle; the proxy waits on the handle
-        // itself so the model makes one call and gets a file. Claude Code allows a stdio call 30 idle minutes and
-        // moves one past two minutes to a background task, and a progress notice per pending poll shows the wait.
+        // itself so the model makes one call and gets a file, or hands it to `ac-media` for Claude Code, which would
+        // hold a subagent for the whole render. A progress notice per pending poll shows a wait.
         if (requestedName === VIDEO_TOOL_NAME || requestedName === MUSIC_TOOL_NAME
             || requestedName === MEDIA_RESULT_TOOL_NAME) {
             const args = request.params.arguments ?? {};
@@ -689,17 +755,13 @@ export async function runMcpProxy(
         }
     });
 
-    const stdioTransport = new StdioServerTransport();
-    await server.connect(stdioTransport);
-
-    const shutdown = (): void => {
-        void server.close()
-            .then(() => remote?.close())
-            .then(() => process.exit(0));
+    return {
+        server,
+        close: async (): Promise<void> => {
+            await server.close();
+            await remote?.close();
+        },
     };
-
-    process.on("SIGINT", shutdown);
-    process.on("SIGTERM", shutdown);
 }
 
 /**

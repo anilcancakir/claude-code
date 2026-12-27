@@ -23,6 +23,10 @@
 # is somebody else's, and TaskStop checks no owner, so claiming it would stop the orchestrator's
 # dev server.
 #
+# Left running. An `ac-media` render has already spent its quota and its file exists only once the
+# command ends, so stopping it loses both; the park is what the subagent wants there, since the
+# completion notice wakes it to use the file.
+#
 # Scope and bounds. It acts on ac agents only (`ac:<name>`, or one of the twelve bare names for an
 # agent installed unprefixed), never on the main thread, and blocks at most once per agent_id:
 # the `stop_hook_active` flag and a marker under TMPDIR both enforce that, so a subagent that
@@ -92,7 +96,9 @@ own="$(jq -n -R -r '
 
 reason="$(printf '%s' "$input" | jq -r --arg own "$own" '
     ($own | split("\n")) as $mine
-    | [.background_tasks[] | objects | select(.status == "running" and (.id | IN($mine[])))]
+    | [.background_tasks[] | objects | select(.status == "running" and (.id | IN($mine[])))
+        | select((.command // "") | tostring
+            | test("(^|[\\s;&|(/])ac-media[\"\u0027]?\\s+[\"\u0027]?(generate_|media_result)") | not)]
     | if length == 0 then empty else
         "Background work you started is still running, and a parked subagent leaves the orchestrator waiting on it:\n"
         + (map("- " + .id + ": " + ((.command // .description // "no command recorded") | gsub("\\s+"; " ") | .[0:200]))
