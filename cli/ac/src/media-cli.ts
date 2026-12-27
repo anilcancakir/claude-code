@@ -82,7 +82,7 @@ export async function runMedia(
         return 2;
     }
 
-    const proxy = createProxy(options);
+    const proxy = createProxy({ ...options, collectsByCommand: true });
     const client = new Client(
         { name: "ac-media", version: AC_VERSION },
         { capabilities: {} },

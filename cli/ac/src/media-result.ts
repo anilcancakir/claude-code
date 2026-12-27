@@ -66,6 +66,8 @@ export interface MediaOptions {
     onImage?: (image: FinishedImage) => Promise<CallToolResult>;
     /** Answers for a render just queued, in place of waiting for it. */
     onQueued?: (handle: string) => CallToolResult;
+    /** Whether a message names the `ac-media` command for a handle, for a reader that has no media_result tool. */
+    byCommand?: boolean;
     /** A wait before the first poll, for a handle just queued that cannot be ready yet. */
     firstPollAfterMs?: number;
     /** How long to keep polling before handing the handle back, in milliseconds. */
@@ -257,9 +259,13 @@ export function startedResult(handle: string): CallToolResult {
                 + "run_in_background: true, then go on with other work; it ends when the file is saved and prints the "
                 + "path. With nothing else to do, or when your run ends with your answer, run it in the foreground "
                 + "with a timeout of 600000.\n\n"
-                + `ac-media ${MEDIA_RESULT_TOOL_NAME} <<'EOF'\n{"handle": "${handle}"}\nEOF`,
+                + collectCommand(handle),
         }],
     };
+}
+
+function collectCommand(handle: string): string {
+    return `ac-media ${MEDIA_RESULT_TOOL_NAME} <<'EOF'\n{"handle": "${handle}"}\nEOF`;
 }
 
 /**
@@ -288,7 +294,7 @@ export async function collectMedia(
 
     for (;;) {
         if (isAborted(signal)) {
-            return cancelled(handle);
+            return cancelled(handle, options);
         }
 
         // 1. Poll; a failure in transit is ridden out a few times, since the render goes on regardless.
@@ -298,13 +304,13 @@ export async function collectMedia(
             failures = 0;
         } catch (err) {
             if (isAborted(signal)) {
-                return cancelled(handle);
+                return cancelled(handle, options);
             }
 
             failures++;
             if (failures >= POLL_FAILURE_LIMIT) {
                 return failure(`Could not check on the render: ${describeFailure(err)}. It may still finish; `
-                    + `${collectLater(handle)}`);
+                    + collectLater(handle, options));
             }
         }
 
@@ -312,7 +318,7 @@ export async function collectMedia(
         //    and the model is not tempted to queue a second render.
         if (answer?.isError === true) {
             return failure(`${textOf(answer)} The render itself is unaffected, so do not generate it again. `
-                + `${collectLater(handle)}`);
+                + collectLater(handle, options));
         }
 
         if (answer !== undefined) {
@@ -333,7 +339,7 @@ export async function collectMedia(
             return {
                 content: [{
                     type: "text",
-                    text: `Still rendering after ${waited} seconds; nothing is lost. ${collectLater(handle)}`,
+                    text: `Still rendering after ${waited} seconds; nothing is lost. ${collectLater(handle, options)}`,
                 }],
             };
         }
@@ -363,7 +369,7 @@ async function finish(state: MediaState, handle: string, options: MediaOptions):
     }
 
     if (state.url === undefined) {
-        return failure(`The render is done but its answer carries no link. ${collectLater(handle)}`);
+        return failure(`The render is done but its answer carries no link. ${collectLater(handle, options)}`);
     }
 
     // A picture's own delivery reports a failed download without the handle, which is what keeps the model from
@@ -372,8 +378,7 @@ async function finish(state: MediaState, handle: string, options: MediaOptions):
         const delivered = await options.onImage({ link: state.url, marksRemoved: state.marksRemoved });
 
         return delivered.isError === true
-            ? failure(`${textOf(delivered)} Call ${MEDIA_RESULT_TOOL_NAME} with handle "${handle}" for a fresh link; `
-                + "nothing new is generated.")
+            ? failure(`${textOf(delivered)} ${freshLink(handle, options)}`)
             : delivered;
     }
 
@@ -395,8 +400,8 @@ async function finish(state: MediaState, handle: string, options: MediaOptions):
             }],
         };
     } catch (err) {
-        return failure(`The render is done but its download failed: ${describeFailure(err)}. Call `
-            + `${MEDIA_RESULT_TOOL_NAME} with handle "${handle}" for a fresh link; nothing new is generated.`);
+        return failure(`The render is done but its download failed: ${describeFailure(err)}. `
+            + freshLink(handle, options));
     }
 }
 
@@ -451,13 +456,21 @@ function stateOf(result: CallToolResult): MediaState | undefined {
     };
 }
 
-function collectLater(handle: string): string {
-    return `Call ${MEDIA_RESULT_TOOL_NAME} with handle "${handle}" to collect it.`;
+function collectLater(handle: string, options: MediaOptions): string {
+    return options.byCommand === true
+        ? `Collect it with this command:\n\n${collectCommand(handle)}`
+        : `Call ${MEDIA_RESULT_TOOL_NAME} with handle "${handle}" to collect it.`;
+}
+
+function freshLink(handle: string, options: MediaOptions): string {
+    return options.byCommand === true
+        ? `This command gets a fresh link; nothing new is generated:\n\n${collectCommand(handle)}`
+        : `Call ${MEDIA_RESULT_TOOL_NAME} with handle "${handle}" for a fresh link; nothing new is generated.`;
 }
 
 /** The client drops the answer to a cancelled call, but the result still names the handle for any log. */
-function cancelled(handle: string): CallToolResult {
-    return failure(`The wait was cancelled; the render goes on. ${collectLater(handle)}`);
+function cancelled(handle: string, options: MediaOptions): CallToolResult {
+    return failure(`The wait was cancelled; the render goes on. ${collectLater(handle, options)}`);
 }
 
 function textOf(result: CallToolResult): string {
