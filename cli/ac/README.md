@@ -35,7 +35,7 @@ bun run start --help
 bun run build
 ```
 
-Bundles `src/index.ts` into `plugins/ac/cli/ac.js` with a `#!/usr/bin/env node` shebang and `0o755` permissions. The build output is committed so plugin users do not need Bun or a build step.
+Bundles `src/index.ts` into `plugins/ac/cli/ac.js` with a `#!/usr/bin/env node` shebang and `0o755` permissions, and `src/replace-main.ts` into `plugins/ac/cli/replace.js`, which `ac-replace` runs so a call does not load the whole CLI. The build output is committed so plugin users do not need Bun or a build step.
 
 ## Typecheck
 

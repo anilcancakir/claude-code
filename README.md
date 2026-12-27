@@ -141,14 +141,14 @@ Seven further skills write and audit the files Claude reads: `ac:skill-creator`,
 ```
 plugins/ac/          The plugin: skills, agents, hooks, output styles, references.
 plugins/ac/docs/     Human-facing guides, such as the hook list and the iTerm2 terminal setup.
-plugins/ac/cli/      Bundled MCP runtime (ac.js), built from cli/ac/.
+plugins/ac/cli/      Bundled MCP runtime (ac.js) and ac-replace (replace.js), built from cli/ac/.
 plugins/ac-lsp/      Eight language servers behind a disk-sync proxy (bin/ built from cli/ac/).
 plugins/ac-checkpoint/  A Claude Code mod: the checkpoint tool that compacts and resumes a run.
 cli/ac/              CLI source, TypeScript on Bun.
 .claude-plugin/      Marketplace manifest.
 ```
 
-The CLI source at `cli/ac/` builds to `plugins/ac/cli/ac.js` as Node-targeted ESM, which Claude Code loads through `plugins/ac/.mcp.json`. Never hand-edit the bundle; `cd cli/ac && bun run build` regenerates it.
+The CLI source at `cli/ac/` builds to `plugins/ac/cli/ac.js` as Node-targeted ESM, which Claude Code loads through `plugins/ac/.mcp.json`. The same build writes `plugins/ac/cli/replace.js`, the small bundle behind `ac-replace`. Never hand-edit either one; `cd cli/ac && bun run build` regenerates both.
 
 ## Requirements
 
