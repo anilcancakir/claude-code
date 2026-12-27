@@ -34,6 +34,7 @@ import { openHistoryStore } from "./history-store.ts";
 import { syncKiro } from "./kiro-sync.ts";
 import { registerDesignCommands } from "./design-cli.ts";
 import { registerLabelCommands } from "./label-cli.ts";
+import { registerMediaCommands } from "./media-cli.ts";
 import { registerMemoryCommands } from "./memory-cli.ts";
 import { registerReviewCommands } from "./review-cli.ts";
 import { registerStitchCommands } from "./stitch-cli.ts";
@@ -620,6 +621,7 @@ registerPrThreadsCommands(program);
 registerRepoCommands(program);
 registerReplaceCommands(program);
 registerTextCommands(program);
+registerMediaCommands(program);
 registerMemoryCommands(program);
 
 await program.parseAsync(process.argv);

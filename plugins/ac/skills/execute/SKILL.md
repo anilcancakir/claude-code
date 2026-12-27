@@ -293,7 +293,8 @@ yourself: that tests the procedure, not the dispatch the step claims.
 
 Spawn every `code` and `infra` step of the wave in one message, one `Agent` block each, each with
 `run_in_background: true`. Wait for all of them before verifying any, by ending the turn with a one-line status;
-when a task-notification arrives while others still run, end the turn again. Never wait with a `sleep` or `until`
+when a task-notification arrives while others still run, end the turn again. A notification saying the worker is
+waiting on its own background work is not its report: the report comes with the next one. Never wait with a `sleep` or `until`
 loop, a file-stability check, or repeated reads of evidence files; the Stop guard allows the stop while workers run. Do not spawn one step,
 verify it, and then spawn the next: a wave whose steps share no files has no reason to serialize. A wave the plan
 declares as an ordered track (its Execution Strategy says the steps must run in sequence) is the one exception, and

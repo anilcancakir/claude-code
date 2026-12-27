@@ -259,21 +259,28 @@ test("buildCatalogue describes the image bridge options and explains chat_id onl
     expect(plain?.description).not.toContain("chat_id");
 });
 
-test("buildCatalogue passes kodizm's video, music and collection tools through with the proxy's own text", () => {
-    const remote = ["generate_video", "generate_music", "media_result"].map((name) => makeTool(name));
-    const tools = buildCatalogue([...REMOTE_SURFACE, ...remote]);
-    const byName = new Map(tools.map((tool) => [tool.name, tool]));
+test("buildCatalogue lists the media tools with the proxy's own text, and media_result only where a call waits", () => {
+    const names = ["generate_image", "generate_video", "generate_music"];
+    const remote = [...names, "media_result"].map((name) => makeTool(name));
 
-    expect(byName.get("generate_video")?.description).toContain("save it to a local file");
-    expect(byName.get("generate_music")?.description).toContain("save it to a local file");
-    expect(byName.get("media_result")?.description).toContain("never generates");
-    // The proxy waits on the handle itself, so the model is never told to poll.
-    for (const name of ["generate_video", "generate_music"]) {
-        expect(byName.get(name)?.description).not.toMatch(/poll/i);
-        expect(byName.get(name)?._meta).toBeUndefined();
-        expect(byName.get(name)?.description).toContain("ac:prompt-writer");
+    for (const client of ["claude-code", "kiro", "opencode"] as const) {
+        const tools = buildCatalogue([...REMOTE_SURFACE, ...remote], client);
+        const byName = new Map(tools.map((tool) => [tool.name, tool]));
+        const starts = client === "claude-code";
+
+        expect(byName.has("media_result")).toBe(!starts);
+        for (const name of names) {
+            const description = byName.get(name)?.description ?? "";
+            expect(description).toContain("shared");
+            expect(description).not.toMatch(/poll/i);
+            // Only Claude Code has ac-media on its shell's PATH.
+            expect(description.includes("run_in_background: true")).toBe(starts);
+            expect(description.includes("save it to a local file")).toBe(!starts);
+            expect(description).toContain(starts ? "ac:prompt-writer" : "ac-prompt-writer");
+            expect(byName.get(name)?._meta).toBeUndefined();
+        }
+        expect(tools.at(-1)?.name).toBe("search-history");
     }
-    expect(tools.at(-1)?.name).toBe("search-history");
 });
 
 test("buildCatalogue points the kiro and opencode media tools at their ported ac-prompt-writer skill", () => {
@@ -838,6 +845,8 @@ test("mcp proxy runs a music render to a saved file: submit, collect through med
                 "run",
                 "src/index.ts",
                 "mcp",
+                "--client",
+                "opencode",
             ],
             cwd: CLI_DIR,
             env,
@@ -940,6 +949,8 @@ test("mcp proxy collects a queued picture through media_result and presents it l
                 "run",
                 "src/index.ts",
                 "mcp",
+                "--client",
+                "opencode",
             ],
             cwd: CLI_DIR,
             env,

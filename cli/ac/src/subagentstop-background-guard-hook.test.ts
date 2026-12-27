@@ -165,6 +165,28 @@ test("an own running shell blocks, naming the id, its command and the report ins
     expect(reason).toContain("repeat your complete final report");
 });
 
+test("an own ac-media render is left running, since stopping it loses a file already paid for", () => {
+    writeFileSync(transcript, `${shellStarted("bmedia1")}\n${shellStarted("bserver")}\n`);
+    const render = shellTask("bmedia1", "ac-media generate_video <<'EOF'\n{\"prompt\": \"a boat\"}\nEOF");
+    const chained = shellTask("bmedia1", "cd /tmp && /opt/ac/bin/ac-media generate_image < args.json");
+    const quoted = shellTask("bmedia1", "\"/opt/ac/bin/ac-media\" 'generate_image' < args.json");
+
+    expect(runHook(payload({ background_tasks: [render] })).stdout).toBe("");
+    expect(runHook(payload({ background_tasks: [chained] })).stdout).toBe("");
+    expect(runHook(payload({ background_tasks: [quoted] })).stdout).toBe("");
+
+    const { stdout } = runHook(payload({ background_tasks: [render, shellTask("bserver", "bun run dev")] }));
+    expect(stdout).toContain("bserver");
+    expect(stdout).not.toContain("bmedia1");
+});
+
+test("a command that only mentions ac-media still blocks", () => {
+    writeFileSync(transcript, `${shellStarted("bgrep")}\n`);
+
+    expect(runHook(payload({ background_tasks: [shellTask("bgrep", "tail -f ac-media.log")] })).stdout)
+        .toContain("bgrep");
+});
+
 test("a second stop for the same agent id is silent", () => {
     writeTranscript(shellStarted("bg1"));
     const stdin = payload({ background_tasks: [shellTask("bg1", "sleep 600")] });

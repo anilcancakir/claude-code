@@ -34352,7 +34352,7 @@ __export(exports_esm2, {
 });
 
 // src/index.ts
-import { statSync as statSync23 } from "node:fs";
+import { statSync as statSync24 } from "node:fs";
 import { execFileSync as execFileSync4 } from "node:child_process";
 import { resolve as resolve17 } from "node:path";
 
@@ -46801,7 +46801,22 @@ async function generateMedia(call, toolName, args, options = {}) {
     return queued;
   }
   const handle = queuedHandleOf(queued);
-  return handle === undefined ? queued : collectMedia(call, handle, options, POLL_INTERVAL_MS[toolName]);
+  if (handle === undefined) {
+    return queued;
+  }
+  return options.onQueued?.(handle) ?? collectMedia(call, handle, options, POLL_INTERVAL_MS[toolName]);
+}
+function startedResult(handle) {
+  return {
+    content: [{
+      type: "text",
+      text: "The render has started and is not saved yet. Run this command with the Bash tool and " + "run_in_background: true, then go on with other work; it ends when the file is saved and prints the " + "path. With nothing else to do, or when your run ends with your answer, run it in the foreground " + `with a timeout of 600000.
+
+` + `ac-media ${MEDIA_RESULT_TOOL_NAME} <<'EOF'
+{"handle": "${handle}"}
+EOF`
+    }]
+  };
 }
 async function collectMedia(call, handle, options = {}, interval = POLL_INTERVAL_MS[MEDIA_RESULT_TOOL_NAME] ?? 1e4) {
   const now = options.now ?? Date.now;
@@ -55936,10 +55951,34 @@ var ALLOWED_REMOTE_TOOLS = new Set([
   MUSIC_TOOL_NAME,
   MEDIA_RESULT_TOOL_NAME
 ]);
-var IMAGE_TOOL_TEXT = "Generate one image with Gemini from a text prompt, save it to a local file and return the " + "path with the picture. It draws on a shared hourly and daily quota, so call it only for an image " + "the user asked for, and once per image.";
-var VIDEO_TOOL_TEXT = "Generate one short video (mp4, a few seconds) with Gemini from a text prompt, wait for it and " + "save it to a local file; returns the path. Rendering takes a few minutes and the call waits it out. " + "Video has the smallest shared quota (a handful an hour) and a failed render counts too, so call it only " + "for a video the user asked for, once per video. Duration, style and audio are hints folded into the prompt; " + "leave one out to let Gemini choose. There is no reference picture or start frame.";
-var MUSIC_TOOL_TEXT = "Generate one music track (mp3) with Gemini from a text prompt, wait for it and save it to a " + "local file; returns the path. A track takes about a minute, longer when Gemini retries, and the call " + "waits it out. It draws on a shared hourly and daily quota and a failed track counts too, so call it " + "only for a track the user asked for, once per track. The options are hints folded into the prompt; " + "leave one out to let Gemini choose.";
+var MEDIA_TOOL_TEXT = {
+  [IMAGE_TOOL_NAME]: {
+    makes: "Generate one image with Gemini from a text prompt",
+    saves: "save it to a local file and return the path with the picture.",
+    costs: "It draws on a shared hourly and daily quota, so call it only for an image the user asked for, and " + "once per image."
+  },
+  [VIDEO_TOOL_NAME]: {
+    makes: "Generate one short video (mp4, a few seconds) with Gemini from a text prompt",
+    saves: "wait for it and save it to a local file; returns the path. Rendering takes a few minutes and the call " + "waits it out.",
+    costs: "Video has the smallest shared quota (a handful an hour) and a failed render counts too, so call it " + "only for a video the user asked for, once per video. Duration, style and audio are hints folded into " + "the prompt; leave one out to let Gemini choose. There is no reference picture or start frame."
+  },
+  [MUSIC_TOOL_NAME]: {
+    makes: "Generate one music track (mp3) with Gemini from a text prompt",
+    saves: "wait for it and save it to a local file; returns the path. A track takes about a minute, longer when " + "Gemini retries, and the call waits it out.",
+    costs: "It draws on a shared hourly and daily quota and a failed track counts too, so call it only for a " + "track the user asked for, once per track. The options are hints folded into the prompt; leave one out " + "to let Gemini choose."
+  }
+};
+var STARTS_TEXT = "The call starts the render and returns at once with an `ac-media` command that waits for the " + "file: run it with the Bash tool and run_in_background: true and go on with other work; its completion notice " + "means the saved path is in its output. Do not spawn an agent for a render, and do not stop a running one: its " + "quota is already spent.";
+function startingText(name) {
+  const { makes, costs } = MEDIA_TOOL_TEXT[name];
+  return `${makes}. ${STARTS_TEXT} ${costs} ${PROMPT_GUIDE_TEXT}`;
+}
+function waitingText(name) {
+  const { makes, saves, costs } = MEDIA_TOOL_TEXT[name];
+  return `${makes}, ${saves} ${costs} ${PORT_PROMPT_GUIDE_TEXT}`;
+}
 var PROMPT_GUIDE_TEXT = "For the prompt, use the Gemini media guidance in the ac:prompt-writer skill.";
+var PORT_PROMPT_GUIDE_TEXT = "For the prompt, use the Gemini media guidance in the ac-prompt-writer skill.";
 var REMOTE_TOOL_TEXT = {
   "resolve-library": {
     description: "Map a library or framework name to its documentation id for search-docs. " + "Call it first when the id is not already known; returns ranked matches with versions.",
@@ -55973,7 +56012,7 @@ var REMOTE_TOOL_TEXT = {
     }
   },
   [IMAGE_TOOL_NAME]: {
-    description: `${IMAGE_TOOL_TEXT} ${PROMPT_GUIDE_TEXT}`,
+    description: startingText(IMAGE_TOOL_NAME),
     params: {
       prompt: "What to draw.",
       reference_image_url: "Optional reference to edit or restyle: the image_url a previous call returned, " + "while its link is valid.",
@@ -55986,7 +56025,7 @@ var REMOTE_TOOL_TEXT = {
     }
   },
   [VIDEO_TOOL_NAME]: {
-    description: `${VIDEO_TOOL_TEXT} ${PROMPT_GUIDE_TEXT}`,
+    description: startingText(VIDEO_TOOL_NAME),
     params: {
       prompt: "What the video shows: subject, action, setting, camera and light. Up to 8000 characters with " + "the options.",
       aspect_ratio: "16:9 (default) or 9:16.",
@@ -55996,7 +56035,7 @@ var REMOTE_TOOL_TEXT = {
     }
   },
   [MUSIC_TOOL_NAME]: {
-    description: `${MUSIC_TOOL_TEXT} ${PROMPT_GUIDE_TEXT}`,
+    description: startingText(MUSIC_TOOL_NAME),
     params: {
       prompt: "The track to make, genre first, then mood, instruments, tempo and theme. Up to 8000 characters " + "with the options.",
       genre: "Genre, up to 80 characters.",
@@ -56070,13 +56109,12 @@ var SERVER_INSTRUCTIONS_BY_CLIENT = {
   kiro: KIRO_SERVER_INSTRUCTIONS,
   opencode: OPENCODE_SERVER_INSTRUCTIONS
 };
-var PORT_PROMPT_GUIDE_TEXT = "For the prompt, use the Gemini media guidance in the ac-prompt-writer skill.";
 var HOST_NEUTRAL_TOOL_DESCRIPTIONS = {
   "web-fetch": "Fetch a page and return its content as markdown. Fallback for the host's own web fetch: " + "use it when that errors, times out, is blocked (403/429) or returns an empty, auth-walled or " + "unrendered page, and when you need the page text itself rather than a summary.",
   "web-search": "Search the web across several engines and return deduplicated results. Fallback for the " + "host's own web search: use it when that errors, is unavailable or rate-limited, or returns too little.",
-  [IMAGE_TOOL_NAME]: `${IMAGE_TOOL_TEXT} ${PORT_PROMPT_GUIDE_TEXT}`,
-  [VIDEO_TOOL_NAME]: `${VIDEO_TOOL_TEXT} ${PORT_PROMPT_GUIDE_TEXT}`,
-  [MUSIC_TOOL_NAME]: `${MUSIC_TOOL_TEXT} ${PORT_PROMPT_GUIDE_TEXT}`
+  [IMAGE_TOOL_NAME]: waitingText(IMAGE_TOOL_NAME),
+  [VIDEO_TOOL_NAME]: waitingText(VIDEO_TOOL_NAME),
+  [MUSIC_TOOL_NAME]: waitingText(MUSIC_TOOL_NAME)
 };
 var CHAT_TOOL_TEXT = "Calls that pass the same chat_id are turns of one Gemini conversation, so a follow-up edit " + 'there needs no reference. Word a follow-up as an image request ("Generate an image: the same boat, now red"): ' + "Gemini can answer a bare edit with text and draw nothing.";
 function withChatText(tool) {
@@ -56100,7 +56138,8 @@ function buildCatalogue(remoteTools, client = "claude-code") {
     catalogue.push(forClient(LOCAL_WEB_FETCH_TOOL_DEFINITION, client));
   } else {
     for (const tool of remoteTools) {
-      if (ALLOWED_REMOTE_TOOLS.has(tool.name)) {
+      const isListed = client !== "claude-code" || tool.name !== MEDIA_RESULT_TOOL_NAME;
+      if (ALLOWED_REMOTE_TOOLS.has(tool.name) && isListed) {
         const shaped = tool.name === IMAGE_TOOL_NAME ? withChatText(withLocalReference(applyRemoteText(tool))) : applyRemoteText(tool);
         catalogue.push(applyAlwaysLoad(forClient(shaped, client)));
       }
@@ -56113,7 +56152,17 @@ function buildCatalogue(remoteTools, client = "claude-code") {
   return catalogue;
 }
 async function runMcpProxy(options) {
+  const proxy = createProxy({ ...options, waits: (options.client ?? "claude-code") !== "claude-code" });
+  await proxy.server.connect(new StdioServerTransport);
+  const shutdown = () => {
+    proxy.close().then(() => process.exit(0));
+  };
+  process.on("SIGINT", shutdown);
+  process.on("SIGTERM", shutdown);
+}
+function createProxy(options) {
   const clientMode = options.client ?? "claude-code";
+  const waits = options.waits ?? true;
   const token = (options.token ?? process.env["KODIZM_MCP_TOKEN"] ?? "").trim();
   const url = (options.url ?? process.env["KODIZM_MCP_URL"] ?? DEFAULT_REMOTE_URL).trim();
   const remote = token === "" ? null : buildRemoteHandle(url, token);
@@ -56201,7 +56250,8 @@ async function runMcpProxy(options) {
         method: "notifications/progress",
         params: { progressToken, progress: ++progress, message }
       }),
-      onImage: (image) => deliverFinishedImage(image, { signal: extra.signal })
+      onImage: (image) => deliverFinishedImage(image, { signal: extra.signal }),
+      onQueued: waits ? undefined : startedResult
     };
     if (requestedName === IMAGE_TOOL_NAME) {
       try {
@@ -56234,6 +56284,9 @@ async function runMcpProxy(options) {
         const handle = generated.isError === true ? undefined : queuedHandleOf(generated);
         if (handle === undefined) {
           return await deliverImage(generated, delivery);
+        }
+        if (!waits && delivery.chat === undefined) {
+          return startedResult(handle);
         }
         return await collectMedia(call, handle, {
           ...mediaOptions,
@@ -56272,13 +56325,13 @@ async function runMcpProxy(options) {
       return toIsErrorResult(err);
     }
   });
-  const stdioTransport = new StdioServerTransport;
-  await server.connect(stdioTransport);
-  const shutdown = () => {
-    server.close().then(() => remote?.close()).then(() => process.exit(0));
+  return {
+    server,
+    close: async () => {
+      await server.close();
+      await remote?.close();
+    }
   };
-  process.on("SIGINT", shutdown);
-  process.on("SIGTERM", shutdown);
 }
 var UPSTREAM_LIST_ATTEMPTS = 3;
 var UPSTREAM_RETRY_DELAY_MS = 500;
@@ -62104,6 +62157,117 @@ function isRecord4(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+// src/media-cli.ts
+import { text as readText2 } from "node:stream/consumers";
+
+// node_modules/@modelcontextprotocol/sdk/dist/esm/inMemory.js
+class InMemoryTransport {
+  constructor() {
+    this._messageQueue = [];
+  }
+  static createLinkedPair() {
+    const clientTransport = new InMemoryTransport;
+    const serverTransport = new InMemoryTransport;
+    clientTransport._otherTransport = serverTransport;
+    serverTransport._otherTransport = clientTransport;
+    return [clientTransport, serverTransport];
+  }
+  async start() {
+    while (this._messageQueue.length > 0) {
+      const queuedMessage = this._messageQueue.shift();
+      this.onmessage?.(queuedMessage.message, queuedMessage.extra);
+    }
+  }
+  async close() {
+    const other = this._otherTransport;
+    this._otherTransport = undefined;
+    await other?.close();
+    this.onclose?.();
+  }
+  async send(message, options) {
+    if (!this._otherTransport) {
+      throw new Error("Not connected");
+    }
+    if (this._otherTransport.onmessage) {
+      this._otherTransport.onmessage(message, { authInfo: options?.authInfo });
+    } else {
+      this._otherTransport._messageQueue.push({ message, extra: { authInfo: options?.authInfo } });
+    }
+  }
+}
+
+// src/media-cli.ts
+var MEDIA_TOOLS = [
+  IMAGE_TOOL_NAME,
+  VIDEO_TOOL_NAME,
+  MUSIC_TOOL_NAME,
+  MEDIA_RESULT_TOOL_NAME
+];
+var CALL_TIMEOUT_MS = 20 * 60 * 1000;
+var MEDIA_HELP = `
+Takes the arguments of the MCP tool of the same name as one JSON object on stdin, waits for the file and prints
+its path. Made for the Bash tool with run_in_background: true:
+
+  ac-media generate_video <<'EOF'
+  {"prompt": "Generate a video: a paper boat drifts down a rainy street", "duration_seconds": 6}
+  EOF
+
+Exit code: 0 printed, 1 the call failed, 2 unusable input. A failed render counts against the quota too, so do not
+repeat one unasked. When the output names a handle, media_result collects it: {"handle": "<handle>"}.`;
+function registerMediaCommands(program) {
+  program.command("media").description("Generate an image, video or track from JSON arguments on stdin and print the saved path.").addArgument(new Argument2("<tool>", "the MCP tool to run").choices(MEDIA_TOOLS)).showHelpAfterError().exitOverride((error) => process.exit(error.exitCode === 0 ? 0 : 2)).addHelpText("after", MEDIA_HELP).action(async (tool) => {
+    const input = process.stdin.isTTY ? "" : await readText2(process.stdin);
+    process.exitCode = await runMedia(tool, input, {}, {
+      write: (line) => {
+        process.stdout.write(`${line}
+`);
+      },
+      writeError: (line) => {
+        process.stderr.write(`${line}
+`);
+      }
+    });
+  });
+}
+async function runMedia(tool, input, options, io) {
+  const args = parseArguments(input);
+  if (args === undefined) {
+    io.writeError(`${tool} takes its arguments as one JSON object on stdin; run \`ac-media --help\` for the form`);
+    return 2;
+  }
+  const proxy = createProxy(options);
+  const client = new Client({ name: "ac-media", version: AC_VERSION }, { capabilities: {} });
+  const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
+  try {
+    await proxy.server.connect(serverSide);
+    await client.connect(clientSide);
+    await client.listTools();
+    const result = await client.callTool({ name: tool, arguments: args }, undefined, { timeout: CALL_TIMEOUT_MS });
+    const failed = result.isError === true;
+    for (const block of result.content) {
+      if (block.type === "text") {
+        (failed ? io.writeError : io.write)(block.text);
+      }
+    }
+    return failed ? 1 : 0;
+  } catch (err) {
+    io.writeError(describeFailure(err));
+    return 1;
+  } finally {
+    await client.close();
+    await proxy.close();
+  }
+}
+function parseArguments(input) {
+  let parsed;
+  try {
+    parsed = JSON.parse(input);
+  } catch {
+    return;
+  }
+  return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed) ? parsed : undefined;
+}
+
 // src/memory-cli.ts
 import { existsSync as existsSync14, statSync as statSync15 } from "node:fs";
 import { join as join26, resolve as resolve9 } from "node:path";
@@ -64393,6 +64557,7 @@ var REPLACE = ">>>>>>> REPLACE";
 var REPLACE_ALL = ">>>>>>> REPLACE ALL";
 var HINT_LINES = 5;
 var HINT_CHARS = 2000;
+var KEPT_CHARS = 60;
 var BOM = "\uFEFF";
 var REPLACE_HELP = `Aider-style blocks on stdin, through a quoted heredoc so the shell expands nothing:
 
@@ -64406,10 +64571,11 @@ var REPLACE_HELP = `Aider-style blocks on stdin, through a quoted heredoc so the
   EOF
 
 A file path line (relative to the working directory, optionally written "=== <path>") applies to the
-blocks after it; code fence lines between blocks are ignored. SEARCH is whole lines, copied exactly
-with their indentation, and must match exactly once; end a block with ">>>>>>> REPLACE ALL" to
-replace every occurrence instead. An empty REPLACE deletes the lines. Blocks run in order, so a later
-block sees the earlier ones' result. SEARCH cannot hold a line that is only "=======".
+blocks after it; code fence lines between blocks are ignored. SEARCH is text copied exactly from the
+file, indentation included, and must match exactly once: whole lines, or else a part of a line, whose
+rest is then kept and printed. End a block with ">>>>>>> REPLACE ALL" to replace every occurrence,
+whole lines only. An empty REPLACE deletes the text. Blocks run in order, so a later block sees the
+earlier ones' result. SEARCH cannot hold a line that is only "=======".
 
 Every block is checked before anything is written: one miss writes no file at all. A refused call with
 several blocks keeps its input in a temp file: correct that and run "ac-replace < <file>".
@@ -64469,11 +64635,17 @@ function runReplace(input, cwd, io) {
   const reports = [];
   const misses = [];
   const ordinals = new Map;
+  const changed = new Set;
   for (const { block, file } of edits) {
     const ordinal = (ordinals.get(file) ?? 0) + 1;
     ordinals.set(file, ordinal);
+    if (changesNothing(block)) {
+      reports.push(`${block.path} block ${ordinal} skipped: SEARCH and REPLACE are identical`);
+      continue;
+    }
     const outcome = applyBlock(file, block);
     if (outcome.ok) {
+      changed.add(file);
       reports.push(`${block.path}:${outcome.report}`);
     } else {
       misses.push(`${block.path} block ${ordinal}: ${outcome.reason}`);
@@ -64486,7 +64658,7 @@ function runReplace(input, cwd, io) {
     io.writeError("ac replace: nothing written");
     return 1;
   }
-  for (const file of ordinals.keys()) {
+  for (const file of changed) {
     writeFileSync13(file.absolute, file.bom + file.lines.map((line, index) => line + file.ends[index]).join(""));
   }
   for (const report of reports) {
@@ -64530,10 +64702,19 @@ function parseBlocks(input) {
   if (pending !== undefined) {
     throw new InputError(`line ${pending.line}: ${pending.path} has no SEARCH block after it`);
   }
-  if (blocks.length === 0) {
+  const [first] = blocks;
+  if (first === undefined) {
     throw new InputError("no blocks on stdin; run `ac-replace --help` for the format");
   }
+  if (blocks.every(changesNothing)) {
+    throw new InputError(`line ${first.line}: SEARCH and REPLACE are identical`);
+  }
   return blocks;
+}
+function changesNothing({ search, replace }) {
+  return search.join(`
+`) === replace.join(`
+`);
 }
 function parseBlock(lines, start, path) {
   const at = `line ${start + 1}`;
@@ -64551,14 +64732,10 @@ function parseBlock(lines, start, path) {
   if (search.lines.every((line) => line.trim() === "")) {
     throw new InputError(`${at}: SEARCH holds only blank lines; add a neighbouring line to anchor it`);
   }
-  if (search.lines.join(`
-`) === replace.lines.join(`
-`)) {
-    throw new InputError(`${at}: SEARCH and REPLACE are identical`);
-  }
   return {
     block: {
       path,
+      line: start + 1,
       search: search.lines,
       replace: replace.lines,
       all: lines[replace.next - 1] === REPLACE_ALL
@@ -64633,7 +64810,18 @@ function toBuffer(absolute, content) {
 function applyBlock(file, block) {
   const starts = matchesAt(file.lines, block.search);
   if (starts.length === 0) {
-    return { ok: false, reason: `SEARCH not found${missHint(file, block)}` };
+    const partial = onlyPartialMatch(file, block);
+    if (partial === undefined) {
+      return { ok: false, reason: `SEARCH not found${missHint(file, block)}` };
+    }
+    const doubt = doubtAbout(file, block, partial);
+    if (doubt !== undefined) {
+      return {
+        ok: false,
+        reason: `SEARCH not found; it matches inside ${lineList([partial.start])}, but ${doubt}` + copyAdvice(file, [partial.start], block.search.length)
+      };
+    }
+    return { ok: true, report: applyPartial(file, block, partial) };
   }
   if (starts.length > 1 && !block.all) {
     return {
@@ -64656,6 +64844,68 @@ function applyBlock(file, block) {
     ok: true,
     report: `${where} replaced ${plural(block.search.length, "line")} with ${block.replace.length}`
   };
+}
+function onlyPartialMatch(file, { search, replace, all }) {
+  const [start, ...others] = partialMatchesAt(file.lines, search);
+  const first = search[0] ?? "";
+  const last = search.at(-1) ?? "";
+  if (all || start === undefined || others.length > 0 || first.trim() === "" || last.trim() === "") {
+    return;
+  }
+  const firstLine = file.lines[start] ?? "";
+  const lastLine = file.lines[start + search.length - 1] ?? "";
+  const from = search.length === 1 ? firstLine.indexOf(first) : firstLine.length - first.length;
+  const before = firstLine.slice(0, from);
+  const after = lastLine.slice(search.length === 1 ? from + first.length : last.length);
+  const lacksIndent = before !== "" && before.trim() === "" && search.length === 1 && replace.length > 1;
+  return lacksIndent ? undefined : { start, before, after };
+}
+function doubtAbout(file, block, { start, before, after }) {
+  const { search, replace } = block;
+  const first = search[0] ?? "";
+  if (search.length === 1 && after.includes(first)) {
+    return "it stands there more than once";
+  }
+  if (cutsWord(before, first) || cutsWord(search.at(-1) ?? "", after)) {
+    return "it cuts a word or number there";
+  }
+  const searchText = search.join(`
+`);
+  const replaceText = replace.join(`
+`);
+  const at = replaceText.indexOf(searchText);
+  if (at !== -1 && [...file.lines.slice(0, start), before].join(`
+`).endsWith(replaceText.slice(0, at)) && [after, ...file.lines.slice(start + search.length)].join(`
+`).startsWith(replaceText.slice(at + searchText.length))) {
+    return "REPLACE already stands there";
+  }
+  const isTelling = (text) => /[\p{L}\p{N}_;]/u.test(text);
+  const firstNew = replace[0] ?? "";
+  const doublesIndent = before !== "" && before.trim() === "" && indentOf(firstNew) > indentOf(first);
+  const doublesHead = isTelling(before) && firstNew.startsWith(before);
+  const doublesTail = isTelling(after) && (replace.at(-1) ?? "").endsWith(after);
+  return doublesIndent || doublesHead || doublesTail ? "REPLACE repeats text that would stay around it" : undefined;
+}
+function cutsWord(left, right) {
+  return /[\p{L}\p{M}\p{N}_]$/u.test(left) && /^[\p{L}\p{M}\p{N}_]/u.test(right) || /\d$/.test(left) && /^\.\d/.test(right) || /\d\.$/.test(left) && /^\d/.test(right);
+}
+function indentOf(line) {
+  return line.length - line.trimStart().length;
+}
+function applyPartial(file, block, { start, before, after }) {
+  const lines = [...block.replace];
+  if (lines.length > 0 || `${before}${after}`.trim() !== "") {
+    lines[0] = `${before}${lines[0] ?? ""}`;
+    lines[lines.length - 1] += after;
+  }
+  splice(file, start, block.search.length, lines);
+  const head = before.length > KEPT_CHARS ? `…${before.slice(-KEPT_CHARS)}` : before;
+  const tail = after.length > KEPT_CHARS ? `${after.slice(0, KEPT_CHARS)}…` : after;
+  const kept = [
+    ...head === "" ? [] : [`"${head}" before it`],
+    ...tail === "" ? [] : [`"${tail}" after it`]
+  ].join(", ");
+  return `${start + 1} replaced part of ${plural(block.search.length, "line")} with ${block.replace.length}; ` + `kept ${kept}`;
 }
 function matchesAt(lines, search) {
   const starts = [];
@@ -64699,7 +64949,8 @@ function missHint(file, block) {
   }
   const partial = partialMatchesAt(file.lines, block.search);
   if (partial.length > 0) {
-    return `; it matches inside ${lineList(partial)}, and SEARCH takes whole lines` + copyAdvice(file, partial, block.search.length);
+    const rule = block.all ? `, and SEARCH takes whole lines with ${REPLACE_ALL}` : "";
+    return `; it matches inside ${lineList(partial)}${rule}${copyAdvice(file, partial, block.search.length)}`;
   }
   return "";
 }
@@ -64748,6 +64999,8 @@ async function readStdin() {
 
 // src/text.ts
 import { Buffer as Buffer3 } from "node:buffer";
+import { execFile as execFile3 } from "node:child_process";
+import { statSync as statSync23 } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { resolve as resolve16 } from "node:path";
 import { buffer } from "node:stream/consumers";
@@ -64757,6 +65010,8 @@ var MAX_OUTPUT = 28000;
 var MAX_ERROR_LINE = 500;
 var MAX_ERRORS = Math.floor(MAX_OUTPUT / 3);
 var PRESCAN_BYTES = 64 * 1024;
+var PDF_TIMEOUT_MS = 30000;
+var PDF_MAX_TEXT = 32 * 1024 * 1024;
 var GAP = "\x01";
 var SKIPPED = new Set(["script", "style", "noscript", "template", "title", "desc"]);
 var BLOCKS = new Set([
@@ -64830,10 +65085,10 @@ var TURKISH_I = {
   "ı": "ıI"
 };
 var TEXT_HELP = `
-  ac-text page.html https://example.com/docs --find price --find "per month"
+  ac-text page.html https://example.com/docs.pdf --find price "per month"
   curl -s https://example.com | ac-text -`;
 function registerTextCommands(program) {
-  program.command("text").description("Print the visible text of HTML files, URLs or stdin (-).").argument("<source...>").usage("<file|url|->... [options]").option("--find <words>", "only print hits of these words (repeatable)", addPhrase).option("--context <n>", "characters around each hit", parseCount, 200).option("--max <n>", "hits per phrase", parsePositive, 5).option("--chars <n>", "characters per source without --find", parsePositive, 6000).showHelpAfterError().exitOverride((error) => process.exit(error.exitCode === 0 ? 0 : 2)).addHelpText("after", TEXT_HELP).action(async (sources, options) => {
+  program.command("text").description("Print the visible text of HTML or PDF files, URLs or stdin (-).").argument("<source...>").usage("<file|url|->... [options]").option("--find <words>", "only print hits of these words; more phrases may follow", addPhrase).option("--context <n>", "characters around each hit", parseCount, 200).option("--max <n>", "hits per phrase", parsePositive, 5).option("--chars <n>", "characters per source without --find", parsePositive, 6000).showHelpAfterError().exitOverride((error) => process.exit(error.exitCode === 0 ? 0 : 2)).addHelpText("after", TEXT_HELP).action(async (sources, options) => {
     const io = {
       write: (line) => {
         process.stdout.write(`${line}
@@ -64844,14 +65099,24 @@ function registerTextCommands(program) {
 `);
       }
     };
-    process.exitCode = await runText(sources, { ...options, find: options.find ?? [] }, process.cwd(), io);
+    const named = splitPhrases(sources, options.find ?? [], process.argv, process.cwd());
+    process.exitCode = await runText(named.sources, { ...options, find: named.find }, process.cwd(), io);
   });
+}
+function splitPhrases(named, find, argv, cwd) {
+  const afterFind = new Set(argv.slice(argv.findIndex((word) => /^--find(?:=|$)/.test(word)) + 1));
+  const isSource = (word) => word === "-" || /^(?:[a-z][a-z0-9+.-]*:\/\/|\.{0,2}\/|~)/i.test(word) || /\.(?:html?|xhtml|svg|xml|txt|md|json|pdf)$/i.test(word) || !afterFind.has(word) || statSync23(resolve16(cwd, word), { throwIfNoEntry: false })?.isFile() === true;
+  const sources = named.filter(isSource);
+  if (find.length === 0 || sources.length === 0) {
+    return { sources: named, find };
+  }
+  return { sources, find: [...find, ...named.filter((word) => !isSource(word) && collapse(word) !== "")] };
 }
 async function runText(sources, options, cwd, io, deps = {}) {
   let stdin;
   const readStdin = () => stdin ??= (deps.readStdin ?? readProcessStdin)();
   const settled = await Promise.allSettled(sources.map(async (source) => {
-    const text = toText(await load(source, cwd, readStdin, deps));
+    const text = await toText(await load(source, cwd, readStdin, deps), deps.pdfToText ?? pdfToText);
     const shown = options.find.length > 0 ? findIn(text, options) : capSource(text, options.chars);
     return shown.replaceAll(GAP, " ") || "(no visible text)";
   }));
@@ -64915,8 +65180,16 @@ async function loadUrl(url, deps) {
 async function readProcessStdin() {
   return process.stdin.isTTY ? new Uint8Array : await buffer(process.stdin);
 }
-function toText({ bytes, contentType }) {
+async function toText({ bytes, contentType }, readPdf) {
   const media = contentType?.split(";")[0]?.trim().toLowerCase() || null;
+  if (media === "application/pdf" || Buffer3.from(bytes.subarray(0, 5)).toString("latin1") === "%PDF-") {
+    const pdfText = (await readPdf(bytes)).replaceAll("\f", `
+`).trimEnd();
+    if (pdfText.trim() === "") {
+      throw new Error("the PDF has no text layer (scanned pages?)");
+    }
+    return pdfText;
+  }
   if (media !== null && !isTextual(media)) {
     throw new Error(`binary content type ${media}`);
   }
@@ -64927,6 +65200,23 @@ function toText({ bytes, contentType }) {
   const hasTag = /<(?:!doctype|!--|\/?[a-z][a-z0-9-]*(?=[\s/>]))/i.test(text);
   const isHtml = media === null ? hasTag && !isJson2(text) && !isOtherXml(text) : hasTag && (media === "text/html" || media === "application/xhtml+xml" || media === "image/svg+xml");
   return isHtml ? visibleText(text) : text.trimEnd();
+}
+function pdfToText(bytes) {
+  return new Promise((settle, fail) => {
+    const child = execFile3("pdftotext", ["-enc", "UTF-8", "-", "-"], { timeout: PDF_TIMEOUT_MS, maxBuffer: PDF_MAX_TEXT }, (error, stdout, stderr) => {
+      if (error === null) {
+        settle(stdout);
+      } else if (error.code === "ENOENT") {
+        fail(new Error("a PDF needs pdftotext (poppler), which is not on the PATH"));
+      } else {
+        fail(new Error(`pdftotext failed: ${stderr.trim() || error.message}`));
+      }
+    });
+    child.stdin?.on("error", () => {
+      return;
+    });
+    child.stdin?.end(bytes);
+  });
 }
 function isOtherXml(text) {
   if (!/^\s*<(?:\?xml|rss)/i.test(text)) {
@@ -65615,7 +65905,7 @@ history.command("prune").description("Delete the turns past their age now and sh
   const retention = resolveRetention();
   const store = await openHistoryStore({ retention });
   try {
-    const before = statSync23(store.databasePath).size;
+    const before = statSync24(store.databasePath).size;
     process.stdout.write(`Deleting tool calls after ${retention.tools}, replies after ${retention.replies} and everything after ` + `${retention.all} days (0 keeps for good). This can take minutes.
 `);
     const { removed, finished } = store.prune();
@@ -65623,7 +65913,7 @@ history.command("prune").description("Delete the turns past their age now and sh
       throw new Error("another process is writing to the history archive; try again");
     }
     const compacted = store.compact();
-    const after = statSync23(store.databasePath).size;
+    const after = statSync24(store.databasePath).size;
     process.stdout.write(`Removed ${removed} expired turns and ${compacted.removed} repeated skill texts; ` + `${Math.round(before / 1e6)} MB to ${Math.round(after / 1e6)} MB.
 ` + (compacted.shrunk ? "" : `Another process is reading the file; it shrinks once that one is done.
 `));
@@ -65713,7 +66003,8 @@ registerPrThreadsCommands(program2);
 registerRepoCommands(program2);
 registerReplaceCommands(program2);
 registerTextCommands(program2);
+registerMediaCommands(program2);
 registerMemoryCommands(program2);
 await program2.parseAsync(process.argv);
 
-//# debugId=B9524ADAEB8C111064756E2164756E21
+//# debugId=AFB598D5E0D7936564756E2164756E21

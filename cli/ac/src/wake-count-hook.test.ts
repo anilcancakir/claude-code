@@ -45,10 +45,25 @@ const counted: string[] = [
     "timeout 3600 npm run thing",
     "timeout 1800 node /abs/plugins/ac/cli/ac.js pr-watch 123 --ignore 'Kodizm review'",
     "cd /repo && timeout 3600 node /abs/plugins/ac/cli/ac.js pr-watch 123",
+    // A render ends on its own deadline, whatever its prompt says.
+    "ac-media generate_video <<'EOF'\n{\"prompt\": \"a cat sleeps while rain falls until dawn\"}\nEOF",
+    "cd /tmp/a && \"/opt/ac/bin/ac-media\" generate_image < args.json",
+    "ac-media 'media_result' <<< '{\"handle\": \"x\"}'",
+    "ac-media generate_image < args.json > out.txt 2>&1",
+    "ac-media generate_image <<'EOF'\n{\"prompt\": \"a terminal; it shows npm start && done\"}\nEOF\n",
+    "ac-media generate_video <<'EOF'\n{\"prompt\": \"a long prompt that the payload cuts[+512 chars]",
 ];
 
 const notCounted: string[] = [
     "cd /tmp/a && claude -p x",
+    "tail -f ac-media.log",
+    "ac-media generate_image < args.json; npm run dev",
+    "ac-media generate_image < args.json; tail -f /tmp/log",
+    "ac-media generate_image < args.json && while true; do sleep 5; done",
+    "ac-media generate_image < args.json & sleep infinity",
+    "ac-media generate_image < args.json; ./tool/dev/run.sh",
+    "ac-media generate_image <<'EOF'\n{\"prompt\": \"a\"}\nEOF\n./tool/dev/run.sh",
+    "ac-media generate_image <<'EOF'; ./run.sh\n{\"prompt\": \"a\"}\nEOF",
     "timeout 0 npm run dev",
     "timeout 86400 npm run dev",
     "timeout 60 a; rm -rf x",

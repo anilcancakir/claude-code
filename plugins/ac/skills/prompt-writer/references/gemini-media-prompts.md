@@ -24,6 +24,18 @@ The media models this path reached, read off the bridge's request log (`upstream
 
 Not verified: whether the app's chat model rewrites your text before the media model sees it (no Google page says), which video model this path reaches, and the resolution the app renders video at.
 
+## Running it in the background
+
+Claude Code only; on another host the tool call itself waits and returns the file. Here the call starts the render and returns at once with an `ac-media media_result` command. Run that command with the Bash tool's `run_in_background: true` and go on working. To start and collect in one step, skip the tool; the arguments are the tool's own:
+
+```bash
+ac-media generate_video <<'EOF'
+{"prompt": "Generate a video: ...", "aspect_ratio": "9:16", "duration_seconds": 6}
+EOF
+```
+
+The completion notice arrives in the conversation or subagent that started the command, and the output holds the saved path (`Read` a picture to see it). Several pictures are several commands in one message. No agent is needed to wait. Leave a running render alone: its quota is spent. A `chat_id` follow-up goes through the tool, which waits for it: it remembers the conversation's earlier pictures and says so when Gemini returns one of them instead of drawing.
+
 ## The path a prompt takes
 
 1. The tool call goes to kodizm, which folds the options into the text or into fields (below) and sends one user message to the bridge. **Code**
