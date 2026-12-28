@@ -58,7 +58,7 @@ All four fire after the write or answer has happened, so none can undo it.
 
 | Hook script | Matcher | Fires when | What it does | Can block | Switch or knob |
 |---|---|---|---|---|---|
-| `precompact-run-state.sh` | none | The main thread compacts (automatically, through `/compact`, or at an `ac-checkpoint` checkpoint) while this session owns an `ac` run | Adds instructions to the compaction summary: write it as a handoff in four parts (progress and decisions, constraints and preferences, next steps, critical references) and keep every state file path, slug, agent id and step number verbatim, followed by the runs it found (execute markers, the flow marker, the away run) with their paths, under 1,500 characters. Prints nothing when no run is active or the payload comes from a subagent | No | None |
+| `precompact-run-state.sh` | none | The main thread compacts (automatically, in the background ahead of time, through `/compact`, or at an `ac-checkpoint` checkpoint) | Adds instructions to the compaction summary: write it fresh under 30,000 characters in six capped sections (now, running, rules from the user, open work, decisions and dead ends, references) instead of copying the earlier summary forward, because a compaction takes as long as its summary takes to write. Limits on security and permission stay word for word, and your own `/compact` text or a Compact Instructions section in CLAUDE.md wins over the sections. When this session owns an `ac` run, it also asks to keep every state file path, slug, agent id and step number verbatim and lists the runs it found (execute markers, the flow marker, the away run) with their paths. Prints nothing when the payload comes from a subagent | No | None |
 
 ## Stop
 
@@ -133,6 +133,7 @@ Set variables in `settings.json` under `env`; they reach hooks. `0` is the off v
 | Fork guard | `AC_FORK_GUARD=0` |
 | Keep awake | `AC_KEEP_AWAKE=0` |
 | Temp-directory sweep (the lease sweep and the test-runner check stay on) | `AC_TMP_SWEEP=0` |
+| Compaction summary sections and limits (the list of active `ac` runs stays) | `AC_COMPACT_SHAPE=0` |
 | Execute and auto guards | `AC_STOP_GUARD_MAX_BLOCKS=0`, `AC_AUTO_MAX_BLOCKS=0` (see the Stop table for what each leaves) |
 
-The explore call budget has only a limit (`AC_EXPLORE_MAX_CALLS`; `0` denies every call), not a switch. The other hooks have no per-hook switch: the plan-mode block, shell syntax guard, away guard, file-scope guard, subagent Bash guard search denials, explore read-only checks, subagent stop guard, plan state, PreCompact run state and lease sweep. Claude Code has no way to disable a single hook either; `"disableAllHooks": true` in settings turns off every hook, yours included, and disabling the plugin removes these.
+The explore call budget has only a limit (`AC_EXPLORE_MAX_CALLS`; `0` denies every call), not a switch. The other hooks have no per-hook switch: the plan-mode block, shell syntax guard, away guard, file-scope guard, subagent Bash guard search denials, explore read-only checks, subagent stop guard, plan state, the PreCompact list of active runs and lease sweep. Claude Code has no way to disable a single hook either; `"disableAllHooks": true` in settings turns off every hook, yours included, and disabling the plugin removes these.

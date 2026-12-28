@@ -225,8 +225,11 @@ function waitInstructions(agents: readonly AgentInfo[], pending?: PendingCheckpo
         ...planned,
         'The session is waiting for background agents; each report arrives later as a task notification.',
         'Keep, for every agent below, its id, what it was asked, and what to do with its report.',
-        'Keep also: progress and decisions, constraints and user preferences, the next steps, and the paths of the',
-        'plan, notes and files in work.',
+        'Keep also: every standing rule of the user with its conditions, open work, decisions in force, the next',
+        'steps, and the paths of the plan, notes and files in work.',
+        // Writing the summary is what a compaction waits for, and one that copies the last grows every time.
+        'Write the summary fresh and under 30,000 characters: do not copy the earlier one forward whole, and leave',
+        'out finished work that the plan, the notes or git already hold.',
         'Running agents:',
         ...agents.map(agent => `- ${agent.id} (${agent.type}): ${agent.description}`),
     ].join('\n')

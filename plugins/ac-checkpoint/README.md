@@ -34,7 +34,7 @@ A subagent's turn end is ignored: only the main loop's turn runs a checkpoint.
 
 ## While agents run
 
-A turn that ends to wait for background agents is a boundary of its own, and the model does not have to call anything. When the context is over the threshold at that point, the session compacts by itself: it is only waiting, and its prompt cache is still warm. The running agents are not touched, their ids and tasks go into the summary, and the first report to arrive starts the next turn, so no resume prompt is sent. A prompt or a report that arrives before the compaction starts cancels it without a notice; the next such turn end tries again.
+A turn that ends to wait for background agents is a boundary of its own, and the model does not have to call anything. When the context is over the threshold at that point, the session compacts by itself: it is only waiting, and its prompt cache is still warm. The running agents are not touched, their ids and tasks go into the summary, and the first report to arrive starts the next turn, so no resume prompt is sent. The summary is asked to stay under 30,000 characters, because writing it is what a compaction waits for; with the `ac` plugin installed, its `PreCompact` hook sets the sections and limits for every compaction. A prompt or a report that arrives before the compaction starts cancels it without a notice; the next such turn end tries again.
 
 ## What the model sees
 
