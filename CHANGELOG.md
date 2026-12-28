@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Compaction in a long session is two to four times faster. It takes as long as its summary takes to write, and each summary copied the one before it: over 83 compactions one session's summary grew from 20,000 to 104,000 characters and the wait from 59 to 308 seconds. The `PreCompact` hook now asks every main-thread compaction, not only one inside an `ac` run, for a fresh summary under 30,000 characters in six capped sections, and `ac-checkpoint` asks for the same bound when it compacts while agents run. The user's rules get the largest section, and limits on security and permission stay word for word. Replayed, that compaction took 70 seconds, and seven in a row stayed under 30,000 characters. Checked against 64 facts from the old summary, the new ones kept 91% to 96%; finished work and code are left out on purpose. Your own `/compact` text and a Compact Instructions section in CLAUDE.md win over the sections, and `AC_COMPACT_SHAPE=0` turns them off.
+
 ## [0.63.0] - 2026-12-28
 
 ### Added

@@ -425,6 +425,7 @@ test('a turn that ends while agents run compacts over the threshold and sends no
     expect(seen.compactions[0]).toContain('agent-0 (general-purpose): background work')
     expect(seen.compactions[0]).toContain('agent-2 (general-purpose): background work')
     expect(seen.compactions[0]).not.toContain('agent-1')
+    expect(seen.compactions[0]).toContain('under 30,000 characters')
     expect(seen.commands).toEqual([])
     expect(seen.prompts).toEqual([])
     expect(seen.toasts).toEqual([])

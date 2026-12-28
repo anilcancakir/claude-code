@@ -1,14 +1,18 @@
 #!/bin/sh
-# PreCompact hook: tell the compaction summary to keep an ac run's state.
+# PreCompact hook: bound the compaction summary, and tell it to keep an ac run's state.
 #
-# A summary of a long run drops the file paths, slugs and step numbers the resuming model needs, and
-# the user compacts by hand often. When this session owns an ac run (an ac:execute marker, ac:flow
-# or ac:auto), print summary instructions: the four-part handoff shape and the run's state paths to
-# keep verbatim. PreCompact stdout becomes extra summary instructions
-# (https://code.claude.com/docs/en/hooks.md, "PreCompact output"; capped at 10,000 characters).
+# A compaction takes as long as its summary takes to write (about 350 characters a second), and Claude
+# Code's own prompt asks for every user message and code section, the earlier summary's included, so each
+# summary copied the one before it: one session went from 20,000 to 104,000 characters and from 59 to 308
+# seconds. Every main-thread compaction therefore gets six capped sections; the caps add up to the total.
+# Rules get the largest one, and limits on security and permission stay word for word, because replays lost
+# the exceptions of a merged rule first. AC_COMPACT_SHAPE=0 leaves the sections to Claude Code. When this
+# session owns an ac run (an ac:execute marker, ac:flow or ac:auto), its state paths follow either way.
 #
-# Never blocks: exit 0 on every path, silent when no run is owned, inside a subagent, on a
-# malformed payload and without jq.
+# PreCompact stdout becomes extra summary instructions, for the summary Claude Code prepares in the
+# background too (https://code.claude.com/docs/en/hooks.md, "PreCompact output"; capped at 10,000 characters).
+#
+# Never blocks: exit 0 on every path, silent inside a subagent, on a malformed payload and without jq.
 
 set -u
 
@@ -22,6 +26,21 @@ field() {
 }
 
 [ -z "$(field agent_id)" ] || exit 0
+
+# The shape comes first: whatever stops the search for runs below, the summary stays bounded.
+[ "${AC_COMPACT_SHAPE:-}" = "0" ] || cat <<'EOF_SHAPE'
+Write this summary fresh, as a handoff to the model that resumes. Do not copy the earlier summary forward whole: earlier ones did, and grew until writing one took minutes. The six sections below replace the sections and the thoroughness asked for above. Their limits are ceilings: skip a section with nothing in it, and keep the whole summary under 30,000 characters. Instructions typed for this compaction and a Compact Instructions section in CLAUDE.md win over everything below: what they ask for is kept, and whole where they say verbatim.
+
+1. Now (up to 4,000 characters): the user's newest request in their words, what is half done, which checks ran on the current state and what each showed, the changed files not committed yet, and the next action.
+2. Running (up to 3,000): each agent and background task by id, what it was asked, what to do with its report.
+3. Rules from the user (up to 9,000): every standing rule, preference and limit, one line each. Carry over each entry of the earlier summary with its conditions, exceptions and exact values, because a rule that lost its condition is a different rule. Limits on security, privacy, permission and deleting (what must not be run, shown, sent, touched or passed to another agent or session, and what was approved) stay word for word and are never merged. Merge other duplicates and leave out the story behind a rule. Drop one only when the user withdrew it.
+4. Open work (up to 5,000): each request or task not finished, with what was promised about it and the record still to be written.
+5. Decisions and dead ends (up to 6,000): what is still in force and why in a few words, then what failed or misled and must not be tried again, tool traps included.
+6. References (up to 3,000): the paths, ids, values and full commands the next steps use.
+
+When it does not all fit, shorten References first, then Decisions, then Open work; Rules may use the room the others leave. Finished work gets one line only when something still depends on its result; when a plan, a note or git holds the rest, name it. The same goes for code, file contents, measurements and user messages already answered. A fact that is still needed and that no file holds stays in the summary. Where the earlier summary and newer messages disagree, the newer wins.
+EOF_SHAPE
+
 hook_session="$(field session_id)"
 [ -n "$hook_session" ] || exit 0
 
@@ -91,12 +110,12 @@ fi
 
 [ -n "$runs" ] || exit 0
 
-text="An ac run is in progress in this session. Write the summary as a handoff for the model that resumes, in \
-four parts: progress and decisions, constraints and user preferences, next steps, critical references. \
-Keep every state file path, slug, agent id and step or slice number verbatim.
+text="
+An ac run is in progress in this session. Keep every state file path, slug, agent id and step or slice \
+number verbatim.
 
 Active ac runs (paths relative to the project root):$runs"
 
-# The instructions are meant to stay short; the cap keeps a checkout with many execute markers inside it.
+# The list is meant to stay short; the cap keeps a checkout with many execute markers inside it.
 printf '%s\n' "$text" | jq -Rrs '.[:1500]' 2>/dev/null
 exit 0
