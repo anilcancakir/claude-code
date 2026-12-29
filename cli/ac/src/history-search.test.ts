@@ -446,6 +446,50 @@ test("sessions mode resolves titles through the store's session lookup", async (
     expect(text).toContain("(untitled session)");
 });
 
+test("sessions mode keeps the title of a session that belongs to a hidden project", async () => {
+    // One turn stored under an open folder is enough to list the session, but its title is the hidden project's.
+    const { store } = createFakeStore({
+        sessionRows: [sessionRow({ project_path: "/tmp/open" })],
+        countRow: { matches: 1, sessions: 1, projects: 1 },
+        titles: new Map([["sess-1", "ZRQPHX-TITLE-ONE"]]),
+    });
+    const search = (hiddenProjects: readonly string[]): Promise<string> => runSearch(
+        { pattern: "ZRQPHX", output_mode: "sessions" },
+        depsFor(store, { sync: createSyncSpy().sync, hiddenProjects }),
+    );
+
+    expect(await search(["/tmp/proj-a"])).not.toContain("ZRQPHX-TITLE-ONE");
+    expect(await search(["/tmp/proj-z"])).toContain("ZRQPHX-TITLE-ONE");
+});
+
+test("a failed transcript is counted but not named while a project is hidden", async () => {
+    const { store } = createFakeStore();
+    const failedSync = async (): Promise<HistorySyncReport> => ({
+        ...emptyReport(),
+        filesFailed: 1,
+        firstFailure: { path: "/p/-tmp-proj-a/sess-1.jsonl", message: "EACCES: open '/p/-tmp-proj-a/sess-1.jsonl'" },
+    });
+
+    const text = await runSearch(
+        { pattern: "checkpoint" },
+        depsFor(store, { sync: failedSync, hiddenProjects: ["/tmp/proj-a"] }),
+    );
+
+    expect(text).toContain("Note: 1 transcript(s) could not be read this pass; results may be incomplete.");
+    expect(text).not.toContain("proj-a");
+});
+
+test("every answer says that private projects were left out", async () => {
+    const { store } = createFakeStore({ countRow: { matches: 3, sessions: 1, projects: 1 } });
+    const search = (hiddenProjects: readonly string[]): Promise<string> => runSearch(
+        { pattern: "ZRQPHX", output_mode: "count" },
+        depsFor(store, { sync: createSyncSpy().sync, hiddenProjects }),
+    );
+
+    expect(await search(["/tmp/proj-a"])).toStartWith("Note: projects the user keeps private were left out.\n\n");
+    expect(await search([])).not.toContain("private");
+});
+
 test("an empty result names every applied filter", async () => {
     const { store } = createFakeStore({ countRow: { matches: 0, sessions: 0, projects: 0 } });
     const spy = createSyncSpy();

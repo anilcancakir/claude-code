@@ -28,6 +28,7 @@ import type {
     SessionHitRow,
 } from "./history-format.ts";
 import { resolveKiroSessionsRoot, kiroTranscriptFormat } from "./history-kiro.ts";
+import { isHiddenProject, resolveHiddenProjects } from "./history-private.ts";
 import { syncOpencode } from "./history-opencode.ts";
 import { syncArchive } from "./history-sync.ts";
 import type { HistorySyncDeps, HistorySyncOptions, HistorySyncReport } from "./history-sync.ts";
@@ -100,6 +101,9 @@ const BUSY_NOTICE = "Note: another writer held the archive lock, so this search 
 const PRUNE_INTERVAL_MS = 24 * 60 * 60 * 1000;
 const PRUNE_BUDGET_MS = 1000;
 
+/** Says the answer is partial without naming what is missing. */
+const PRIVATE_NOTICE = "Note: projects the user keeps private were left out.";
+
 const READ_ONLY_NOTICE = "Note: this archive was written by a newer build of ac, so it was searched "
     + "without syncing; upgrade ac to keep it current.";
 
@@ -150,6 +154,11 @@ export interface HistorySearchDeps {
     readonly otherSources?: readonly OtherSourceSync[];
     /** Clock for the renderers' relative ages. Defaults to `Date.now()`. */
     readonly now?: number;
+    /**
+     * Private projects to leave out. Defaults to {@link resolveHiddenProjects}, so a caller that says nothing
+     * still hides them.
+     */
+    readonly hiddenProjects?: readonly string[];
 }
 
 /** What validation produced: every caller value narrowed, escaped and paired with its own wording. */
@@ -224,11 +233,15 @@ export function otherSourceSyncs(options: {
 export async function runSearch(args: HistorySearchArgs, deps: HistorySearchDeps): Promise<string> {
     // 1. Validate first, so a hostile or malformed argument never reaches a sync, a query or the
     //    filesystem. Every rejection here happens before any work is done.
-    const request = validateArgs(args);
+    const hiddenProjects = deps.hiddenProjects ?? resolveHiddenProjects(deps);
+    const request = validateArgs(args, hiddenProjects);
 
     // 2. Sync before querying, so results are never stale. Both skips below are degradations that
     //    announce themselves in the output rather than silent shortcuts.
-    const notices = await syncBeforeSearch(deps);
+    const notices = await syncBeforeSearch(deps, hiddenProjects);
+    if (hiddenProjects.length > 0) {
+        notices.push(PRIVATE_NOTICE);
+    }
 
     // 2b. Say so when the tokenizer will strip a token down to a near-match-all prefix, rather than
     //     returning 168,101 hits for `C++` and letting the caller read that as an answer.
@@ -251,7 +264,7 @@ export async function runSearch(args: HistorySearchArgs, deps: HistorySearchDeps
  * `HistorySyncReport` carries no busy field while `HistoryIngestResult` does: a lock-contended
  * write is a per-file outcome inside the walk, and the walk hands it back one ingest at a time.
  */
-async function syncBeforeSearch(deps: HistorySearchDeps): Promise<string[]> {
+async function syncBeforeSearch(deps: HistorySearchDeps, hiddenProjects: readonly string[]): Promise<string[]> {
     // A file whose `user_version` exceeds this build's is readable but not writable, by the store's
     // own design. Attempting the sync anyway would throw on the first file with rows and take the
     // whole search down with it, so the read path runs alone and says so.
@@ -301,9 +314,10 @@ async function syncBeforeSearch(deps: HistorySearchDeps): Promise<string[]> {
     // which is right, but the count died here because the report was discarded. That left a search
     // reporting success against an archive that had silently stopped growing, on a design whose whole
     // premise is that the archive becomes the only copy once `cleanupPeriodDays` takes the
-    // transcript. Counting without surfacing is worse than throwing.
+    // transcript. Counting without surfacing is worse than throwing. The transcript's path names its
+    // project, so it stays out while any project is hidden.
     if (report.filesFailed > 0) {
-        const first = report.firstFailure === undefined
+        const first = report.firstFailure === undefined || hiddenProjects.length > 0
             ? ""
             : `, first: ${report.firstFailure.path}: ${report.firstFailure.message}`;
         notices.push(
@@ -414,8 +428,14 @@ function executeSessions(request: SearchRequest, deps: HistorySearchDeps): strin
     }
 
     const collapsed = collapseBySession(rows.map(toSessionHitRow));
-    const titles = deps.store.lookupSessions(collapsed.map((row) => row.session_id));
-    const titled = collapsed.map((row) => withTitle(row, titles.get(row.session_id)?.title));
+    const sessions = deps.store.lookupSessions(collapsed.map((row) => row.session_id));
+    const titled = collapsed.map((row) => {
+        // A session can hold turns of an open folder while its title is that of a hidden project.
+        const session = sessions.get(row.session_id);
+        const hidden = isHiddenProject(session?.projectPath, request.filters.hiddenProjects ?? []);
+
+        return withTitle(row, hidden ? undefined : session?.title);
+    });
     const totals = selectCounts(request, deps);
 
     return renderSessions(titled, {
@@ -643,7 +663,7 @@ function invalidParams(message: string): McpError {
  * the caller's own wording and the parsed value, so an empty result can name the ISO timestamp the
  * caller typed instead of the epoch millis the query bound.
  */
-function validateArgs(args: HistorySearchArgs): SearchRequest {
+function validateArgs(args: HistorySearchArgs, hiddenProjects: readonly string[]): SearchRequest {
     const mode = validateMode(args.output_mode);
     const applied: string[] = [];
 
@@ -670,7 +690,7 @@ function validateArgs(args: HistorySearchArgs): SearchRequest {
     return {
         mode,
         match,
-        filters,
+        filters: { ...filters, hiddenProjects },
         headLimit,
         offset,
         sessionId,
