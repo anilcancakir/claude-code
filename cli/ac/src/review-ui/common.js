@@ -313,6 +313,8 @@ const ReviewUI = (() => {
     const DEFAULT_FRAME_WIDTH = 390;
     // As long as the `rv-flash` animation in app.css.
     const OUTLINE_MS = 900;
+    /** How often a screen's frame is asked whether its next page is there. */
+    const ARRIVAL_MS = 30;
     // A frame whose document cannot be measured gets a screen-like height: a phone below this width, else 16:10.
     const PORTRAIT_BELOW = 600;
     const PHONE_RATIO = 844 / 390;
@@ -401,6 +403,16 @@ const ReviewUI = (() => {
     /** Relative, so the same pages work served at `/` and opened from an exported folder. */
     function fileUrl(path) {
         return "files/" + String(path).split("/").map(encodeURIComponent).join("/");
+    }
+
+    /** A URL's pathname with every escape undone, byte by byte: a link may write `@` where `fileUrl` has `%40`. */
+    function plainPath(pathname) {
+        return pathname.replace(/%([0-9a-f]{2})/gi, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
+    }
+
+    /** The `plainPath` an item's file is served at. */
+    function filePath(item) {
+        return plainPath(new URL(fileUrl(item.src), location.href).pathname);
     }
 
     /**
@@ -1114,6 +1126,10 @@ const ReviewUI = (() => {
         let outlined = [];
         let outlineTimer = null;
         let liveTimer = null;
+        let arrivalTimer = null;
+        let destroyed = false;
+        // The document last taken as the item's page or handed to `ctx.onAway`.
+        let settled;
         // Opened from file:// the frame is another origin and contentDocument is null: the frame then keeps a
         // screen-like height, scrolls itself, and element pins fall back to their stored x, y.
         let opaque = false;
@@ -1265,20 +1281,42 @@ const ReviewUI = (() => {
             }
         }
 
-        /**
-         * Whether the frame has gone to another page by itself (a script, a timer). It is hidden then, before a
-         * pin could land on the wrong item, and `ctx.onAway` hears where it went, null for another origin.
-         */
-        function strayed(current) {
-            const own = new URL(fileUrl(item.src), location.href).pathname;
-            if (!ctx.onAway || (current && current.location.pathname === own)) {
-                return false;
-            }
+        function isOwnPage(current) {
+            return Boolean(current) && plainPath(current.location.pathname) === filePath(item);
+        }
+
+        /** Hides the frame and looks out for its next page; `load` alone would come only after the last image. */
+        function awaitPage() {
             box.classList.add("is-loading");
             clearInterval(liveTimer);
-            ctx.onAway(current && current.location.pathname);
+            clearInterval(arrivalTimer);
+            if (!destroyed) {
+                arrivalTimer = setInterval(arrive, ARRIVAL_MS);
+            }
+        }
 
-            return true;
+        /** Takes a screen's page once it is parsed, or hands on at once that the frame went to another one. */
+        function arrive() {
+            const current = doc();
+            if (current === settled || (current && current.URL === "about:blank")) {
+                return;
+            }
+            if (!isOwnPage(current)) {
+                leave(current);
+            } else if (current.readyState !== "loading") {
+                take(current);
+            }
+        }
+
+        /**
+         * The frame has gone to another page by itself (a script, a timer). It stays hidden, before a pin or a
+         * note could land on the wrong item, and `ctx.onAway` hears where it went, null for another origin.
+         */
+        function leave(current) {
+            settled = current;
+            box.classList.add("is-loading");
+            clearInterval(arrivalTimer);
+            ctx.onAway(current && current.location.pathname);
         }
 
         function applyPinMode() {
@@ -1289,39 +1327,39 @@ const ReviewUI = (() => {
             hint.textContent = ctx.state.pinMode ? t("hintPinMode") : t("hintInteractive");
         }
 
-        iframe.addEventListener("load", () => {
-            const current = doc();
-            if (strayed(current)) {
-                return;
-            }
-            if (!current) {
-                showOpaque();
-                return;
-            }
-            if (!current.documentElement) {
-                return;
-            }
+        // Captured, because the scroll of a box inside the page does not bubble.
+        function onFrameScroll() {
+            placeOutlines();
+            draw();
+        }
+
+        // Sending a form would load its answer in place of the screen.
+        function onFrameSubmit(event) {
+            event.preventDefault();
+        }
+
+        /** Listens to the page in the frame and shows it. Runs again at its `load`, so it adds no listener twice. */
+        function take(current) {
+            settled = current;
+            clearInterval(arrivalTimer);
             if (docObserver) {
                 docObserver.disconnect();
             }
             // The observer has to come from the frame's own realm to watch its elements.
             docObserver = new iframe.contentWindow.ResizeObserver(() => measure());
             docObserver.observe(current.documentElement);
-            // Captured, because the scroll of a box inside the page does not bubble.
-            current.addEventListener("scroll", () => {
-                placeOutlines();
-                draw();
-            }, true);
+            current.addEventListener("scroll", onFrameScroll, true);
             if (ctx.screen) {
                 current.addEventListener("click", onScreenPress, true);
                 current.addEventListener("pointerup", onScreenPress, true);
-                // Sending a form would load its answer in place of the screen.
-                current.addEventListener("submit", (event) => event.preventDefault(), true);
+                current.addEventListener("submit", onFrameSubmit, true);
+                iframe.contentWindow.addEventListener("pagehide", awaitPage);
             } else if (ctx.editable) {
                 current.addEventListener("click", onFrameClick, true);
             }
             if (ctx.onKey) {
-                current.addEventListener("keydown", ctx.onKey);
+                // On the window, so that the page's own key handlers have had the key first.
+                iframe.contentWindow.addEventListener("keydown", ctx.onKey);
             }
             applyPinMode();
             measure();
@@ -1334,10 +1372,24 @@ const ReviewUI = (() => {
                 liveTimer = setInterval(() => ctx.onLive(current), 1000);
                 ctx.onLive(current);
             }
+        }
+
+        iframe.addEventListener("load", () => {
+            const current = doc();
+            if (ctx.screen && !isOwnPage(current)) {
+                if (current !== settled) {
+                    leave(current);
+                }
+            } else if (!current) {
+                showOpaque();
+            } else if (current.documentElement) {
+                take(current);
+            }
         });
         hostObserver.observe(host);
         if (ctx.screen) {
             hostObserver.observe(ctx.screen);
+            awaitPage();
         }
 
         function draw() {
@@ -1382,6 +1434,7 @@ const ReviewUI = (() => {
             /** Loads the item's own page again, without an entry in the tab's history. */
             restore() {
                 iframe.contentWindow.location.replace(new URL(fileUrl(item.src), location.href).href);
+                awaitPage();
             },
             focus(pin) {
                 const current = doc();
@@ -1391,6 +1444,8 @@ const ReviewUI = (() => {
                 }
             },
             destroy() {
+                destroyed = true;
+                clearInterval(arrivalTimer);
                 hostObserver.disconnect();
                 if (docObserver) {
                     docObserver.disconnect();
@@ -1906,6 +1961,8 @@ const ReviewUI = (() => {
         h,
         staticData: STATIC,
         fileUrl,
+        plainPath,
+        filePath,
         queryAll,
         readText,
         postJson,

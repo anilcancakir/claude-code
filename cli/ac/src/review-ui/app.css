@@ -1699,6 +1699,8 @@ textarea:focus-visible {
 
 .rv-live--screen.is-loading iframe {
     opacity: 0;
+    pointer-events: none;
+    transition: none;
 }
 
 .rv-outline {

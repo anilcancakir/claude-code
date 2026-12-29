@@ -28632,6 +28632,8 @@ textarea:focus-visible {
 
 .rv-live--screen.is-loading iframe {
     opacity: 0;
+    pointer-events: none;
+    transition: none;
 }
 
 .rv-outline {
@@ -29199,6 +29201,8 @@ const ReviewUI = (() => {
     const DEFAULT_FRAME_WIDTH = 390;
     // As long as the \`rv-flash\` animation in app.css.
     const OUTLINE_MS = 900;
+    /** How often a screen's frame is asked whether its next page is there. */
+    const ARRIVAL_MS = 30;
     // A frame whose document cannot be measured gets a screen-like height: a phone below this width, else 16:10.
     const PORTRAIT_BELOW = 600;
     const PHONE_RATIO = 844 / 390;
@@ -29287,6 +29291,16 @@ const ReviewUI = (() => {
     /** Relative, so the same pages work served at \`/\` and opened from an exported folder. */
     function fileUrl(path) {
         return "files/" + String(path).split("/").map(encodeURIComponent).join("/");
+    }
+
+    /** A URL's pathname with every escape undone, byte by byte: a link may write \`@\` where \`fileUrl\` has \`%40\`. */
+    function plainPath(pathname) {
+        return pathname.replace(/%([0-9a-f]{2})/gi, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
+    }
+
+    /** The \`plainPath\` an item's file is served at. */
+    function filePath(item) {
+        return plainPath(new URL(fileUrl(item.src), location.href).pathname);
     }
 
     /**
@@ -30000,6 +30014,10 @@ const ReviewUI = (() => {
         let outlined = [];
         let outlineTimer = null;
         let liveTimer = null;
+        let arrivalTimer = null;
+        let destroyed = false;
+        // The document last taken as the item's page or handed to \`ctx.onAway\`.
+        let settled;
         // Opened from file:// the frame is another origin and contentDocument is null: the frame then keeps a
         // screen-like height, scrolls itself, and element pins fall back to their stored x, y.
         let opaque = false;
@@ -30151,20 +30169,42 @@ const ReviewUI = (() => {
             }
         }
 
-        /**
-         * Whether the frame has gone to another page by itself (a script, a timer). It is hidden then, before a
-         * pin could land on the wrong item, and \`ctx.onAway\` hears where it went, null for another origin.
-         */
-        function strayed(current) {
-            const own = new URL(fileUrl(item.src), location.href).pathname;
-            if (!ctx.onAway || (current && current.location.pathname === own)) {
-                return false;
-            }
+        function isOwnPage(current) {
+            return Boolean(current) && plainPath(current.location.pathname) === filePath(item);
+        }
+
+        /** Hides the frame and looks out for its next page; \`load\` alone would come only after the last image. */
+        function awaitPage() {
             box.classList.add("is-loading");
             clearInterval(liveTimer);
-            ctx.onAway(current && current.location.pathname);
+            clearInterval(arrivalTimer);
+            if (!destroyed) {
+                arrivalTimer = setInterval(arrive, ARRIVAL_MS);
+            }
+        }
 
-            return true;
+        /** Takes a screen's page once it is parsed, or hands on at once that the frame went to another one. */
+        function arrive() {
+            const current = doc();
+            if (current === settled || (current && current.URL === "about:blank")) {
+                return;
+            }
+            if (!isOwnPage(current)) {
+                leave(current);
+            } else if (current.readyState !== "loading") {
+                take(current);
+            }
+        }
+
+        /**
+         * The frame has gone to another page by itself (a script, a timer). It stays hidden, before a pin or a
+         * note could land on the wrong item, and \`ctx.onAway\` hears where it went, null for another origin.
+         */
+        function leave(current) {
+            settled = current;
+            box.classList.add("is-loading");
+            clearInterval(arrivalTimer);
+            ctx.onAway(current && current.location.pathname);
         }
 
         function applyPinMode() {
@@ -30175,39 +30215,39 @@ const ReviewUI = (() => {
             hint.textContent = ctx.state.pinMode ? t("hintPinMode") : t("hintInteractive");
         }
 
-        iframe.addEventListener("load", () => {
-            const current = doc();
-            if (strayed(current)) {
-                return;
-            }
-            if (!current) {
-                showOpaque();
-                return;
-            }
-            if (!current.documentElement) {
-                return;
-            }
+        // Captured, because the scroll of a box inside the page does not bubble.
+        function onFrameScroll() {
+            placeOutlines();
+            draw();
+        }
+
+        // Sending a form would load its answer in place of the screen.
+        function onFrameSubmit(event) {
+            event.preventDefault();
+        }
+
+        /** Listens to the page in the frame and shows it. Runs again at its \`load\`, so it adds no listener twice. */
+        function take(current) {
+            settled = current;
+            clearInterval(arrivalTimer);
             if (docObserver) {
                 docObserver.disconnect();
             }
             // The observer has to come from the frame's own realm to watch its elements.
             docObserver = new iframe.contentWindow.ResizeObserver(() => measure());
             docObserver.observe(current.documentElement);
-            // Captured, because the scroll of a box inside the page does not bubble.
-            current.addEventListener("scroll", () => {
-                placeOutlines();
-                draw();
-            }, true);
+            current.addEventListener("scroll", onFrameScroll, true);
             if (ctx.screen) {
                 current.addEventListener("click", onScreenPress, true);
                 current.addEventListener("pointerup", onScreenPress, true);
-                // Sending a form would load its answer in place of the screen.
-                current.addEventListener("submit", (event) => event.preventDefault(), true);
+                current.addEventListener("submit", onFrameSubmit, true);
+                iframe.contentWindow.addEventListener("pagehide", awaitPage);
             } else if (ctx.editable) {
                 current.addEventListener("click", onFrameClick, true);
             }
             if (ctx.onKey) {
-                current.addEventListener("keydown", ctx.onKey);
+                // On the window, so that the page's own key handlers have had the key first.
+                iframe.contentWindow.addEventListener("keydown", ctx.onKey);
             }
             applyPinMode();
             measure();
@@ -30220,10 +30260,24 @@ const ReviewUI = (() => {
                 liveTimer = setInterval(() => ctx.onLive(current), 1000);
                 ctx.onLive(current);
             }
+        }
+
+        iframe.addEventListener("load", () => {
+            const current = doc();
+            if (ctx.screen && !isOwnPage(current)) {
+                if (current !== settled) {
+                    leave(current);
+                }
+            } else if (!current) {
+                showOpaque();
+            } else if (current.documentElement) {
+                take(current);
+            }
         });
         hostObserver.observe(host);
         if (ctx.screen) {
             hostObserver.observe(ctx.screen);
+            awaitPage();
         }
 
         function draw() {
@@ -30268,6 +30322,7 @@ const ReviewUI = (() => {
             /** Loads the item's own page again, without an entry in the tab's history. */
             restore() {
                 iframe.contentWindow.location.replace(new URL(fileUrl(item.src), location.href).href);
+                awaitPage();
             },
             focus(pin) {
                 const current = doc();
@@ -30277,6 +30332,8 @@ const ReviewUI = (() => {
                 }
             },
             destroy() {
+                destroyed = true;
+                clearInterval(arrivalTimer);
                 hostObserver.disconnect();
                 if (docObserver) {
                     docObserver.disconnect();
@@ -30792,6 +30849,8 @@ const ReviewUI = (() => {
         h,
         staticData: STATIC,
         fileUrl,
+        plainPath,
+        filePath,
         queryAll,
         readText,
         postJson,
@@ -33435,17 +33494,19 @@ var review_default = `<!doctype html>
         return Boolean(draft.note.trim()) || draft.pins.some((pin) => pin.text.trim());
     }
 
-    /** Sends the draft of \`key\` as \`verdict\`. On a failure the draft stays, \`state.message\` says why. */
+    /**
+     * Sends the draft of \`key\` as \`verdict\`. On a failure the draft stays, \`state.message\` says why. It also
+     * stays when it was changed while the answer was on its way.
+     */
     async function sendAnswer(key, verdict) {
         const draft = draftOf(key);
         clearTimeout(state.timers.get(key));
         state.timers.delete(key);
         const sent = {
             verdict,
-            note: draft.note,
-            pins: draft.pins,
-            option: draft.option,
+            ...structuredClone(draft),
         };
+        const before = JSON.stringify(draft);
         try {
             await UI.postJson("/api/answer", {
                 ...parseKey(key),
@@ -33457,6 +33518,11 @@ var review_default = `<!doctype html>
             return false;
         }
         state.answers.set(key, sent);
+        if (JSON.stringify(draftOf(key)) !== before) {
+            // The answer cleared the stored draft too.
+            flushDraft(key, false);
+            return true;
+        }
         state.drafts.delete(key);
         state.dirty.delete(key);
         markSaved();
@@ -33738,12 +33804,22 @@ var review_default = `<!doctype html>
         renderEntry(key, false);
     }
 
-    /** When the item last changed, the reviewer's own answer left out, so answering never reloads the frame. */
+    /**
+     * When the item last changed, the reviewer's own answer left out, so answering never reloads the frame. A
+     * redraw noted just before that answer still counts: both can arrive with one poll.
+     */
     function drawnAt(item) {
         const last = item.notes[item.notes.length - 1];
         const answered = Boolean(last) && last.by === "user" && last.at === item.updated;
-        if (!answered || !state.drawn.has(item.id)) {
+        const known = state.drawn.get(item.id);
+        if (!answered || !known) {
             state.drawn.set(item.id, item.updated);
+        } else {
+            const noted = item.notes.filter((note) => note.by === "agent").map((note) => note.at);
+            state.drawn.set(item.id, [
+                known,
+                ...noted,
+            ].sort().pop());
         }
 
         return state.drawn.get(item.id);
@@ -34261,14 +34337,19 @@ var review_default = `<!doctype html>
     }
 
     async function sendUnsent() {
+        const failed = [];
         state.sending = true;
         state.message = "";
         renderEntry(demoItemKey(), true);
         for (const key of unsentKeys().filter((candidate) => saysWhat(draftOf(candidate)))) {
+            const { name } = entityOf(key) || {
+                name: parseKey(key).id,
+            };
             if (!await sendAnswer(key, "revise")) {
-                break;
+                failed.push(\`\${name}: \${state.message}\`);
             }
         }
+        state.message = failed.join(" · ");
         state.sending = false;
         if (state.path && demoItem()) {
             renderEntry(demoItemKey(), true);
@@ -34308,6 +34389,9 @@ var review_default = `<!doctype html>
     }
 
     function setPinMode(on) {
+        if (!demoItem()) {
+            return;
+        }
         state.demo.pinMode = on;
         state.demo.choice = null;
         state.demo.notice = null;
@@ -34330,8 +34414,11 @@ var review_default = `<!doctype html>
         }
     }
 
-    /** Keys pressed inside the frame count too, unless a field of the screen has them. */
+    /** Keys pressed inside the frame count too, unless a field or a handler of the screen has them. */
     function demoFrameKey(event) {
+        if (event.defaultPrevented) {
+            return;
+        }
         const field = event.key !== "Escape" && event.target.closest("input,textarea,select,[contenteditable]");
         if (!field && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey) {
             demoKey(event);
@@ -34364,21 +34451,27 @@ var review_default = `<!doctype html>
     function noticeIdle(control, anchor) {
         const { path } = state;
         const doc = control.ownerDocument;
+        const view = doc.defaultView;
         let busy = false;
         const work = () => {
             busy = true;
         };
-        const observer = new doc.defaultView.MutationObserver(work);
+        const observer = new view.MutationObserver(work);
         observer.observe(doc.documentElement, {
             attributes: true,
             characterData: true,
             childList: true,
             subtree: true,
         });
+        // A popover and a \`:target\` sheet open without a change in the document.
         doc.addEventListener("scroll", work, true);
+        doc.addEventListener("toggle", work, true);
+        view.addEventListener("hashchange", work);
         setTimeout(() => {
             observer.disconnect();
             doc.removeEventListener("scroll", work, true);
+            doc.removeEventListener("toggle", work, true);
+            view.removeEventListener("hashchange", work);
             // Without a window the page was left meanwhile, which \`demoAway\` answers.
             if (busy || !doc.defaultView || state.path !== path || state.demo.pinMode) {
                 return;
@@ -34411,6 +34504,9 @@ var review_default = `<!doctype html>
 
         // 1. A linked control that is off, or leads to a screen nobody registered yet, says so.
         if (hit.routes.length && hit.off) {
+            if (Demo.leavesScreen(target)) {
+                event.preventDefault();
+            }
             setNotice(t("demoOffPressed", {
                 name: name || hit.routes[0].link.label,
             }), anchor);
@@ -34473,7 +34569,7 @@ var review_default = `<!doctype html>
             link.to,
             link.label,
             elements.length > 0,
-            elements.every(Demo.isOff),
+            elements.every(Demo.leadsOff),
         ];
     }
 
@@ -34581,7 +34677,7 @@ var review_default = `<!doctype html>
         const how = [
             link.label,
             link.control && !link.control.startsWith("css:") && link.control !== link.label ? \`“\${link.control}”\` : "",
-            elements.length && elements.every(Demo.isOff) ? t("demoOff") : "",
+            elements.length && elements.every(Demo.leadsOff) ? t("demoOff") : "",
         ].filter(Boolean).join(" · ");
         // Asked for when pointed at: the screen may have drawn its button anew since this row was built.
         const controls = () => state.demo.routes
@@ -34849,16 +34945,13 @@ const ReviewDemo = (() => {
         return matching((name) => name === bare);
     }
 
-    function pathOf(item) {
-        return new URL(UI.fileUrl(item.src), location.href).pathname;
-    }
-
     /** The other item that shows the file at \`pathname\`; of several, the one as wide as \`item\`. */
     function itemAt(pathname, item, items) {
-        if (item.src && pathname === pathOf(item)) {
+        const path = UI.plainPath(pathname);
+        if (item.src && path === UI.filePath(item)) {
             return null;
         }
-        const found = items.filter((other) => other.src && other.status !== "archived" && pathOf(other) === pathname);
+        const found = items.filter((other) => other.src && other.status !== "archived" && UI.filePath(other) === path);
 
         return found.find((other) => other.width === item.width) || found[0] || null;
     }
@@ -34920,6 +35013,13 @@ const ReviewDemo = (() => {
             && (!outer.matches(CONTROLS) || fold(controlName(outer)) === fold(controlName(inner)));
     }
 
+    /** Whether a press on a linked \`element\` does nothing: it is off, or it only wraps a control that is. */
+    function leadsOff(element) {
+        const inner = [...element.querySelectorAll(CONTROLS)];
+
+        return isOff(element) || (inner.length === 1 && isOff(inner[0]) && standsFor(element, inner[0]));
+    }
+
     /** The routes of the innermost linked control around \`target\`, and whether that control is off. */
     function hit(target, routes) {
         let inner = null;
@@ -34928,7 +35028,7 @@ const ReviewDemo = (() => {
             if (found.length) {
                 return {
                     routes: !inner || standsFor(node, inner) ? found : [],
-                    off: isOff(node),
+                    off: leadsOff(node),
                 };
             }
             if (!inner && node.localName !== "label" && node.matches(CONTROLS)) {
@@ -34960,7 +35060,7 @@ const ReviewDemo = (() => {
         const own = target.ownerDocument.location;
 
         return Boolean(anchor) && anchor.protocol !== "javascript:"
-            && (anchor.origin !== own.origin || anchor.pathname !== own.pathname);
+            && (anchor.origin !== own.origin || UI.plainPath(anchor.pathname) !== UI.plainPath(own.pathname));
     }
 
     // ---- The path walked: \`#demo=<id>\` names the screen, history.state holds the steps that led to it ---------
@@ -35028,7 +35128,7 @@ const ReviewDemo = (() => {
         routesOf,
         itemAt,
         hit,
-        isOff,
+        leadsOff,
         controlAt,
         isButton,
         isBack,
@@ -67399,4 +67499,4 @@ registerMediaCommands(program2);
 registerMemoryCommands(program2);
 await program2.parseAsync(process.argv);
 
-//# debugId=644FBFE14B72EB0E64756E2164756E21
+//# debugId=57BD70A67EB651C664756E2164756E21
