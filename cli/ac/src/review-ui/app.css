@@ -1625,6 +1625,20 @@ textarea:focus-visible {
     opacity: 0.6;
 }
 
+.rv-flow-open {
+    position: absolute;
+    inset: 0;
+    border: 0;
+    border-radius: inherit;
+    background: transparent;
+    cursor: pointer;
+}
+
+.rv-flow-open:focus-visible {
+    outline: 3px solid var(--accent);
+    outline-offset: -3px;
+}
+
 .rv-flow-play {
     position: absolute;
     top: 8px;
@@ -1647,6 +1661,21 @@ textarea:focus-visible {
     flex-direction: column;
     overflow: hidden;
     padding: 16px 32px;
+}
+
+/* Focused by script after a step, so that keys and a screen reader go on from the new screen. */
+.rv-demo-stage:focus {
+    outline: none;
+}
+
+.rv-demo-unsent {
+    display: grid;
+    gap: 8px;
+    margin-bottom: 12px;
+}
+
+.rv-demo-unsent .rv-label {
+    margin: 0;
 }
 
 .rv-demo-stage .rv-toolbar {

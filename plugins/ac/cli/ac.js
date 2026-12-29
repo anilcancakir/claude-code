@@ -18337,7 +18337,8 @@ function parseLink(value, path) {
   const link = record3(value, path);
   return {
     to: parseId(link.to, at(path, "to")),
-    label: string4(link.label, at(path, "label"))
+    label: string4(link.label, at(path, "label")),
+    control: optional3(link.control, at(path, "control"), nonEmpty)
   };
 }
 function parseOption2(value, path) {
@@ -28557,6 +28558,178 @@ textarea:focus-visible {
     opacity: 0.6;
 }
 
+.rv-flow-open {
+    position: absolute;
+    inset: 0;
+    border: 0;
+    border-radius: inherit;
+    background: transparent;
+    cursor: pointer;
+}
+
+.rv-flow-open:focus-visible {
+    outline: 3px solid var(--accent);
+    outline-offset: -3px;
+}
+
+.rv-flow-play {
+    position: absolute;
+    top: 8px;
+    right: 8px;
+    min-width: 44px;
+    padding: 8px;
+    text-align: center;
+}
+
+/* Demo: one device screen on the stage, whole, with its tools above and a line of help below */
+
+.rv-demo-start {
+    display: block;
+    margin: 16px 0;
+    text-align: center;
+}
+
+.rv-demo-stage {
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    padding: 16px 32px;
+}
+
+/* Focused by script after a step, so that keys and a screen reader go on from the new screen. */
+.rv-demo-stage:focus {
+    outline: none;
+}
+
+.rv-demo-unsent {
+    display: grid;
+    gap: 8px;
+    margin-bottom: 12px;
+}
+
+.rv-demo-unsent .rv-label {
+    margin: 0;
+}
+
+.rv-demo-stage .rv-toolbar {
+    flex: none;
+    justify-content: center;
+}
+
+.rv-demo-screen {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+}
+
+.rv-live--screen {
+    box-shadow: 0 12px 40px rgba(0, 0, 0, 0.35);
+}
+
+.rv-live--screen iframe {
+    transition: opacity 120ms ease-out;
+}
+
+.rv-live--screen.is-loading iframe {
+    opacity: 0;
+}
+
+.rv-outline {
+    position: absolute;
+    border-radius: var(--radius-m);
+    box-shadow: 0 0 0 3px var(--accent), 0 0 0 5px var(--surface);
+    background: color-mix(in srgb, var(--accent) 18%, transparent);
+}
+
+/* As long as OUTLINE_MS in common.js. */
+.rv-outline.is-flash {
+    animation: rv-flash 900ms ease-out both;
+}
+
+@keyframes rv-flash {
+    60% {
+        opacity: 1;
+    }
+
+    100% {
+        opacity: 0;
+    }
+}
+
+.rv-demo-notice {
+    position: relative;
+    flex: none;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    min-height: 44px;
+    margin-top: 8px;
+    color: var(--text-dim);
+    font-size: 14px;
+    text-align: center;
+}
+
+.rv-demo-choice {
+    position: absolute;
+    bottom: 0;
+    left: 50%;
+    transform: translateX(-50%);
+    width: min(420px, 100%);
+    padding: 16px;
+    border: 1px solid var(--accent);
+    border-radius: var(--radius-l);
+    background: var(--raised);
+    color: var(--text);
+    text-align: left;
+    box-shadow: 0 12px 40px rgba(0, 0, 0, 0.5);
+}
+
+.rv-demo-choice .rv-links {
+    margin-top: 12px;
+}
+
+.rv-links--stacked button,
+.rv-links--stacked .rv-link-missing {
+    flex-direction: column;
+    gap: 2px;
+}
+
+.rv-links .is-on {
+    border-color: var(--accent);
+}
+
+.rv-links .is-loose {
+    border-style: dashed;
+}
+
+.rv-demo-path {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px;
+}
+
+.rv-demo-path button {
+    padding: 4px 8px;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-s);
+    background: transparent;
+    color: var(--text-muted);
+    font-size: 13px;
+    cursor: pointer;
+}
+
+.rv-demo-path button:not(:last-child)::after {
+    content: " ›";
+}
+
+.rv-demo-path button:disabled {
+    border-color: var(--accent);
+    color: var(--text);
+    cursor: default;
+}
+
 .rv-flow-thumb {
     flex: none;
     display: flex;
@@ -28642,6 +28815,10 @@ textarea:focus-visible {
 
     .rv-stage {
         padding: 16px;
+    }
+
+    .rv-demo-stage {
+        height: 100dvh;
     }
 
     .rv-panel {
@@ -28829,6 +29006,36 @@ const ReviewUI = (() => {
             "showingVersion": "Showing an earlier version: {label}",
             "backToCurrent": "Back to current",
             "openLarge": "Open {name} large",
+            "demo": "Demo",
+            "demoStart": "Start the demo here",
+            "demoOf": "Start the demo at {name}",
+            "demoStep": "Step {n}",
+            "demoBackToFlow": "Back to the flow",
+            "demoBack": "Back",
+            "demoRestart": "Restart",
+            "demoWalk": "Walk",
+            "demoPin": "Pin",
+            "demoWalkHint": "Press the buttons of the screen. ← back, R restart, C pin.",
+            "demoPinHint": "Click what should change. Esc returns to walking.",
+            "demoPath": "The way here",
+            "demoOut": "From here",
+            "demoIn": "To here",
+            "demoSeen": "{seen} of {total} screens seen",
+            "demoLoose": "Without a button on the screen",
+            "demoOff": "off until the screen is filled in",
+            "demoOffPressed": "“{name}” is off until the screen is filled in.",
+            "demoCase": "“{name}”: which case?",
+            "demoUnlinked": "“{name}” leads nowhere in the flow.",
+            "demoUnlinkedBare": "This button leads nowhere in the flow.",
+            "demoNotInHub": "This leads to “{to}”, which is not in the hub yet.",
+            "demoStrayed": "The screen opened a page that is not in the hub.",
+            "demoUnsent": "Not sent yet",
+            "demoSendAll": "Ask for these changes ({n})",
+            "demoPinIt": "Pin it",
+            "demoMissed": "The framed buttons lead on.",
+            "demoNoRoutes": "No button here leads on; use the list on the right.",
+            "demoUnknown": "This screen is not in the hub.",
+            "demoArrived": "you came from here",
         },
         tr: {
             "page.hub": "{title} · inceleme merkezi",
@@ -28948,6 +29155,36 @@ const ReviewUI = (() => {
             "showingVersion": "Önceki bir sürüm gösteriliyor: {label}",
             "backToCurrent": "Güncel sürüme dön",
             "openLarge": "{name} öğesini büyük aç",
+            "demo": "Demo",
+            "demoStart": "Demoyu buradan başlat",
+            "demoOf": "Demoyu {name} ekranından başlat",
+            "demoStep": "Adım {n}",
+            "demoBackToFlow": "Akışa dön",
+            "demoBack": "Geri",
+            "demoRestart": "Baştan",
+            "demoWalk": "Gez",
+            "demoPin": "İşaretle",
+            "demoWalkHint": "Ekrandaki düğmelere bas. ← geri, R baştan, C işaretle.",
+            "demoPinHint": "Değişmesi gereken yere tıkla. Esc ile gezmeye dönersin.",
+            "demoPath": "Geldiğin yol",
+            "demoOut": "Buradan nereye",
+            "demoIn": "Buraya nereden",
+            "demoSeen": "{total} ekranın {seen} tanesi görüldü",
+            "demoLoose": "Ekranda düğmesi olmayanlar",
+            "demoOff": "ekran doldurulunca açılır",
+            "demoOffPressed": "“{name}” ekran doldurulunca açılır.",
+            "demoCase": "“{name}”: hangi durum?",
+            "demoUnlinked": "“{name}” akışta bir yere gitmiyor.",
+            "demoUnlinkedBare": "Bu düğme akışta bir yere gitmiyor.",
+            "demoNotInHub": "Bu düğme “{to}” ekranına gidiyor, o ekran henüz merkezde yok.",
+            "demoStrayed": "Ekran, merkezde olmayan bir sayfa açtı.",
+            "demoUnsent": "Henüz gönderilmedi",
+            "demoSendAll": "Hepsi için revize iste ({n})",
+            "demoPinIt": "İşaretle",
+            "demoMissed": "Çerçeveli düğmeler ilerletir.",
+            "demoNoRoutes": "Bu ekranda ilerleten düğme yok; sağdaki listeden geç.",
+            "demoUnknown": "Bu ekran merkezde yok.",
+            "demoArrived": "buradan geldin",
         },
     };
     const VERDICTS = [
@@ -28960,6 +29197,8 @@ const ReviewUI = (() => {
     const QUOTE_CONTEXT = 32;
     const VIDEO_PIN_WINDOW = 0.75;
     const DEFAULT_FRAME_WIDTH = 390;
+    // As long as the \`rv-flash\` animation in app.css.
+    const OUTLINE_MS = 900;
     // A frame whose document cannot be measured gets a screen-like height: a phone below this width, else 16:10.
     const PORTRAIT_BELOW = 600;
     const PHONE_RATIO = 844 / 390;
@@ -29657,6 +29896,18 @@ const ReviewUI = (() => {
         }
     }
 
+    function queryAll(doc, selector) {
+        try {
+            return [...doc.querySelectorAll(selector)];
+        } catch (error) {
+            // As in queryAnchor: a selector written by hand can be malformed, and then matches nothing.
+            if (error instanceof DOMException && error.name === "SyntaxError") {
+                return [];
+            }
+            throw error;
+        }
+    }
+
     function toggleButton(label, on, onclick) {
         return h("button", {
             "type": "button",
@@ -29715,6 +29966,9 @@ const ReviewUI = (() => {
      * Live HTML surface: the iframe is sized to its document, measured at the height of a screen, so it scrolls
      * only when the document has no height of its own. It is scaled down when the column is narrower, and in pin
      * mode a capture-phase click listener turns clicks into \`element\` pins.
+     *
+     * With \`ctx.screen\`, an element, the frame is one screen of a device instead: it keeps the screen's height,
+     * scrolls inside, and is scaled to fit that element whole. Clicks outside pin mode go to \`ctx.onClick\`.
      */
     function liveSurface(ctx, item, host) {
         const width = item.width || DEFAULT_FRAME_WIDTH;
@@ -29730,9 +29984,12 @@ const ReviewUI = (() => {
         const layer = h("div", {
             class: "rv-layer",
         });
+        const outlines = h("div", {
+            class: "rv-layer",
+        });
         const box = h("div", {
-            class: "rv-live",
-        }, inner, layer);
+            class: ctx.screen ? "rv-live rv-live--screen is-loading" : "rv-live",
+        }, inner, outlines, layer);
         const hint = h("p", {
             class: "rv-hint",
         });
@@ -29740,6 +29997,9 @@ const ReviewUI = (() => {
         let scale = 1;
         let docObserver = null;
         let lateTimer = null;
+        let outlined = [];
+        let outlineTimer = null;
+        let liveTimer = null;
         // Opened from file:// the frame is another origin and contentDocument is null: the frame then keeps a
         // screen-like height, scrolls itself, and element pins fall back to their stored x, y.
         let opaque = false;
@@ -29757,7 +30017,8 @@ const ReviewUI = (() => {
         }
 
         function fit() {
-            scale = Math.min(1, (host.clientWidth || width) / width);
+            const room = ctx.screen && height ? ctx.screen.clientHeight / height : 1;
+            scale = Math.min(1, (host.clientWidth || width) / width, room);
             iframe.style.width = \`\${width}px\`;
             iframe.style.height = \`\${height}px\`;
             inner.style.transform = scale < 1 ? \`scale(\${scale})\` : "";
@@ -29795,30 +30056,115 @@ const ReviewUI = (() => {
             if (!current || !current.documentElement) {
                 return;
             }
-            const size = documentSize(current.documentElement);
+            const size = ctx.screen ? {
+                height: screenHeight,
+                scrolls: true,
+            } : documentSize(current.documentElement);
             height = size.height;
             iframe.setAttribute("scrolling", size.scrolls ? "auto" : "no");
             fit();
         }
 
-        function onFrameClick(event) {
-            if (!ctx.state.pinMode) {
-                return;
-            }
-            event.preventDefault();
-            event.stopPropagation();
+        function clickAnchor(event, target) {
             const current = doc();
-            const target = event.target.nodeType === Node.ELEMENT_NODE ? event.target : event.target.parentElement;
             const rect = target.getBoundingClientRect();
             const root = current.documentElement;
-            ctx.addPin({
+
+            return {
                 kind: "element",
                 selector: cssPath(target, current),
                 x: round4(event.pageX / root.scrollWidth),
                 y: round4(event.pageY / root.scrollHeight),
                 fx: round4(rect.width ? (event.clientX - rect.left) / rect.width : 0.5),
                 fy: round4(rect.height ? (event.clientY - rect.top) / rect.height : 0.5),
+            };
+        }
+
+        function onFrameClick(event) {
+            const target = event.target.nodeType === Node.ELEMENT_NODE ? event.target : event.target.parentElement;
+            if (!ctx.state.pinMode) {
+                if (ctx.onClick) {
+                    ctx.onClick(event, target, clickAnchor(event, target));
+                }
+                return;
+            }
+            event.preventDefault();
+            event.stopPropagation();
+            ctx.addPin(clickAnchor(event, target));
+        }
+
+        /** A disabled control sends no click, so its press is read from the pointer; then the click is skipped. */
+        function onScreenPress(event) {
+            const off = Boolean(event.target.closest && event.target.closest(":disabled"));
+            if (off === (event.type === "pointerup")) {
+                onFrameClick(event);
+            }
+        }
+
+        /** Scrolls \`element\` to the middle of the frame and leaves the page around the frame where it is. */
+        function reveal(element) {
+            const around = [];
+            for (let node = iframe.parentElement; node; node = node.parentElement) {
+                around.push([
+                    node,
+                    node.scrollTop,
+                ]);
+            }
+            element.scrollIntoView({
+                block: "center",
+                behavior: "instant",
             });
+            around.forEach(([node, top]) => {
+                node.scrollTop = top;
+            });
+        }
+
+        function inFrame(element) {
+            const rect = element.getBoundingClientRect();
+
+            return rect.bottom > 0 && rect.top < height && rect.right > 0 && rect.left < width;
+        }
+
+        function placeOutlines() {
+            [...outlines.children].forEach((frame, index) => {
+                const rect = outlined[index].getBoundingClientRect();
+                frame.style.left = \`\${rect.left * scale}px\`;
+                frame.style.top = \`\${rect.top * scale}px\`;
+                frame.style.width = \`\${rect.width * scale}px\`;
+                frame.style.height = \`\${rect.height * scale}px\`;
+            });
+        }
+
+        /** Frames \`elements\` until the next call; with \`flash\` the frames fade by themselves. */
+        function outline(elements, flash) {
+            clearTimeout(outlineTimer);
+            if (elements.length && !elements.some(inFrame)) {
+                reveal(elements[0]);
+            }
+            outlined = elements;
+            outlines.replaceChildren(...elements.map(() => h("span", {
+                class: flash ? "rv-outline is-flash" : "rv-outline",
+            })));
+            placeOutlines();
+            if (flash) {
+                outlineTimer = setTimeout(() => outline([]), OUTLINE_MS);
+            }
+        }
+
+        /**
+         * Whether the frame has gone to another page by itself (a script, a timer). It is hidden then, before a
+         * pin could land on the wrong item, and \`ctx.onAway\` hears where it went, null for another origin.
+         */
+        function strayed(current) {
+            const own = new URL(fileUrl(item.src), location.href).pathname;
+            if (!ctx.onAway || (current && current.location.pathname === own)) {
+                return false;
+            }
+            box.classList.add("is-loading");
+            clearInterval(liveTimer);
+            ctx.onAway(current && current.location.pathname);
+
+            return true;
         }
 
         function applyPinMode() {
@@ -29831,6 +30177,9 @@ const ReviewUI = (() => {
 
         iframe.addEventListener("load", () => {
             const current = doc();
+            if (strayed(current)) {
+                return;
+            }
             if (!current) {
                 showOpaque();
                 return;
@@ -29844,16 +30193,38 @@ const ReviewUI = (() => {
             // The observer has to come from the frame's own realm to watch its elements.
             docObserver = new iframe.contentWindow.ResizeObserver(() => measure());
             docObserver.observe(current.documentElement);
-            current.addEventListener("scroll", draw);
-            if (ctx.editable) {
+            // Captured, because the scroll of a box inside the page does not bubble.
+            current.addEventListener("scroll", () => {
+                placeOutlines();
+                draw();
+            }, true);
+            if (ctx.screen) {
+                current.addEventListener("click", onScreenPress, true);
+                current.addEventListener("pointerup", onScreenPress, true);
+                // Sending a form would load its answer in place of the screen.
+                current.addEventListener("submit", (event) => event.preventDefault(), true);
+            } else if (ctx.editable) {
                 current.addEventListener("click", onFrameClick, true);
+            }
+            if (ctx.onKey) {
+                current.addEventListener("keydown", ctx.onKey);
             }
             applyPinMode();
             measure();
+            box.classList.remove("is-loading");
             clearTimeout(lateTimer);
             lateTimer = setTimeout(measure, 1000);
+            if (ctx.onLive) {
+                // Again every second: a screen draws and swaps its buttons while it is used.
+                clearInterval(liveTimer);
+                liveTimer = setInterval(() => ctx.onLive(current), 1000);
+                ctx.onLive(current);
+            }
         });
         hostObserver.observe(host);
+        if (ctx.screen) {
+            hostObserver.observe(ctx.screen);
+        }
 
         function draw() {
             const current = doc();
@@ -29875,7 +30246,7 @@ const ReviewUI = (() => {
             }));
         }
 
-        const toolbar = ctx.editable ? h("div", {
+        const toolbar = ctx.editable && !ctx.screen ? h("div", {
             class: "rv-toolbar",
         }, toggleButton(t("pinMode"), ctx.state.pinMode, (event) => {
             ctx.state.pinMode = !ctx.state.pinMode;
@@ -29889,16 +30260,30 @@ const ReviewUI = (() => {
             nodes: [
                 toolbar,
                 box,
-                ctx.editable ? hint : null,
+                ctx.editable && !ctx.screen ? hint : null,
             ],
             draw,
-            focus() {},
+            outline,
+            applyPinMode,
+            /** Loads the item's own page again, without an entry in the tab's history. */
+            restore() {
+                iframe.contentWindow.location.replace(new URL(fileUrl(item.src), location.href).href);
+            },
+            focus(pin) {
+                const current = doc();
+                const element = current && ctx.screen ? queryAnchor(current, pin.anchor.selector) : null;
+                if (element) {
+                    reveal(element);
+                }
+            },
             destroy() {
                 hostObserver.disconnect();
                 if (docObserver) {
                     docObserver.disconnect();
                 }
                 clearTimeout(lateTimer);
+                clearTimeout(outlineTimer);
+                clearInterval(liveTimer);
             },
         };
     }
@@ -30265,17 +30650,28 @@ const ReviewUI = (() => {
      * Options: \`editable\` turns clicks into pins through \`onAddPin(anchor)\`; \`onMissing(indexes)\` hears which
      * of the current pins a markdown text no longer contains. The returned controller redraws with
      * \`setPins(pins, ghosts)\`, where ghosts are earlier pins drawn muted and never edited.
+     *
+     * A demo passes \`screen\`, the element a live html frame has to fit into as one device screen, and starts
+     * outside pin mode. It hears \`onLive(doc)\` when the page is up and every second after, \`onClick(event, target,
+     * anchor)\` for a click that does not pin, \`onKey(event)\` for keys pressed inside the frame, which never reach
+     * the page around it, and \`onAway(pathname)\` when the frame left the item's page by itself; \`restore()\`
+     * brings the page back.
      */
     function createViewer(host, item, options) {
         const state = {
             mode: "live",
-            pinMode: true,
+            pinMode: !options.screen || Boolean(options.pinMode),
         };
         let pins = [];
         let ghosts = [];
         let surface = null;
         const ctx = {
             editable: Boolean(options.editable),
+            screen: options.screen || null,
+            onLive: options.onLive,
+            onClick: options.onClick,
+            onKey: options.onKey,
+            onAway: options.onAway,
             state,
             addPin: (anchor) => options.onAddPin(anchor),
             reportMissing: (indexes) => options.onMissing && options.onMissing(indexes),
@@ -30307,7 +30703,7 @@ const ReviewUI = (() => {
             const stage = h("div", {
                 class: "rv-viewer-stage",
             });
-            const modes = item.kind === "html" && item.still ? h("div", {
+            const modes = item.kind === "html" && item.still && !ctx.screen ? h("div", {
                 class: "rv-toolbar",
             }, [
                 toggleButton(t("live"), state.mode === "live", () => switchMode("live")),
@@ -30361,10 +30757,25 @@ const ReviewUI = (() => {
                     return;
                 }
                 const wantsStill = pin.anchor.kind === "point";
-                if (item.kind === "html" && item.still && wantsStill !== (state.mode === "still")) {
+                if (item.kind === "html" && item.still && !ctx.screen && wantsStill !== (state.mode === "still")) {
                     switchMode(wantsStill ? "still" : "live");
                 }
                 surface.focus(pin, index + 1);
+            },
+            /** Turns clicks in a live frame into pins or back; the other kinds pin as they always do. */
+            setPinMode(on) {
+                state.pinMode = on;
+                if (surface.applyPinMode) {
+                    surface.applyPinMode();
+                }
+            },
+            outline(elements, flash) {
+                if (surface.outline) {
+                    surface.outline(elements, Boolean(flash));
+                }
+            },
+            restore() {
+                surface.restore();
             },
             destroy() {
                 surface.destroy();
@@ -30381,6 +30792,7 @@ const ReviewUI = (() => {
         h,
         staticData: STATIC,
         fileUrl,
+        queryAll,
         readText,
         postJson,
         watchHub,
@@ -30866,6 +31278,23 @@ function upsertItem(store, input) {
     return {
       result: item,
       event: { type: "upsert", target: "item", id: item.id, round: hub.round }
+    };
+  });
+}
+function upsertLink(store, id, link) {
+  return store.transact((hub) => {
+    const item = findItem(hub, id);
+    const index = item.links.findIndex((existing) => existing.to === link.to && existing.label === link.label);
+    const added = index === -1;
+    if (added) {
+      item.links.push(link);
+    } else {
+      item.links[index] = link;
+    }
+    item.updated = store.timestamp();
+    return {
+      result: { added },
+      event: { type: "upsert", target: "item", id, round: hub.round }
     };
   });
 }
@@ -32101,6 +32530,18 @@ var hub_default = `<!doctype html>
         }
     }
 
+    /** Starts a demo of the flow at \`item\`, on the review page. */
+    function demoLink(item, label) {
+        return h("a", {
+            "class": "rv-button rv-flow-play",
+            "href": \`review#demo=\${encodeURIComponent(item.id)}\`,
+            "title": t("demoStart"),
+            "aria-label": t("demoOf", {
+                name: item.name,
+            }),
+        }, label);
+    }
+
     /** A node's thumbnail is mounted only once it nears the viewport, so a hundred nodes stay cheap. */
     function flowNode(item) {
         const sig = itemSig(item);
@@ -32112,16 +32553,12 @@ var hub_default = `<!doctype html>
         const thumb = h("div", {
             class: "rv-flow-thumb",
         });
+        // The button lies over the node, beside the demo link: a control inside a button is hidden from a
+        // screen reader.
         const node = h("div", {
-            "class": \`rv-flow-node rv-flow-node--\${item.status}\${portrait(item) ? " is-portrait" : ""}\`,
-            "role": "button",
-            "tabindex": "0",
-            "aria-label": item.name,
-            ...activator(() => openItem(item.id)),
-            "onpointerenter": () => highlight(item.id, true),
-            "onpointerleave": () => highlight(item.id, false),
-            "onfocus": () => highlight(item.id, true),
-            "onblur": () => highlight(item.id, false),
+            class: \`rv-flow-node rv-flow-node--\${item.status}\${portrait(item) ? " is-portrait" : ""}\`,
+            onpointerenter: () => highlight(item.id, true),
+            onpointerleave: () => highlight(item.id, false),
         }, thumb, h("div", {
             class: "rv-flow-body",
         }, group ? h("span", {
@@ -32130,7 +32567,18 @@ var hub_default = `<!doctype html>
         }) : null, h("b", {
             title: item.name,
             text: item.name,
-        }), UI.statusChip(item.status)));
+        }), UI.statusChip(item.status)), h("button", {
+            "type": "button",
+            "class": "rv-flow-open",
+            "title": item.name,
+            "aria-label": item.name,
+            "onclick": () => openItem(item.id),
+            "onfocus": () => highlight(item.id, true),
+            "onblur": () => highlight(item.id, false),
+        }));
+        if (!UI.staticData) {
+            node.append(demoLink(item, "▶"));
+        }
         pendingThumbs.set(thumb, item);
         thumbLoader.observe(thumb);
         if (cached) {
@@ -32436,6 +32884,10 @@ var hub_default = `<!doctype html>
             ]));
 
         return [
+            UI.staticData || !(item.links.length || incoming.length) ? null : h("a", {
+                class: "rv-button rv-button--primary rv-demo-start",
+                href: \`review#demo=\${encodeURIComponent(item.id)}\`,
+            }, \`▶ \${t("demoStart")}\`),
             box(t("brief"), item.brief),
             box(t("itemSummary"), item.summary),
             UI.specBox(item),
@@ -32736,11 +33188,15 @@ var review_default = `<!doctype html>
 <main id="main"></main>
 <script src="data.js"></script>
 <script src="ui/common.js"></script>
+<script src="ui/demo.js"></script>
 <script>
 (() => {
     const UI = ReviewUI;
+    const Demo = ReviewDemo;
     const { t, h } = UI;
     const DRAFT_DELAY = 600;
+    // How long a pressed button has to change something on its screen before the demo says it leads nowhere.
+    const IDLE_MS = 250;
     const END = "end";
     const main = document.getElementById("main");
     const state = {
@@ -32757,6 +33213,17 @@ var review_default = `<!doctype html>
         sending: false,
         sent: null,
         version: null,
+        // When each item was last changed by anything but the reviewer's own answer.
+        drawn: new Map(),
+        // While the page walks a flow (\`#demo=<id>\`): the steps walked, and what the screen shown offers.
+        path: Demo.readPath(),
+        demo: {
+            pinMode: false,
+            routes: [],
+            choice: null,
+            notice: null,
+            restored: false,
+        },
     };
     let viewer = null;
     let viewerSig = "";
@@ -32887,6 +33354,9 @@ var review_default = `<!doctype html>
         clearTimeout(state.timers.get(key));
         state.timers.set(key, setTimeout(() => flushDraft(key, false), DRAFT_DELAY));
         setSave(t("saving"));
+        if (state.path) {
+            renderFoot(key, entityOf(key), true);
+        }
     }
 
     function flushAll() {
@@ -32935,7 +33405,19 @@ var review_default = `<!doctype html>
     }
 
     document.addEventListener("keydown", (event) => {
-        if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || textFieldFocused() || !state.hub) {
+        if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || !state.hub) {
+            return;
+        }
+        if (textFieldFocused()) {
+            // A new pin puts the caret in its text; Escape still ends pin mode from there.
+            if (state.path && event.key === "Escape") {
+                document.activeElement.blur();
+                setPinMode(false);
+            }
+            return;
+        }
+        if (state.path) {
+            demoKey(event);
             return;
         }
         const index = currentIndex(entries());
@@ -32948,14 +33430,14 @@ var review_default = `<!doctype html>
 
     // ---- Answers ---------------------------------------------------------------------------------------
 
-    async function answer(verdict) {
-        const key = state.cursor;
+    /** A revision needs words: a note, or the text of a pin. */
+    function saysWhat(draft) {
+        return Boolean(draft.note.trim()) || draft.pins.some((pin) => pin.text.trim());
+    }
+
+    /** Sends the draft of \`key\` as \`verdict\`. On a failure the draft stays, \`state.message\` says why. */
+    async function sendAnswer(key, verdict) {
         const draft = draftOf(key);
-        if (verdict === "revise" && !draft.note.trim() && !draft.pins.some((pin) => pin.text.trim())) {
-            state.message = t("reviseNeedsNote");
-            renderEntry(key, true);
-            return;
-        }
         clearTimeout(state.timers.get(key));
         state.timers.delete(key);
         const sent = {
@@ -32972,14 +33454,34 @@ var review_default = `<!doctype html>
         } catch (error) {
             state.message = error.message;
             flushDraft(key, false);
-            renderEntry(key, true);
-            return;
+            return false;
         }
         state.answers.set(key, sent);
         state.drafts.delete(key);
         state.dirty.delete(key);
         markSaved();
-        go(currentIndex(entries()) + 1);
+
+        return true;
+    }
+
+    async function answer(verdict) {
+        const key = state.path ? demoItemKey() : state.cursor;
+        if (verdict === "revise" && !saysWhat(draftOf(key))) {
+            state.message = t("reviseNeedsNote");
+            renderEntry(key, true);
+            return;
+        }
+        if (!await sendAnswer(key, verdict)) {
+            renderEntry(key, true);
+            return;
+        }
+        if (state.path) {
+            // A demo stays on the screen it judged; the next one is reached by walking.
+            state.message = "";
+            render();
+        } else {
+            go(currentIndex(entries()) + 1);
+        }
         refresh();
     }
 
@@ -33009,7 +33511,13 @@ var review_default = `<!doctype html>
             n: hub.round,
         });
         document.getElementById("title").textContent = hub.title;
-        document.getElementById("hub-link").textContent = t("openHub");
+        const link = document.getElementById("hub-link");
+        link.textContent = state.path ? t("demoBackToFlow") : t("openHub");
+        link.setAttribute("href", state.path ? "./#flow" : "./");
+        if (state.path) {
+            renderDemoHeader();
+            return;
+        }
         document.getElementById("count").textContent = t("answeredCount", {
             done,
             total: list.length,
@@ -33187,7 +33695,9 @@ var review_default = `<!doctype html>
                 class: "rv-options rv-options--cards",
             }),
             info: h("div"),
+            flow: h("div"),
             edit: h("div"),
+            incoming: h("div"),
             history: h("div"),
             foot: h("div", {
                 class: "rv-panel-foot",
@@ -33197,8 +33707,10 @@ var review_default = `<!doctype html>
             class: "rv-panel",
         }, h("div", {
             class: "rv-panel-body",
-        }, regions.info, regions.edit, regions.history), regions.foot));
-        if (parseKey(key).target === "item") {
+        }, regions.info, regions.flow, regions.edit, regions.incoming, regions.history), regions.foot));
+        if (state.path) {
+            buildDemoStage();
+        } else if (parseKey(key).target === "item") {
             regions.stage.append(regions.versionBar, regions.viewerHost);
         } else {
             regions.viewerHost.className = "rv-decision-artifact";
@@ -33226,6 +33738,17 @@ var review_default = `<!doctype html>
         renderEntry(key, false);
     }
 
+    /** When the item last changed, the reviewer's own answer left out, so answering never reloads the frame. */
+    function drawnAt(item) {
+        const last = item.notes[item.notes.length - 1];
+        const answered = Boolean(last) && last.by === "user" && last.at === item.updated;
+        if (!answered || !state.drawn.has(item.id)) {
+            state.drawn.set(item.id, item.updated);
+        }
+
+        return state.drawn.get(item.id);
+    }
+
     function mountViewer(key, item) {
         const version = state.version;
         const shown = version === null ? item : UI.versionEntity(item, version);
@@ -33239,7 +33762,7 @@ var review_default = `<!doctype html>
             shown.src,
             shown.still,
             shown.width,
-            item.updated,
+            drawnAt(item),
         ].join("|");
         if (viewer && viewerSig === sig) {
             viewerPins(key, item);
@@ -33259,6 +33782,7 @@ var review_default = `<!doctype html>
                     node.hidden = !state.missing.has(Number(node.dataset.missing));
                 });
             },
+            ...(state.path ? demoViewer(item) : {}),
         } : {
             editable: false,
         });
@@ -33419,7 +33943,11 @@ var review_default = `<!doctype html>
             isItem ? box(t("brief"), entity.brief) : null,
             isItem ? box(t("itemSummary"), entity.summary) : null,
             isItem ? UI.specBox(entity) : null,
-            isItem ? UI.versionsList(entity, state.version, (index) => pickVersion(key, index)) : null,
+            isItem && !state.path ? UI.versionsList(entity, state.version, (index) => pickVersion(key, index)) : null,
+            isItem && !state.path && entity.links.length ? h("a", {
+                class: "rv-button rv-demo-start",
+                href: \`#demo=\${encodeURIComponent(entity.id)}\`,
+            }, \`▶ \${t("demoStart")}\`) : null,
         ].filter(Boolean));
     }
 
@@ -33568,6 +34096,21 @@ var review_default = `<!doctype html>
         if (choose) {
             choose.disabled = draftOf(key).option === null;
         }
+        if (state.path) {
+            regions.foot.replaceChildren(...[
+                demoUnsent(key),
+                h("div", {
+                    class: "rv-actions",
+                }, [
+                    button(t("revise"), "revise"),
+                    [
+                        "approved",
+                        "archived",
+                    ].includes(entity.status) ? null : button(t("approve"), "approved", "rv-button--primary"),
+                ]),
+            ].filter(Boolean));
+            return;
+        }
         regions.foot.replaceChildren(
             h("div", {
                 class: "rv-actions",
@@ -33611,6 +34154,10 @@ var review_default = `<!doctype html>
             renderDecisionStage(key, entity);
         }
         renderInfo(key, entity, isItem);
+        if (state.path) {
+            renderDemoTools();
+            renderDemoFlow(entity);
+        }
         const typing = regions.edit.contains(document.activeElement) && textFieldFocused();
         if (force || !typing) {
             renderEdit(key, entity, isItem);
@@ -33622,11 +34169,529 @@ var review_default = `<!doctype html>
         renderFoot(key, entity, isItem);
     }
 
+    // ---- Demo: walk the flow by pressing the buttons of the screen -----------------------------------------
+
+    function demoItem() {
+        const { id } = state.path[state.path.length - 1];
+
+        return state.hub.items.find((item) => item.id === id) || null;
+    }
+
+    function demoItemKey() {
+        return keyOf("item", state.path[state.path.length - 1].id);
+    }
+
+    function readDemo() {
+        state.path = Demo.readPath();
+        state.message = "";
+        state.demo.routes = [];
+        state.demo.choice = null;
+        state.demo.notice = null;
+        state.demo.restored = false;
+        // The layout of a demo and of the queue differ, also for the same item.
+        delete main.dataset.key;
+        render();
+        if (state.path && regions) {
+            // The control pressed is gone with its screen; on a narrow page the new screen may be out of view.
+            regions.stage.focus({
+                preventScroll: true,
+            });
+            regions.stage.scrollIntoView({
+                block: "start",
+            });
+        }
+    }
+
+    function walk(path) {
+        Demo.writePath(path);
+        readDemo();
+    }
+
+    function step(id, via) {
+        walk([
+            ...state.path,
+            {
+                id,
+                via,
+            },
+        ]);
+    }
+
+    /** Back to the step at \`index\` of the path; nothing happens where there is none, or on the last one. */
+    function backTo(index) {
+        if (index >= 0 && index < state.path.length - 1) {
+            walk(state.path.slice(0, index + 1));
+        }
+    }
+
+    function back() {
+        backTo(state.path.length - 2);
+    }
+
+    function restart() {
+        backTo(0);
+    }
+
+    function renderDemoHeader() {
+        const item = demoItem();
+        if (item) {
+            Demo.markSeen(item.id);
+            const seen = Demo.readSeen();
+            const start = entityOf(keyOf("item", state.path[0].id)) || item;
+            const flow = [...Demo.reachable(start.id, state.hub.items)];
+            document.title = \`\${item.name} · \${document.title}\`;
+            document.getElementById("count").textContent = [
+                t("demoStep", {
+                    n: state.path.length,
+                }),
+                t("demoSeen", {
+                    seen: flow.filter((other) => seen.has(other)).length,
+                    total: flow.length,
+                }),
+            ].join(" · ");
+        }
+        document.getElementById("round").textContent = t("demo");
+        document.getElementById("progress").replaceChildren();
+    }
+
+    /** The screens with pins or a note that were never sent, so stepping on does not strand them. */
+    function unsentKeys() {
+        return [...state.drafts].filter(([key, draft]) => parseKey(key).target === "item" && entityOf(key)
+            && (draft.note.trim() || draft.pins.length)).map(([key]) => key);
+    }
+
+    async function sendUnsent() {
+        state.sending = true;
+        state.message = "";
+        renderEntry(demoItemKey(), true);
+        for (const key of unsentKeys().filter((candidate) => saysWhat(draftOf(candidate)))) {
+            if (!await sendAnswer(key, "revise")) {
+                break;
+            }
+        }
+        state.sending = false;
+        if (state.path && demoItem()) {
+            renderEntry(demoItemKey(), true);
+        } else {
+            render();
+        }
+        refresh();
+    }
+
+    /** What waits on other screens, each a way back to it, and one button that sends all of it. */
+    function demoUnsent(key) {
+        const keys = unsentKeys();
+        const others = keys.filter((other) => other !== key);
+        if (!others.length) {
+            return null;
+        }
+        const ready = keys.filter((other) => saysWhat(draftOf(other))).length;
+
+        return h("div", {
+            class: "rv-demo-unsent",
+        }, h("div", {
+            class: "rv-label",
+            text: t("demoUnsent"),
+        }), h("div", {
+            class: "rv-demo-path",
+        }, others.map((other) => h("button", {
+            type: "button",
+            onclick: () => step(parseKey(other).id, null),
+        }, entityOf(other).name))), ready ? h("button", {
+            type: "button",
+            class: "rv-button",
+            disabled: state.sending,
+            onclick: sendUnsent,
+        }, state.sending ? t("sending") : t("demoSendAll", {
+            n: ready,
+        })) : null);
+    }
+
+    function setPinMode(on) {
+        state.demo.pinMode = on;
+        state.demo.choice = null;
+        state.demo.notice = null;
+        if (viewer) {
+            viewer.setPinMode(on);
+        }
+        renderDemoTools();
+    }
+
+    function demoKey(event) {
+        const act = {
+            ArrowLeft: back,
+            r: restart,
+            c: () => setPinMode(!state.demo.pinMode),
+            Escape: () => setPinMode(false),
+        }[event.key];
+        if (act) {
+            event.preventDefault();
+            act();
+        }
+    }
+
+    /** Keys pressed inside the frame count too, unless a field of the screen has them. */
+    function demoFrameKey(event) {
+        const field = event.key !== "Escape" && event.target.closest("input,textarea,select,[contenteditable]");
+        if (!field && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey) {
+            demoKey(event);
+        }
+    }
+
+    function follow(routes, name) {
+        const [first] = routes;
+        if (routes.every((route) => route.link.to === first.link.to)) {
+            step(first.link.to, name || first.link.label);
+            return;
+        }
+        state.demo.choice = {
+            name: name || first.link.label,
+            routes,
+        };
+        state.demo.notice = null;
+        renderDemoTools();
+    }
+
+    function setNotice(text, anchor) {
+        state.demo.notice = text ? {
+            text,
+            anchor,
+        } : null;
+        renderDemoTools();
+    }
+
+    /** Says that \`control\` leads nowhere, unless its press changed or scrolled the screen: then it did its job. */
+    function noticeIdle(control, anchor) {
+        const { path } = state;
+        const doc = control.ownerDocument;
+        let busy = false;
+        const work = () => {
+            busy = true;
+        };
+        const observer = new doc.defaultView.MutationObserver(work);
+        observer.observe(doc.documentElement, {
+            attributes: true,
+            characterData: true,
+            childList: true,
+            subtree: true,
+        });
+        doc.addEventListener("scroll", work, true);
+        setTimeout(() => {
+            observer.disconnect();
+            doc.removeEventListener("scroll", work, true);
+            // Without a window the page was left meanwhile, which \`demoAway\` answers.
+            if (busy || !doc.defaultView || state.path !== path || state.demo.pinMode) {
+                return;
+            }
+            const name = Demo.controlName(control);
+            setNotice(name ? t("demoUnlinked", {
+                name,
+            }) : t("demoUnlinkedBare"), anchor);
+        }, IDLE_MS);
+    }
+
+    /** A click on the screen outside pin mode: a linked control leads on, any other is the screen's own. */
+    function demoClick(event, target, anchor) {
+        // Read anew, because a screen redraws its own buttons as it is used.
+        const routes = Demo.routesOf(demoItem(), state.hub.items, target.ownerDocument);
+        state.demo.routes = routes;
+        state.demo.choice = null;
+        state.demo.restored = false;
+        setNotice("");
+        const known = (route) => Boolean(entityOf(keyOf("item", route.link.to)));
+        const hit = Demo.hit(target, routes);
+        const found = hit.routes.filter(known);
+        const control = Demo.controlAt(target);
+        const name = control ? Demo.controlName(control) : "";
+        const previous = state.path.length > 1 ? state.path[state.path.length - 2].id : null;
+        const take = () => {
+            event.preventDefault();
+            event.stopPropagation();
+        };
+
+        // 1. A linked control that is off, or leads to a screen nobody registered yet, says so.
+        if (hit.routes.length && hit.off) {
+            setNotice(t("demoOffPressed", {
+                name: name || hit.routes[0].link.label,
+            }), anchor);
+            return;
+        }
+        if (hit.routes.length && !found.length) {
+            take();
+            setNotice(t("demoNotInHub", {
+                to: hit.routes[0].link.to,
+            }));
+            return;
+        }
+
+        // 2. "Back" returns on the way walked, linked or not, unless its links lead elsewhere.
+        const returns = !found.length || found.some((route) => route.link.to === previous);
+        if (control && Demo.isBack(control) && previous && returns) {
+            take();
+            back();
+            return;
+        }
+        if (found.length) {
+            take();
+            follow(found, name);
+            return;
+        }
+
+        // 3. The rest is the screen's own business; only leaving it is refused.
+        if (Demo.leavesScreen(target)) {
+            event.preventDefault();
+        }
+        if (control) {
+            if (Demo.isButton(control)) {
+                noticeIdle(control, anchor);
+            }
+            return;
+        }
+        const elements = routes.filter(known).flatMap((route) => route.elements);
+        viewer.outline(elements, true);
+        setNotice(elements.length ? t("demoMissed") : t("demoNoRoutes"));
+    }
+
+    /** The frame left its page by itself: another item's page is a step, any other is taken back once. */
+    function demoAway(item, pathname) {
+        const target = pathname && Demo.itemAt(pathname, item, state.hub.items);
+        if (target) {
+            step(target.id, null);
+            return;
+        }
+        // A screen that leaves again without a press would do so for ever; it stays hidden then.
+        if (!state.demo.restored) {
+            state.demo.restored = true;
+            viewer.restore();
+        }
+        setNotice(t("demoStrayed"));
+    }
+
+    /** What a row says about its control, so the list is redrawn only when that changed. */
+    function routeState({ link, elements }) {
+        return [
+            link.to,
+            link.label,
+            elements.length > 0,
+            elements.every(Demo.isOff),
+        ];
+    }
+
+    function demoViewer(item) {
+        return {
+            screen: regions.viewerHost,
+            pinMode: state.demo.pinMode,
+            onClick: demoClick,
+            onKey: demoFrameKey,
+            onAway: (pathname) => demoAway(item, pathname),
+            onLive: (doc) => {
+                const known = JSON.stringify(state.demo.routes.map(routeState));
+                state.demo.routes = Demo.routesOf(item, state.hub.items, doc);
+                if (JSON.stringify(state.demo.routes.map(routeState)) !== known) {
+                    renderDemoFlow(item, true);
+                }
+            },
+        };
+    }
+
+    function buildDemoStage() {
+        regions.stage.classList.add("rv-demo-stage");
+        regions.stage.tabIndex = -1;
+        regions.stage.setAttribute("aria-label", demoItem().name);
+        regions.viewerHost.className = "rv-demo-screen";
+        regions.tools = h("div", {
+            class: "rv-toolbar",
+        });
+        regions.notice = h("div", {
+            class: "rv-demo-notice",
+            role: "status",
+        });
+        regions.stage.append(regions.tools, regions.viewerHost, regions.notice);
+    }
+
+    function demoChoice({ name, routes }) {
+        return h("div", {
+            class: "rv-demo-choice",
+        }, h("b", {
+            text: t("demoCase", {
+                name,
+            }),
+        }), h("div", {
+            class: "rv-links rv-links--stacked",
+        }, routes.map(({ link }) => h("button", {
+            type: "button",
+            onclick: () => step(link.to, link.label || name),
+        }, h("span", {
+            text: link.label,
+        }), h("small", {
+            text: \`→ \${entityOf(keyOf("item", link.to)).name}\`,
+        })))));
+    }
+
+    function renderDemoTools() {
+        const { pinMode, choice, notice } = state.demo;
+        const item = demoItem();
+        const live = Boolean(item) && item.kind === "html" && Boolean(item.src);
+        const mode = (label, on) => h("button", {
+            "type": "button",
+            "class": pinMode === on ? "is-on" : "",
+            "aria-pressed": String(pinMode === on),
+            "onclick": () => setPinMode(on),
+        }, label);
+        const move = (label, onclick) => h("button", {
+            type: "button",
+            class: "rv-button rv-button--quiet",
+            disabled: state.path.length === 1,
+            onclick,
+        }, label);
+        const focused = [...regions.tools.querySelectorAll("button")].indexOf(document.activeElement);
+        regions.tools.replaceChildren(...[
+            move(\`‹ \${t("demoBack")}\`, back),
+            live ? h("div", {
+                class: "rv-segment",
+            }, mode(t("demoWalk"), false), mode(t("demoPin"), true)) : null,
+            move(\`↺ \${t("demoRestart")}\`, restart),
+        ].filter(Boolean));
+        if (focused >= 0) {
+            regions.tools.querySelectorAll("button")[focused].focus();
+        }
+        if (choice) {
+            regions.notice.replaceChildren(demoChoice(choice));
+            return;
+        }
+        const hint = live ? t(pinMode ? "demoPinHint" : "demoWalkHint") : "";
+        regions.notice.replaceChildren(...[
+            h("span", {
+                text: notice ? notice.text : hint,
+            }),
+            notice && notice.anchor ? h("button", {
+                type: "button",
+                class: "rv-button rv-button--quiet",
+                onclick: () => {
+                    state.demo.notice = null;
+                    addPin(demoItemKey(), notice.anchor);
+                },
+            }, t("demoPinIt")) : null,
+        ].filter(Boolean));
+    }
+
+    /** A row for one way out: where it leads, what takes one there, and its control framed on the screen. */
+    function demoOutRow({ link, elements }) {
+        const target = entityOf(keyOf("item", link.to));
+        const how = [
+            link.label,
+            link.control && !link.control.startsWith("css:") && link.control !== link.label ? \`“\${link.control}”\` : "",
+            elements.length && elements.every(Demo.isOff) ? t("demoOff") : "",
+        ].filter(Boolean).join(" · ");
+        // Asked for when pointed at: the screen may have drawn its button anew since this row was built.
+        const controls = () => state.demo.routes
+            .filter((route) => route.link.to === link.to && route.link.label === link.label)
+            .flatMap((route) => route.elements);
+        if (!target) {
+            return h("div", {
+                class: "rv-link-missing",
+            }, h("span", {
+                class: "rv-mono",
+                text: \`\${link.label} → \${link.to}\`,
+            }), h("small", {
+                text: t("notInHub"),
+            }));
+        }
+        const frame = () => viewer && viewer.outline(controls());
+        const unframe = () => viewer && viewer.outline([]);
+
+        return h("button", {
+            type: "button",
+            class: elements.length ? "" : "is-loose",
+            onclick: () => step(target.id, link.label),
+            onpointerenter: frame,
+            onpointerleave: unframe,
+            onfocus: frame,
+            onblur: unframe,
+        }, h("span", {
+            text: \`→ \${target.name}\${Demo.readSeen().has(target.id) ? " ✓" : ""}\`,
+        }), h("small", {
+            text: how,
+        }));
+    }
+
+    function demoInRow(source, link, arrived) {
+        return h("button", {
+            type: "button",
+            class: arrived ? "is-on" : "",
+            onclick: () => step(source.id, null),
+        }, h("span", {
+            text: \`← \${source.name}\`,
+        }), h("small", {
+            text: arrived ? \`\${link.label} · \${t("demoArrived")}\` : link.label,
+        }));
+    }
+
+    /** \`live\` once the controls of the screen are known; before that, and for a picture, every row is alike. */
+    function renderDemoFlow(item, live = state.demo.routes.length > 0) {
+        const { path, hub } = state;
+        const routes = live ? state.demo.routes : Demo.routesOf(item, hub.items, null);
+        const loose = live ? routes.filter((route) => !route.elements.length) : [];
+        const pressed = routes.filter((route) => !loose.includes(route));
+        const arrivedFrom = path.length > 1 ? path[path.length - 2].id : null;
+        const incoming = hub.items.filter((source) => source.status !== "archived").flatMap((source) => source.links
+            .filter((link) => link.to === item.id)
+            .map((link) => demoInRow(source, link, source.id === arrivedFrom)));
+        const section = (label, rows, className) => [
+            h("div", {
+                class: "rv-label",
+                text: label,
+            }),
+            rows.length ? h("div", {
+                class: className,
+            }, rows) : h("p", {
+                class: "rv-muted",
+                text: t("none"),
+            }),
+        ];
+        regions.flow.replaceChildren(...[
+            path.length > 1 ? section(t("demoPath"), path.map((entry, index) => {
+                const walked = entityOf(keyOf("item", entry.id));
+
+                return h("button", {
+                    "type": "button",
+                    "disabled": index === path.length - 1,
+                    "title": entry.via,
+                    "onclick": () => backTo(index),
+                }, walked ? walked.name : entry.id);
+            }), "rv-demo-path") : [],
+            pressed.length || !loose.length
+                ? section(t("demoOut"), pressed.map(demoOutRow), "rv-links rv-links--stacked")
+                : [],
+            loose.length ? section(t("demoLoose"), loose.map(demoOutRow), "rv-links rv-links--stacked") : [],
+        ].flat());
+        regions.incoming.replaceChildren(...section(t("demoIn"), incoming, "rv-links rv-links--stacked"));
+    }
+
+    function renderDemo() {
+        const item = demoItem();
+        if (!item) {
+            setScreen("rv-scroll", h("div", {
+                class: "rv-center",
+            }, h("h2", {
+                text: t("demoUnknown"),
+            }), hubLink(t("backToHub"))));
+            return;
+        }
+        renderEntry(demoItemKey(), false);
+    }
+
+    window.addEventListener("popstate", readDemo);
+
     function render() {
         if (!state.hub) {
             return;
         }
         renderHeader();
+        if (state.path) {
+            renderDemo();
+            return;
+        }
         if (state.sent) {
             renderSent();
             return;
@@ -33688,12 +34753,303 @@ var review_default = `<!doctype html>
 `;
 var init_review = () => {};
 
+// src/review-ui/demo.js
+var demo_default = `// Flow demo: finds the controls of a live screen that follow its links, and keeps the path walked.
+// Loaded after common.js by the review page; everything public hangs off \`ReviewDemo\`.
+const ReviewDemo = (() => {
+    const UI = ReviewUI;
+    const CONTROLS = [
+        "a[href]",
+        "button",
+        "input",
+        "label",
+        "select",
+        "summary",
+        "textarea",
+        "[contenteditable]",
+        "[onclick]",
+        "[role=button]",
+        "[role=checkbox]",
+        "[role=link]",
+        "[role=menuitem]",
+        "[role=option]",
+        "[role=radio]",
+        "[role=switch]",
+        "[role=tab]",
+    ].join(",");
+    // Pressed to make something happen; the other controls are fields, which answer for themselves.
+    const BUTTONS = [
+        "a[href]",
+        "button",
+        "input[type=button]",
+        "input[type=image]",
+        "input[type=reset]",
+        "input[type=submit]",
+        "[onclick]",
+        "[role=button]",
+        "[role=link]",
+        "[role=menuitem]",
+    ].join(",");
+    const SELECTOR_PREFIX = "css:";
+    const SEEN_KEY = "ac-review-demo-seen";
+    const BACK_NAMES = [
+        "back",
+        "go back",
+        "geri",
+        "geri dön",
+    ];
+
+    /** The dotted and dotless i count as one letter: text drawn in capitals by CSS reads "GİRİŞ YAP". */
+    function fold(text) {
+        return String(text ?? "").replace(/\\s+/g, " ").trim().replace(/[İIı]/g, "i").toLowerCase();
+    }
+
+    /** What a person would call the control: its label for a screen reader, else the text on it. */
+    function controlName(element) {
+        const image = element.querySelector("img[alt]");
+        const name = [
+            element.getAttribute("aria-label"),
+            element.innerText,
+            element.matches(BUTTONS) ? element.value : "",
+            element.title,
+            image && image.alt,
+        ].find((candidate) => typeof candidate === "string" && candidate.trim());
+
+        return (name || "").replace(/\\s+/g, " ").trim();
+    }
+
+    function visible(element) {
+        return element.getClientRects().length > 0;
+    }
+
+    /** A control that is off still belongs to its link; it leads on once the screen turns it on. */
+    function isOff(element) {
+        return element.matches(":disabled") || element.getAttribute("aria-disabled") === "true";
+    }
+
+    /**
+     * The controls that follow \`link\`. A named control may carry more text after its name (a card with a
+     * description); a label standing in for a name may end in a case, as in "Continue (nothing entered)".
+     */
+    function controlsOf(link, doc, named) {
+        if (link.control && link.control.startsWith(SELECTOR_PREFIX)) {
+            return UI.queryAll(doc, link.control.slice(SELECTOR_PREFIX.length)).filter(visible);
+        }
+        const wanted = fold(link.control || link.label);
+        const matching = (test) => named.filter(([, name]) => name && test(name)).map(([element]) => element);
+        const exact = matching((name) => name === wanted);
+        if (exact.length || !wanted) {
+            return exact;
+        }
+        if (link.control) {
+            return matching((name) => name.startsWith(\`\${wanted} \`));
+        }
+        const bare = wanted.replace(/\\s*\\([^()]*\\)$/, "");
+
+        return matching((name) => name === bare);
+    }
+
+    function pathOf(item) {
+        return new URL(UI.fileUrl(item.src), location.href).pathname;
+    }
+
+    /** The other item that shows the file at \`pathname\`; of several, the one as wide as \`item\`. */
+    function itemAt(pathname, item, items) {
+        if (item.src && pathname === pathOf(item)) {
+            return null;
+        }
+        const found = items.filter((other) => other.src && other.status !== "archived" && pathOf(other) === pathname);
+
+        return found.find((other) => other.width === item.width) || found[0] || null;
+    }
+
+    /**
+     * Every way out of \`item\` with the elements that take it, empty when the screen shows none. An \`<a href>\`
+     * to another item's file is a way out too, without a link in the hub. \`doc\` is null while no page is live.
+     */
+    function routesOf(item, items, doc) {
+        if (!doc) {
+            return item.links.map((link) => ({
+                link,
+                elements: [],
+            }));
+        }
+        const named = [...doc.querySelectorAll(CONTROLS)].filter(visible).map((element) => [
+            element,
+            fold(controlName(element)),
+        ]);
+        const routes = item.links.map((link) => ({
+            link,
+            elements: controlsOf(link, doc, named),
+        }));
+        for (const anchor of doc.querySelectorAll("a[href]")) {
+            const target = visible(anchor) && itemAt(anchor.pathname, item, items);
+            if (!target || routes.some((route) => route.elements.includes(anchor))) {
+                continue;
+            }
+            const known = routes.filter((route) => route.link.to === target.id);
+            const route = known.find(({ elements }) => !elements.length) || known[0];
+            if (route) {
+                route.elements.push(anchor);
+                continue;
+            }
+            routes.push({
+                link: {
+                    to: target.id,
+                    label: controlName(anchor),
+                },
+                elements: [
+                    anchor,
+                ],
+            });
+        }
+
+        return routes;
+    }
+
+    /**
+     * Whether a press on \`inner\`, a control without a link, counts for the linked \`outer\` around it. It does
+     * inside a label, and when \`outer\` only wraps that one control; a card's own small buttons are not the card.
+     */
+    function standsFor(outer, inner) {
+        if (outer.localName === "label") {
+            return true;
+        }
+
+        return outer.querySelectorAll(CONTROLS).length === 1
+            && (!outer.matches(CONTROLS) || fold(controlName(outer)) === fold(controlName(inner)));
+    }
+
+    /** The routes of the innermost linked control around \`target\`, and whether that control is off. */
+    function hit(target, routes) {
+        let inner = null;
+        for (let node = target; node; node = node.parentElement) {
+            const found = routes.filter((route) => route.elements.includes(node));
+            if (found.length) {
+                return {
+                    routes: !inner || standsFor(node, inner) ? found : [],
+                    off: isOff(node),
+                };
+            }
+            if (!inner && node.localName !== "label" && node.matches(CONTROLS)) {
+                inner = node;
+            }
+        }
+
+        return {
+            routes: [],
+            off: false,
+        };
+    }
+
+    function controlAt(target) {
+        return target.closest(CONTROLS);
+    }
+
+    function isButton(control) {
+        return control.matches(BUTTONS);
+    }
+
+    function isBack(control) {
+        return BACK_NAMES.includes(fold(controlName(control)));
+    }
+
+    /** Whether a press at \`target\` follows an \`<a href>\` out of the screen's own document. */
+    function leavesScreen(target) {
+        const anchor = target.closest("a[href]");
+        const own = target.ownerDocument.location;
+
+        return Boolean(anchor) && anchor.protocol !== "javascript:"
+            && (anchor.origin !== own.origin || anchor.pathname !== own.pathname);
+    }
+
+    // ---- The path walked: \`#demo=<id>\` names the screen, history.state holds the steps that led to it ---------
+
+    /** The steps \`{ id, via }\`, the last one being the screen shown; null outside a demo. */
+    function readPath() {
+        const id = new URLSearchParams(location.hash.slice(1)).get("demo");
+        if (!id) {
+            return null;
+        }
+        const stored = history.state && history.state.demo;
+
+        return Array.isArray(stored) && stored.length && stored[stored.length - 1].id === id ? stored : [
+            {
+                id,
+                via: null,
+            },
+        ];
+    }
+
+    /**
+     * Makes \`path\` the path walked. Going back is a new entry too, never \`history.go()\`: the frame shares the
+     * tab's history, so a link or a \`pushState\` inside a screen would be counted as a step.
+     */
+    function writePath(path) {
+        history.pushState({
+            demo: path,
+        }, "", \`#demo=\${encodeURIComponent(path[path.length - 1].id)}\`);
+    }
+
+    // ---- What was seen: the ids of the screens shown in this tab ---------------------------------------------
+
+    function readSeen() {
+        return new Set(JSON.parse(sessionStorage.getItem(SEEN_KEY) || "[]"));
+    }
+
+    function markSeen(id) {
+        sessionStorage.setItem(SEEN_KEY, JSON.stringify([
+            ...readSeen().add(id),
+        ]));
+    }
+
+    /** The ids of the screens that links lead to from \`id\`, itself included. */
+    function reachable(id, items) {
+        const byId = new Map(items.map((item) => [
+            item.id,
+            item,
+        ]));
+        const found = new Set([
+            id,
+        ]);
+        for (const current of found) {
+            for (const link of byId.get(current).links) {
+                if (byId.has(link.to)) {
+                    found.add(link.to);
+                }
+            }
+        }
+
+        return found;
+    }
+
+    return {
+        controlName,
+        routesOf,
+        itemAt,
+        hit,
+        isOff,
+        controlAt,
+        isButton,
+        isBack,
+        leavesScreen,
+        readPath,
+        writePath,
+        readSeen,
+        markSeen,
+        reachable,
+    };
+})();
+`;
+var init_demo = () => {};
+
 // src/review-ui.ts
 var HTML_TYPE = "text/html; charset=utf-8", REVIEW_UI_ASSETS;
 var init_review_ui = __esm(() => {
   init_hub();
   init_review();
   init_common();
+  init_demo();
   init_app();
   REVIEW_UI_ASSETS = new Map([
     [
@@ -33714,6 +35070,13 @@ var init_review_ui = __esm(() => {
       "/ui/common.js",
       {
         body: common_default,
+        type: "text/javascript; charset=utf-8"
+      }
+    ],
+    [
+      "/ui/demo.js",
+      {
+        body: demo_default,
         type: "text/javascript; charset=utf-8"
       }
     ],
@@ -63071,7 +64434,7 @@ function registerReviewCommands(program) {
     upsertGroup(store, { id, name: opts.name, description: opts.description });
     print3(`${existed ? "updated" : "added"} group ${id}`);
   }));
-  withArtifactOptions(sub("add <id>", "Present an artifact for review, or update the one with this id.")).option("--name <value>", "Display name (required for a new item).").option("--body <markdown>", "A description shown instead of, or under, a file (a screen specified in words).").option("--previous <label=path>", "An earlier file of this item, oldest first (repeatable).", collect2, []).option("--group <id>", "Group id (the group must exist).").option("--brief <value>", "What the reviewer should look at.").option("--summary <value>", "One-line summary.").option("--status <value>", `Status (default review for a new item): ${ITEM_STATUSES.join("|")}.`).option("--link <to=label>", "Link to another item (repeatable).", collect2, []).option("--meta <key=value>", "Free metadata (repeatable).", collect2, []).option("--note <value>", "Append an agent note.").action(guarded3((id, opts) => {
+  withArtifactOptions(sub("add <id>", "Present an artifact for review, or update the one with this id.")).option("--name <value>", "Display name (required for a new item).").option("--body <markdown>", "A description shown instead of, or under, a file (a screen specified in words).").option("--previous <label=path>", "An earlier file of this item, oldest first (repeatable).", collect2, []).option("--group <id>", "Group id (the group must exist).").option("--brief <value>", "What the reviewer should look at.").option("--summary <value>", "One-line summary.").option("--status <value>", `Status (default review for a new item): ${ITEM_STATUSES.join("|")}.`).option("--link <to=label[::control]>", "Link to another item (repeatable). The control is what the user presses in the screen: its visible name " + "or css:<selector>; without one the label is taken as the name.", collect2, []).option("--meta <key=value>", "Free metadata (repeatable).", collect2, []).option("--note <value>", "Append an agent note.").action(guarded3((id, opts) => {
     const store = openStore2(opts);
     const root = store.root;
     const existed = store.read().items.some((item) => item.id === id);
@@ -63094,15 +64457,17 @@ function registerReviewCommands(program) {
       }),
       brief: opts.brief,
       summary: opts.summary,
-      links: opts.link.length === 0 ? undefined : opts.link.map((raw) => {
-        const [to, label] = splitPair2(raw, "--link", "to=label");
-        return { to, label };
-      }),
+      links: opts.link.length === 0 ? undefined : opts.link.map((raw) => parseLinkFlag(raw, "--link")),
       meta: opts.meta.length === 0 ? undefined : Object.fromEntries(opts.meta.map((raw) => splitPair2(raw, "--meta", "key=value"))),
       note: opts.note
     };
     const item = upsertItem(store, input);
     print3(`${existed ? "updated" : "added"} ${item.id} (${item.status})`);
+  }));
+  sub("link <id> <to=label[::control]>", "Add one link to an item, or set the control of the one with this label.").action(guarded3((id, raw, opts) => {
+    const link = parseLinkFlag(raw, "link");
+    const { added } = upsertLink(openStore2(opts), id, link);
+    print3(`${added ? "added" : "updated"} link ${id} -> ${link.to}`);
   }));
   const decisionHelp = "Put a question with options to the user, or update the one with this id.";
   withArtifactOptions(sub("decision <id>", decisionHelp)).requiredOption("--title <value>", "The question.").option("--option <label[::note]>", "An option, with an optional note after `::` (repeatable, two or more).", collect2, []).option("--option-src <label::path>", "A file showing one option on its own card, kind from the extension (repeatable). " + "Options updated without it keep their file.", collect2, []).option("--recommend <label>", "The label of the option to mark recommended.").option("--context <value>", "Background the user needs to decide.").option("--example <value>", "An example of what the options mean.").option("--group <id>", "Group id (the group must exist).").option("--note <value>", "Append an agent note.").action(guarded3((id, opts) => {
@@ -63241,6 +64606,19 @@ function splitPair2(raw, flag, shape) {
     throw new ReviewError(`${flag} must look like ${shape}, got "${raw}"`);
   }
   return [raw.slice(0, index), raw.slice(index + 1)];
+}
+function parseLinkFlag(raw, flag) {
+  const shape = "to=label[::control]";
+  const [to, text] = splitPair2(raw, flag, shape);
+  const index = text.indexOf("::");
+  if (index === -1) {
+    return { to: parseId(to, flag), label: text };
+  }
+  const control = text.slice(index + 2);
+  if (control === "") {
+    throw new ReviewError(`${flag} must look like ${shape}, got "${raw}"`);
+  }
+  return { to: parseId(to, flag), label: text.slice(0, index), control };
 }
 function withArtifactOptions(command) {
   return command.option("--src <path>", "The file to show, inside the project.").option("--kind <value>", `${ITEM_KINDS.join("|")}; defaults to the one the --src extension implies.`).option("--still <path>", "A still image for an html or video file, inside the project.").option("--width <n>", "CSS pixel viewport width an html file renders at.");
@@ -63424,7 +64802,10 @@ function showLines(entity) {
       `version ${version.label}`,
       `${version.src}${version.note === undefined ? "" : ` (${oneLine2(version.note)})`}`
     ]),
-    ...entity.links.map((link) => [`link ${link.to}`, link.label]),
+    ...entity.links.map((link) => [
+      `link ${link.to}`,
+      link.control === undefined ? link.label : `${link.label} [${link.control}]`
+    ]),
     ...Object.entries(entity.meta).map(([key, value]) => [`meta ${key}`, value]),
     ["updated", entity.updated]
   ];
@@ -66018,4 +67399,4 @@ registerMediaCommands(program2);
 registerMemoryCommands(program2);
 await program2.parseAsync(process.argv);
 
-//# debugId=DE1936D2178F8A8864756E2164756E21
+//# debugId=644FBFE14B72EB0E64756E2164756E21

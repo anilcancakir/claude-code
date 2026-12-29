@@ -110,7 +110,42 @@ test.skipIf(CHROME === undefined)("a demo follows the buttons of the screens and
         "<span>Found</span><small>→ Screen A</small>",
         "<span>Not found</span><small>→ Screen C</small>",
     ]);
-    expect(dom).toContain("Timed out · no button on the screen, press here");
+    expect(dom).toMatch(/Without a button on the screen<\/div>.*?<small>Timed out<\/small>/s);
+}, 60_000);
+
+test.skipIf(CHROME === undefined)("a demo keeps the frame and the panel on the same screen", async () => {
+    const root = mkdtempSync(join(tmpdir(), "ac-review-demo-"));
+    roots.push(root);
+    const { store } = ReviewStore.init(root, { title: "T", lang: "tr" });
+    // Each script runs once, so the walk ends: A, B, C by B's own script, and back on B.
+    const once = (name: string, code: string) =>
+        `<script>onload = () => setTimeout(() => {
+            if (!sessionStorage.${name}) { sessionStorage.${name} = 1; ${code} }
+        }, 300)</script>`;
+    const press = "document.querySelector('button').click()";
+    writeFileSync(
+        join(root, "a.html"),
+        `<!DOCTYPE html><html lang="tr"><button style="text-transform:uppercase">Giriş yap</button>${once("a", press)}`,
+    );
+    writeFileSync(join(root, "b.html"), `<!DOCTYPE html><body>B${once("b", "location.href = 'c.html'")}</body>`);
+    // The entry this screen adds to the tab's history is no step of the walk.
+    writeFileSync(
+        join(root, "c.html"),
+        `<!DOCTYPE html><button>Geri</button>${once("c", `history.pushState(null, "", "#more"); ${press}`)}`,
+    );
+    const screen = { kind: "html" as const, width: 390 };
+    upsertItem(store, { ...screen, id: "a", name: "A", src: "a.html", links: [{ to: "b", label: "Giriş yap" }] });
+    upsertItem(store, { ...screen, id: "b", name: "B", src: "b.html", links: [{ to: "c", label: "Kendiliğinden" }] });
+    upsertItem(store, { ...screen, id: "c", name: "C", src: "c.html" });
+    const server = await startReviewServer({ root, port: 0 });
+    servers.push(server);
+
+    const dom = await renderedDom(CHROME ?? "", new URL("/review#demo=a", server.url).href, join(root, "profile"));
+
+    expect(dom).toContain("Adım 2 · 3 ekranın 3 tanesi görüldü");
+    expect(dom).toMatch(/<iframe[^>]*src="files\/b\.html"/);
+    expect(dom).toMatch(/<title>B · /);
+    expect(dom).toMatch(/<button[^>]*title="GİRİŞ YAP"/);
 }, 60_000);
 
 /** The page's DOM once its scripts and the frames' late measure (1 s) have run. */

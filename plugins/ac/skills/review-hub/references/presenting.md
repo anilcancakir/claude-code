@@ -51,7 +51,7 @@ HTML artifacts run on the review page's own origin so the user can pin elements 
 
 ### Demo: the user walks the flow
 
-From the Flow tab or an item's drawer the user starts a demo at any screen (`<url>review#demo=<id>`). The live screen stands on the left, and pressing its real button opens the linked screen; the right side lists the way walked, what leads on from here and what leads here, and takes pins, a note and a revision request for the screen shown. Those answers arrive as ordinary `REVISE` and `APPROVED` lines.
+From the Flow tab or an item's drawer the user starts a demo at any screen (`<url>review#demo=<id>`). The live screen stands on the left, and pressing its real button opens the linked screen; the right side lists the way walked, what leads on from here and what leads here, and takes pins, a note and a revision request for the screen shown. Those answers arrive as ordinary `REVISE` and `APPROVED` lines, one per screen; a walk ends without a `ROUND`.
 
 The demo finds the button of a link by its name, so tell it the name whenever the label is not the text on the button. The control follows the label after `::`, as the visible name or as `css:<selector>`:
 
@@ -65,9 +65,11 @@ The demo finds the button of a link by its name, so tell it the name whenever th
 - Several links on one control are its cases: a press asks the user which one to follow.
 - A step without a button (after a wait, on a result) needs no control; the user takes it from the list on the right.
 - `ac review link <id> "<to>=<label>::<control>"` sets the control of one link, or adds one, and leaves the others alone; `--link` on `add` replaces them all.
-- An `<a href>` to another item's file leads there without a link, but the Flow tab does not draw it.
+- An `<a href>` to another item's file leads there without a link, but the Flow tab does not draw it. A button that navigates by script needs its link: the demo cannot see where it goes before it is pressed.
+- A button that is off is matched by its name too, and says so when pressed; it leads on once the screen turns it on.
+- Give every item a file of its own. When two items show one file at two widths, a link by file name goes to the one as wide as the screen it is pressed on.
 
-After drawing a flow, start its demo once in a headless browser and read the rows under "From here": one that says it has no button, though the screen shows it, needs its control.
+After drawing a flow, start its demo once in a headless browser and read the rows under "Without a button on the screen": one whose button the screen does show needs its control.
 
 ## Watch lines and pins
 

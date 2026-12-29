@@ -134,10 +134,17 @@ const ReviewUI = (() => {
             "demoPath": "The way here",
             "demoOut": "From here",
             "demoIn": "To here",
-            "demoNoControl": "no button on the screen, press here",
+            "demoSeen": "{seen} of {total} screens seen",
+            "demoLoose": "Without a button on the screen",
             "demoOff": "off until the screen is filled in",
+            "demoOffPressed": "“{name}” is off until the screen is filled in.",
             "demoCase": "“{name}”: which case?",
             "demoUnlinked": "“{name}” leads nowhere in the flow.",
+            "demoUnlinkedBare": "This button leads nowhere in the flow.",
+            "demoNotInHub": "This leads to “{to}”, which is not in the hub yet.",
+            "demoStrayed": "The screen opened a page that is not in the hub.",
+            "demoUnsent": "Not sent yet",
+            "demoSendAll": "Ask for these changes ({n})",
             "demoPinIt": "Pin it",
             "demoMissed": "The framed buttons lead on.",
             "demoNoRoutes": "No button here leads on; use the list on the right.",
@@ -276,10 +283,17 @@ const ReviewUI = (() => {
             "demoPath": "Geldiğin yol",
             "demoOut": "Buradan nereye",
             "demoIn": "Buraya nereden",
-            "demoNoControl": "ekranda düğmesi yok, buradan geç",
+            "demoSeen": "{total} ekranın {seen} tanesi görüldü",
+            "demoLoose": "Ekranda düğmesi olmayanlar",
             "demoOff": "ekran doldurulunca açılır",
+            "demoOffPressed": "“{name}” ekran doldurulunca açılır.",
             "demoCase": "“{name}”: hangi durum?",
             "demoUnlinked": "“{name}” akışta bir yere gitmiyor.",
+            "demoUnlinkedBare": "Bu düğme akışta bir yere gitmiyor.",
+            "demoNotInHub": "Bu düğme “{to}” ekranına gidiyor, o ekran henüz merkezde yok.",
+            "demoStrayed": "Ekran, merkezde olmayan bir sayfa açtı.",
+            "demoUnsent": "Henüz gönderilmedi",
+            "demoSendAll": "Hepsi için revize iste ({n})",
             "demoPinIt": "İşaretle",
             "demoMissed": "Çerçeveli düğmeler ilerletir.",
             "demoNoRoutes": "Bu ekranda ilerleten düğme yok; sağdaki listeden geç.",
@@ -1097,6 +1111,7 @@ const ReviewUI = (() => {
         let scale = 1;
         let docObserver = null;
         let lateTimer = null;
+        let outlined = [];
         let outlineTimer = null;
         let liveTimer = null;
         // Opened from file:// the frame is another origin and contentDocument is null: the frame then keeps a
@@ -1192,25 +1207,78 @@ const ReviewUI = (() => {
             ctx.addPin(clickAnchor(event, target));
         }
 
+        /** A disabled control sends no click, so its press is read from the pointer; then the click is skipped. */
+        function onScreenPress(event) {
+            const off = Boolean(event.target.closest && event.target.closest(":disabled"));
+            if (off === (event.type === "pointerup")) {
+                onFrameClick(event);
+            }
+        }
+
+        /** Scrolls `element` to the middle of the frame and leaves the page around the frame where it is. */
+        function reveal(element) {
+            const around = [];
+            for (let node = iframe.parentElement; node; node = node.parentElement) {
+                around.push([
+                    node,
+                    node.scrollTop,
+                ]);
+            }
+            element.scrollIntoView({
+                block: "center",
+                behavior: "instant",
+            });
+            around.forEach(([node, top]) => {
+                node.scrollTop = top;
+            });
+        }
+
+        function inFrame(element) {
+            const rect = element.getBoundingClientRect();
+
+            return rect.bottom > 0 && rect.top < height && rect.right > 0 && rect.left < width;
+        }
+
+        function placeOutlines() {
+            [...outlines.children].forEach((frame, index) => {
+                const rect = outlined[index].getBoundingClientRect();
+                frame.style.left = `${rect.left * scale}px`;
+                frame.style.top = `${rect.top * scale}px`;
+                frame.style.width = `${rect.width * scale}px`;
+                frame.style.height = `${rect.height * scale}px`;
+            });
+        }
+
         /** Frames `elements` until the next call; with `flash` the frames fade by themselves. */
         function outline(elements, flash) {
             clearTimeout(outlineTimer);
-            outlines.replaceChildren(...elements.map((element) => {
-                const rect = element.getBoundingClientRect();
-
-                return h("span", {
-                    class: flash ? "rv-outline is-flash" : "rv-outline",
-                    style: {
-                        left: `${rect.left * scale}px`,
-                        top: `${rect.top * scale}px`,
-                        width: `${rect.width * scale}px`,
-                        height: `${rect.height * scale}px`,
-                    },
-                });
-            }));
-            if (flash) {
-                outlineTimer = setTimeout(() => outlines.replaceChildren(), OUTLINE_MS);
+            if (elements.length && !elements.some(inFrame)) {
+                reveal(elements[0]);
             }
+            outlined = elements;
+            outlines.replaceChildren(...elements.map(() => h("span", {
+                class: flash ? "rv-outline is-flash" : "rv-outline",
+            })));
+            placeOutlines();
+            if (flash) {
+                outlineTimer = setTimeout(() => outline([]), OUTLINE_MS);
+            }
+        }
+
+        /**
+         * Whether the frame has gone to another page by itself (a script, a timer). It is hidden then, before a
+         * pin could land on the wrong item, and `ctx.onAway` hears where it went, null for another origin.
+         */
+        function strayed(current) {
+            const own = new URL(fileUrl(item.src), location.href).pathname;
+            if (!ctx.onAway || (current && current.location.pathname === own)) {
+                return false;
+            }
+            box.classList.add("is-loading");
+            clearInterval(liveTimer);
+            ctx.onAway(current && current.location.pathname);
+
+            return true;
         }
 
         function applyPinMode() {
@@ -1223,6 +1291,9 @@ const ReviewUI = (() => {
 
         iframe.addEventListener("load", () => {
             const current = doc();
+            if (strayed(current)) {
+                return;
+            }
             if (!current) {
                 showOpaque();
                 return;
@@ -1238,10 +1309,15 @@ const ReviewUI = (() => {
             docObserver.observe(current.documentElement);
             // Captured, because the scroll of a box inside the page does not bubble.
             current.addEventListener("scroll", () => {
-                outline([]);
+                placeOutlines();
                 draw();
             }, true);
-            if (ctx.editable) {
+            if (ctx.screen) {
+                current.addEventListener("click", onScreenPress, true);
+                current.addEventListener("pointerup", onScreenPress, true);
+                // Sending a form would load its answer in place of the screen.
+                current.addEventListener("submit", (event) => event.preventDefault(), true);
+            } else if (ctx.editable) {
                 current.addEventListener("click", onFrameClick, true);
             }
             if (ctx.onKey) {
@@ -1303,13 +1379,15 @@ const ReviewUI = (() => {
             draw,
             outline,
             applyPinMode,
+            /** Loads the item's own page again, without an entry in the tab's history. */
+            restore() {
+                iframe.contentWindow.location.replace(new URL(fileUrl(item.src), location.href).href);
+            },
             focus(pin) {
                 const current = doc();
                 const element = current && ctx.screen ? queryAnchor(current, pin.anchor.selector) : null;
                 if (element) {
-                    element.scrollIntoView({
-                        block: "center",
-                    });
+                    reveal(element);
                 }
             },
             destroy() {
@@ -1689,8 +1767,9 @@ const ReviewUI = (() => {
      *
      * A demo passes `screen`, the element a live html frame has to fit into as one device screen, and starts
      * outside pin mode. It hears `onLive(doc)` when the page is up and every second after, `onClick(event, target,
-     * anchor)` for a click that does not pin, and `onKey(event)` for keys pressed inside the frame, which never
-     * reach the page around it.
+     * anchor)` for a click that does not pin, `onKey(event)` for keys pressed inside the frame, which never reach
+     * the page around it, and `onAway(pathname)` when the frame left the item's page by itself; `restore()`
+     * brings the page back.
      */
     function createViewer(host, item, options) {
         const state = {
@@ -1706,6 +1785,7 @@ const ReviewUI = (() => {
             onLive: options.onLive,
             onClick: options.onClick,
             onKey: options.onKey,
+            onAway: options.onAway,
             state,
             addPin: (anchor) => options.onAddPin(anchor),
             reportMissing: (indexes) => options.onMissing && options.onMissing(indexes),
@@ -1807,6 +1887,9 @@ const ReviewUI = (() => {
                 if (surface.outline) {
                     surface.outline(elements, Boolean(flash));
                 }
+            },
+            restore() {
+                surface.restore();
             },
             destroy() {
                 surface.destroy();
