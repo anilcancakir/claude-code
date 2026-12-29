@@ -313,16 +313,25 @@
             renderEntry(key, true);
             return;
         }
-        if (!await sendAnswer(key, verdict)) {
-            renderEntry(key, true);
+        const { name, title } = entityOf(key);
+        const sent = await sendAnswer(key, verdict);
+        // The reviewer may have moved on while the answer was on its way.
+        const stayed = key === (state.path ? demoItemKey() : state.cursor);
+        if (!sent) {
+            if (stayed) {
+                renderEntry(key, true);
+            } else {
+                state.message = `${name || title}: ${state.message}`;
+                render();
+            }
             return;
         }
-        if (state.path) {
+        if (stayed && !state.path) {
+            go(currentIndex(entries()) + 1);
+        } else {
             // A demo stays on the screen it judged; the next one is reached by walking.
             state.message = "";
             render();
-        } else {
-            go(currentIndex(entries()) + 1);
         }
         refresh();
     }
