@@ -93,16 +93,13 @@ const ReviewDemo = (() => {
         return matching((name) => name === bare);
     }
 
-    function pathOf(item) {
-        return new URL(UI.fileUrl(item.src), location.href).pathname;
-    }
-
     /** The other item that shows the file at `pathname`; of several, the one as wide as `item`. */
     function itemAt(pathname, item, items) {
-        if (item.src && pathname === pathOf(item)) {
+        const path = UI.plainPath(pathname);
+        if (item.src && path === UI.filePath(item)) {
             return null;
         }
-        const found = items.filter((other) => other.src && other.status !== "archived" && pathOf(other) === pathname);
+        const found = items.filter((other) => other.src && other.status !== "archived" && UI.filePath(other) === path);
 
         return found.find((other) => other.width === item.width) || found[0] || null;
     }
@@ -164,6 +161,13 @@ const ReviewDemo = (() => {
             && (!outer.matches(CONTROLS) || fold(controlName(outer)) === fold(controlName(inner)));
     }
 
+    /** Whether a press on a linked `element` does nothing: it is off, or it only wraps a control that is. */
+    function leadsOff(element) {
+        const inner = [...element.querySelectorAll(CONTROLS)];
+
+        return isOff(element) || (inner.length === 1 && isOff(inner[0]) && standsFor(element, inner[0]));
+    }
+
     /** The routes of the innermost linked control around `target`, and whether that control is off. */
     function hit(target, routes) {
         let inner = null;
@@ -172,7 +176,7 @@ const ReviewDemo = (() => {
             if (found.length) {
                 return {
                     routes: !inner || standsFor(node, inner) ? found : [],
-                    off: isOff(node),
+                    off: leadsOff(node),
                 };
             }
             if (!inner && node.localName !== "label" && node.matches(CONTROLS)) {
@@ -204,7 +208,7 @@ const ReviewDemo = (() => {
         const own = target.ownerDocument.location;
 
         return Boolean(anchor) && anchor.protocol !== "javascript:"
-            && (anchor.origin !== own.origin || anchor.pathname !== own.pathname);
+            && (anchor.origin !== own.origin || UI.plainPath(anchor.pathname) !== UI.plainPath(own.pathname));
     }
 
     // ---- The path walked: `#demo=<id>` names the screen, history.state holds the steps that led to it ---------
@@ -272,7 +276,7 @@ const ReviewDemo = (() => {
         routesOf,
         itemAt,
         hit,
-        isOff,
+        leadsOff,
         controlAt,
         isButton,
         isBack,

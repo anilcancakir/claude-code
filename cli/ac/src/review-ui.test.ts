@@ -148,6 +148,40 @@ test.skipIf(CHROME === undefined)("a demo keeps the frame and the panel on the s
     expect(dom).toMatch(/<button[^>]*title="GİRİŞ YAP"/);
 }, 60_000);
 
+test.skipIf(CHROME === undefined)("a demo reads file names as a browser writes them and stays where a control is off", async () => {
+    const root = mkdtempSync(join(tmpdir(), "ac-review-demo-"));
+    roots.push(root);
+    const { store } = ReviewStore.init(root, { title: "T", lang: "en" });
+    const later = (code: string) => `<script>onload = () => setTimeout(() => { ${code} }, 300)</script>`;
+    writeFileSync(
+        join(root, "a.html"),
+        `<!DOCTYPE html><a href="b@2+x.html">On</a>${later("document.querySelector('a').click()")}`,
+    );
+    // A disabled button sends no click, only the pointer's events.
+    const press = "document.querySelector('button').dispatchEvent(new PointerEvent('pointerup', { bubbles: true }))";
+    writeFileSync(
+        join(root, "b@2+x.html"),
+        `<!DOCTYPE html><div class="wrap"><button disabled>Pay</button></div>${later(press)}`,
+    );
+    const screen = { kind: "html" as const, width: 390 };
+    upsertItem(store, { ...screen, id: "a", name: "A", src: "a.html" });
+    upsertItem(store, {
+        ...screen,
+        id: "b",
+        name: "B",
+        src: "b@2+x.html",
+        links: [{ to: "a", label: "Paid", control: "css:.wrap" }],
+    });
+    const server = await startReviewServer({ root, port: 0 });
+    servers.push(server);
+
+    const dom = await renderedDom(CHROME ?? "", new URL("/review#demo=a", server.url).href, join(root, "profile"));
+
+    expect(dom).toMatch(/<title>B · /);
+    expect(dom).toContain("Step 2");
+    expect(dom).toMatch(/class="rv-demo-notice"[^>]*><span>“Pay” is off until/);
+}, 60_000);
+
 /** The page's DOM once its scripts and the frames' late measure (1 s) have run. */
 async function renderedDom(chrome: string, url: string, profile: string): Promise<string> {
     const child = Bun.spawn(

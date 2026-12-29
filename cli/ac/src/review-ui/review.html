@@ -270,17 +270,19 @@
         return Boolean(draft.note.trim()) || draft.pins.some((pin) => pin.text.trim());
     }
 
-    /** Sends the draft of `key` as `verdict`. On a failure the draft stays, `state.message` says why. */
+    /**
+     * Sends the draft of `key` as `verdict`. On a failure the draft stays, `state.message` says why. It also
+     * stays when it was changed while the answer was on its way.
+     */
     async function sendAnswer(key, verdict) {
         const draft = draftOf(key);
         clearTimeout(state.timers.get(key));
         state.timers.delete(key);
         const sent = {
             verdict,
-            note: draft.note,
-            pins: draft.pins,
-            option: draft.option,
+            ...structuredClone(draft),
         };
+        const before = JSON.stringify(draft);
         try {
             await UI.postJson("/api/answer", {
                 ...parseKey(key),
@@ -292,6 +294,11 @@
             return false;
         }
         state.answers.set(key, sent);
+        if (JSON.stringify(draftOf(key)) !== before) {
+            // The answer cleared the stored draft too.
+            flushDraft(key, false);
+            return true;
+        }
         state.drafts.delete(key);
         state.dirty.delete(key);
         markSaved();
@@ -573,12 +580,22 @@
         renderEntry(key, false);
     }
 
-    /** When the item last changed, the reviewer's own answer left out, so answering never reloads the frame. */
+    /**
+     * When the item last changed, the reviewer's own answer left out, so answering never reloads the frame. A
+     * redraw noted just before that answer still counts: both can arrive with one poll.
+     */
     function drawnAt(item) {
         const last = item.notes[item.notes.length - 1];
         const answered = Boolean(last) && last.by === "user" && last.at === item.updated;
-        if (!answered || !state.drawn.has(item.id)) {
+        const known = state.drawn.get(item.id);
+        if (!answered || !known) {
             state.drawn.set(item.id, item.updated);
+        } else {
+            const noted = item.notes.filter((note) => note.by === "agent").map((note) => note.at);
+            state.drawn.set(item.id, [
+                known,
+                ...noted,
+            ].sort().pop());
         }
 
         return state.drawn.get(item.id);
@@ -1096,14 +1113,19 @@
     }
 
     async function sendUnsent() {
+        const failed = [];
         state.sending = true;
         state.message = "";
         renderEntry(demoItemKey(), true);
         for (const key of unsentKeys().filter((candidate) => saysWhat(draftOf(candidate)))) {
+            const { name } = entityOf(key) || {
+                name: parseKey(key).id,
+            };
             if (!await sendAnswer(key, "revise")) {
-                break;
+                failed.push(`${name}: ${state.message}`);
             }
         }
+        state.message = failed.join(" · ");
         state.sending = false;
         if (state.path && demoItem()) {
             renderEntry(demoItemKey(), true);
@@ -1143,6 +1165,9 @@
     }
 
     function setPinMode(on) {
+        if (!demoItem()) {
+            return;
+        }
         state.demo.pinMode = on;
         state.demo.choice = null;
         state.demo.notice = null;
@@ -1165,8 +1190,11 @@
         }
     }
 
-    /** Keys pressed inside the frame count too, unless a field of the screen has them. */
+    /** Keys pressed inside the frame count too, unless a field or a handler of the screen has them. */
     function demoFrameKey(event) {
+        if (event.defaultPrevented) {
+            return;
+        }
         const field = event.key !== "Escape" && event.target.closest("input,textarea,select,[contenteditable]");
         if (!field && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey) {
             demoKey(event);
@@ -1199,21 +1227,27 @@
     function noticeIdle(control, anchor) {
         const { path } = state;
         const doc = control.ownerDocument;
+        const view = doc.defaultView;
         let busy = false;
         const work = () => {
             busy = true;
         };
-        const observer = new doc.defaultView.MutationObserver(work);
+        const observer = new view.MutationObserver(work);
         observer.observe(doc.documentElement, {
             attributes: true,
             characterData: true,
             childList: true,
             subtree: true,
         });
+        // A popover and a `:target` sheet open without a change in the document.
         doc.addEventListener("scroll", work, true);
+        doc.addEventListener("toggle", work, true);
+        view.addEventListener("hashchange", work);
         setTimeout(() => {
             observer.disconnect();
             doc.removeEventListener("scroll", work, true);
+            doc.removeEventListener("toggle", work, true);
+            view.removeEventListener("hashchange", work);
             // Without a window the page was left meanwhile, which `demoAway` answers.
             if (busy || !doc.defaultView || state.path !== path || state.demo.pinMode) {
                 return;
@@ -1246,6 +1280,9 @@
 
         // 1. A linked control that is off, or leads to a screen nobody registered yet, says so.
         if (hit.routes.length && hit.off) {
+            if (Demo.leavesScreen(target)) {
+                event.preventDefault();
+            }
             setNotice(t("demoOffPressed", {
                 name: name || hit.routes[0].link.label,
             }), anchor);
@@ -1308,7 +1345,7 @@
             link.to,
             link.label,
             elements.length > 0,
-            elements.every(Demo.isOff),
+            elements.every(Demo.leadsOff),
         ];
     }
 
@@ -1416,7 +1453,7 @@
         const how = [
             link.label,
             link.control && !link.control.startsWith("css:") && link.control !== link.label ? `“${link.control}”` : "",
-            elements.length && elements.every(Demo.isOff) ? t("demoOff") : "",
+            elements.length && elements.every(Demo.leadsOff) ? t("demoOff") : "",
         ].filter(Boolean).join(" · ");
         // Asked for when pointed at: the screen may have drawn its button anew since this row was built.
         const controls = () => state.demo.routes
