@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.66.0] - 2026-12-29
+
 ### Added
 
 - Projects can be kept out of `search-history`. `AC_HISTORY_PRIVATE_PROJECTS` takes project folders separated by `:`; their conversations are found only from a session started inside one of them, in every output mode; `ac history search` in a shell goes by the folder it runs in. Before, an agent of any project could read what was said in every other one, and act on it there.
