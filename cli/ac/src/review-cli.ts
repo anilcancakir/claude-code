@@ -12,6 +12,7 @@ import {
     upsertDecision,
     upsertGroup,
     upsertItem,
+    upsertLink,
 } from "./review-hub.ts";
 import type { ItemInput } from "./review-hub.ts";
 import {
@@ -20,6 +21,7 @@ import {
     ITEM_STATUSES,
     kindForPath,
     LANGS,
+    parseId,
     parseOneOf,
     ReviewError,
 } from "./review-model.ts";
@@ -31,6 +33,7 @@ import type {
     Hub,
     Item,
     ItemStatus,
+    Link,
     Note,
     Pin,
     ReviewEvent,
@@ -161,7 +164,13 @@ export function registerReviewCommands(program: Command): void {
         .option("--brief <value>", "What the reviewer should look at.")
         .option("--summary <value>", "One-line summary.")
         .option("--status <value>", `Status (default review for a new item): ${ITEM_STATUSES.join("|")}.`)
-        .option("--link <to=label>", "Link to another item (repeatable).", collect, [])
+        .option(
+            "--link <to=label[::control]>",
+            "Link to another item (repeatable). The control is what the user presses in the screen: its visible name "
+                + "or css:<selector>; without one the label is taken as the name.",
+            collect,
+            [],
+        )
         .option("--meta <key=value>", "Free metadata (repeatable).", collect, [])
         .option("--note <value>", "Append an agent note.")
         .action(guarded((id: string, opts: AddOpts): void => {
@@ -187,10 +196,7 @@ export function registerReviewCommands(program: Command): void {
                 }),
                 brief: opts.brief,
                 summary: opts.summary,
-                links: opts.link.length === 0 ? undefined : opts.link.map((raw) => {
-                    const [to, label] = splitPair(raw, "--link", "to=label");
-                    return { to, label };
-                }),
+                links: opts.link.length === 0 ? undefined : opts.link.map((raw) => parseLinkFlag(raw, "--link")),
                 meta: opts.meta.length === 0
                     ? undefined
                     : Object.fromEntries(opts.meta.map((raw) => splitPair(raw, "--meta", "key=value"))),
@@ -198,6 +204,13 @@ export function registerReviewCommands(program: Command): void {
             };
             const item = upsertItem(store, input);
             print(`${existed ? "updated" : "added"} ${item.id} (${item.status})`);
+        }));
+
+    sub("link <id> <to=label[::control]>", "Add one link to an item, or set the control of the one with this label.")
+        .action(guarded((id: string, raw: string, opts: DirOpts): void => {
+            const link = parseLinkFlag(raw, "link");
+            const { added } = upsertLink(openStore(opts), id, link);
+            print(`${added ? "added" : "updated"} link ${id} -> ${link.to}`);
         }));
 
     const decisionHelp = "Put a question with options to the user, or update the one with this id.";
@@ -414,6 +427,21 @@ function splitPair(raw: string, flag: string, shape: string): [string, string] {
         throw new ReviewError(`${flag} must look like ${shape}, got "${raw}"`);
     }
     return [raw.slice(0, index), raw.slice(index + 1)];
+}
+
+/** Reads `to=label[::control]`; the control starts after the first `::`, so a selector may hold more of them. */
+function parseLinkFlag(raw: string, flag: string): Link {
+    const shape = "to=label[::control]";
+    const [to, text] = splitPair(raw, flag, shape);
+    const index = text.indexOf("::");
+    if (index === -1) {
+        return { to: parseId(to, flag), label: text };
+    }
+    const control = text.slice(index + 2);
+    if (control === "") {
+        throw new ReviewError(`${flag} must look like ${shape}, got "${raw}"`);
+    }
+    return { to: parseId(to, flag), label: text.slice(0, index), control };
 }
 
 /** The file flags `add` and `decision` share. */
@@ -643,7 +671,10 @@ function showLines(entity: Item | Decision): string[] {
                 `version ${version.label}`,
                 `${version.src}${version.note === undefined ? "" : ` (${oneLine(version.note)})`}`,
             ]),
-            ...entity.links.map((link): [string, string] => [`link ${link.to}`, link.label]),
+            ...entity.links.map((link): [string, string] => [
+                `link ${link.to}`,
+                link.control === undefined ? link.label : `${link.label} [${link.control}]`,
+            ]),
             ...Object.entries(entity.meta).map(([key, value]): [string, string] => [`meta ${key}`, value]),
             ["updated", entity.updated],
         ];

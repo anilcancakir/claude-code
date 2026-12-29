@@ -867,6 +867,22 @@
         }
     }
 
+    /** Starts a demo of the flow at `item`, on the review page. The node around it must not hear the press. */
+    function demoLink(item, label) {
+        const stop = (event) => event.stopPropagation();
+
+        return h("a", {
+            "class": "rv-button rv-flow-play",
+            "href": `review#demo=${encodeURIComponent(item.id)}`,
+            "title": t("demoStart"),
+            "aria-label": t("demoOf", {
+                name: item.name,
+            }),
+            "onclick": stop,
+            "onkeydown": stop,
+        }, label);
+    }
+
     /** A node's thumbnail is mounted only once it nears the viewport, so a hundred nodes stay cheap. */
     function flowNode(item) {
         const sig = itemSig(item);
@@ -897,6 +913,9 @@
             title: item.name,
             text: item.name,
         }), UI.statusChip(item.status)));
+        if (!UI.staticData) {
+            node.append(demoLink(item, "▶"));
+        }
         pendingThumbs.set(thumb, item);
         thumbLoader.observe(thumb);
         if (cached) {
@@ -1202,6 +1221,10 @@
             ]));
 
         return [
+            UI.staticData || !(item.links.length || incoming.length) ? null : h("a", {
+                class: "rv-button rv-button--primary rv-demo-start",
+                href: `review#demo=${encodeURIComponent(item.id)}`,
+            }, `▶ ${t("demoStart")}`),
             box(t("brief"), item.brief),
             box(t("itemSummary"), item.summary),
             UI.specBox(item),

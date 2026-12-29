@@ -23,9 +23,11 @@
 <main id="main"></main>
 <script src="data.js"></script>
 <script src="ui/common.js"></script>
+<script src="ui/demo.js"></script>
 <script>
 (() => {
     const UI = ReviewUI;
+    const Demo = ReviewDemo;
     const { t, h } = UI;
     const DRAFT_DELAY = 600;
     const END = "end";
@@ -44,6 +46,14 @@
         sending: false,
         sent: null,
         version: null,
+        // While the page walks a flow (`#demo=<id>`): the steps walked, and what the screen shown offers.
+        path: Demo.readPath(),
+        demo: {
+            pinMode: false,
+            routes: [],
+            choice: null,
+            notice: null,
+        },
     };
     let viewer = null;
     let viewerSig = "";
@@ -225,6 +235,10 @@
         if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || textFieldFocused() || !state.hub) {
             return;
         }
+        if (state.path) {
+            demoKey(event);
+            return;
+        }
         const index = currentIndex(entries());
         if (event.key === "ArrowRight") {
             go(index + 1);
@@ -236,7 +250,7 @@
     // ---- Answers ---------------------------------------------------------------------------------------
 
     async function answer(verdict) {
-        const key = state.cursor;
+        const key = state.path ? demoItemKey() : state.cursor;
         const draft = draftOf(key);
         if (verdict === "revise" && !draft.note.trim() && !draft.pins.some((pin) => pin.text.trim())) {
             state.message = t("reviseNeedsNote");
@@ -266,7 +280,13 @@
         state.drafts.delete(key);
         state.dirty.delete(key);
         markSaved();
-        go(currentIndex(entries()) + 1);
+        if (state.path) {
+            // A demo stays on the screen it judged; the next one is reached by walking.
+            state.message = "";
+            render();
+        } else {
+            go(currentIndex(entries()) + 1);
+        }
         refresh();
     }
 
@@ -296,7 +316,17 @@
             n: hub.round,
         });
         document.getElementById("title").textContent = hub.title;
-        document.getElementById("hub-link").textContent = t("openHub");
+        const link = document.getElementById("hub-link");
+        link.textContent = state.path ? t("demoBackToFlow") : t("openHub");
+        link.setAttribute("href", state.path ? "./#flow" : "./");
+        if (state.path) {
+            document.getElementById("round").textContent = t("demo");
+            document.getElementById("count").textContent = t("demoStep", {
+                n: state.path.length,
+            });
+            document.getElementById("progress").replaceChildren();
+            return;
+        }
         document.getElementById("count").textContent = t("answeredCount", {
             done,
             total: list.length,
@@ -474,6 +504,7 @@
                 class: "rv-options rv-options--cards",
             }),
             info: h("div"),
+            flow: h("div"),
             edit: h("div"),
             history: h("div"),
             foot: h("div", {
@@ -484,8 +515,10 @@
             class: "rv-panel",
         }, h("div", {
             class: "rv-panel-body",
-        }, regions.info, regions.edit, regions.history), regions.foot));
-        if (parseKey(key).target === "item") {
+        }, regions.info, regions.flow, regions.edit, regions.history), regions.foot));
+        if (state.path) {
+            buildDemoStage();
+        } else if (parseKey(key).target === "item") {
             regions.stage.append(regions.versionBar, regions.viewerHost);
         } else {
             regions.viewerHost.className = "rv-decision-artifact";
@@ -546,6 +579,7 @@
                     node.hidden = !state.missing.has(Number(node.dataset.missing));
                 });
             },
+            ...(state.path ? demoViewer(item) : {}),
         } : {
             editable: false,
         });
@@ -706,7 +740,11 @@
             isItem ? box(t("brief"), entity.brief) : null,
             isItem ? box(t("itemSummary"), entity.summary) : null,
             isItem ? UI.specBox(entity) : null,
-            isItem ? UI.versionsList(entity, state.version, (index) => pickVersion(key, index)) : null,
+            isItem && !state.path ? UI.versionsList(entity, state.version, (index) => pickVersion(key, index)) : null,
+            isItem && !state.path && entity.links.length ? h("a", {
+                class: "rv-button rv-demo-start",
+                href: `#demo=${encodeURIComponent(entity.id)}`,
+            }, `▶ ${t("demoStart")}`) : null,
         ].filter(Boolean));
     }
 
@@ -855,6 +893,18 @@
         if (choose) {
             choose.disabled = draftOf(key).option === null;
         }
+        if (state.path) {
+            regions.foot.replaceChildren(h("div", {
+                class: "rv-actions",
+            }, [
+                button(t("revise"), "revise"),
+                [
+                    "approved",
+                    "archived",
+                ].includes(entity.status) ? null : button(t("approve"), "approved", "rv-button--primary"),
+            ]));
+            return;
+        }
         regions.foot.replaceChildren(
             h("div", {
                 class: "rv-actions",
@@ -898,6 +948,10 @@
             renderDecisionStage(key, entity);
         }
         renderInfo(key, entity, isItem);
+        if (state.path) {
+            renderDemoTools();
+            renderDemoFlow(entity);
+        }
         const typing = regions.edit.contains(document.activeElement) && textFieldFocused();
         if (force || !typing) {
             renderEdit(key, entity, isItem);
@@ -909,11 +963,342 @@
         renderFoot(key, entity, isItem);
     }
 
+    // ---- Demo: walk the flow by pressing the buttons of the screen -----------------------------------------
+
+    function demoItem() {
+        const { id } = state.path[state.path.length - 1];
+
+        return state.hub.items.find((item) => item.id === id) || null;
+    }
+
+    function demoItemKey() {
+        return keyOf("item", state.path[state.path.length - 1].id);
+    }
+
+    function readDemo() {
+        state.path = Demo.readPath();
+        state.message = "";
+        state.demo.routes = [];
+        state.demo.choice = null;
+        state.demo.notice = null;
+        // The layout of a demo and of the queue differ, also for the same item.
+        delete main.dataset.key;
+        render();
+    }
+
+    function step(id, via) {
+        Demo.pushStep(state.path, id, via);
+        readDemo();
+    }
+
+    function back() {
+        Demo.backTo(state.path, state.path.length - 2);
+    }
+
+    function restart() {
+        Demo.backTo(state.path, 0);
+    }
+
+    function setPinMode(on) {
+        state.demo.pinMode = on;
+        state.demo.choice = null;
+        state.demo.notice = null;
+        if (viewer) {
+            viewer.setPinMode(on);
+        }
+        renderDemoTools();
+    }
+
+    function demoKey(event) {
+        const act = {
+            ArrowLeft: back,
+            r: restart,
+            c: () => setPinMode(!state.demo.pinMode),
+            Escape: () => setPinMode(false),
+        }[event.key];
+        if (act) {
+            event.preventDefault();
+            act();
+        }
+    }
+
+    /** Keys pressed inside the frame count too, unless a field of the screen has them. */
+    function demoFrameKey(event) {
+        const field = event.target.closest("input,textarea,select,[contenteditable]");
+        if (!field && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey) {
+            demoKey(event);
+        }
+    }
+
+    function follow(routes, name) {
+        if (routes.length === 1) {
+            step(routes[0].link.to, name || routes[0].link.label);
+            return;
+        }
+        state.demo.choice = {
+            name,
+            routes,
+        };
+        state.demo.notice = null;
+        renderDemoTools();
+    }
+
+    /** A click on the screen outside pin mode: a linked control leads on, any other is the screen's own. */
+    function demoClick(event, target, anchor) {
+        // Read anew, because a screen redraws its own buttons as it is used.
+        const routes = Demo.routesOf(demoItem(), state.hub.items, target.ownerDocument);
+        state.demo.routes = routes;
+        const known = (route) => state.hub.items.some((item) => item.id === route.link.to);
+        state.demo.choice = null;
+        state.demo.notice = null;
+        const found = Demo.hit(target, routes).filter(known);
+        const control = Demo.controlAt(target);
+        if (found.length) {
+            event.preventDefault();
+            event.stopPropagation();
+            follow(found, control ? Demo.controlName(control) : "");
+            return;
+        }
+        if (control && Demo.leavesScreen(control)) {
+            event.preventDefault();
+        }
+        if (control && Demo.isBack(control) && state.path.length > 1) {
+            event.preventDefault();
+            event.stopPropagation();
+            back();
+            return;
+        }
+        if (control) {
+            state.demo.notice = {
+                text: t("demoUnlinked", {
+                    name: Demo.controlName(control),
+                }),
+                anchor,
+            };
+        } else {
+            const elements = routes.filter(known).flatMap((route) => route.elements);
+            viewer.outline(elements, true);
+            state.demo.notice = {
+                text: elements.length ? t("demoMissed") : t("demoNoRoutes"),
+            };
+        }
+        renderDemoTools();
+    }
+
+    /** What a row says about its control, so the list is redrawn only when that changed. */
+    function routeState({ link, elements }) {
+        return [
+            link.to,
+            link.label,
+            elements.length > 0,
+            elements.every(Demo.isOff),
+        ];
+    }
+
+    function demoViewer(item) {
+        return {
+            screen: regions.viewerHost,
+            pinMode: state.demo.pinMode,
+            onClick: demoClick,
+            onKey: demoFrameKey,
+            onLive: (doc) => {
+                const known = JSON.stringify(state.demo.routes.map(routeState));
+                state.demo.routes = Demo.routesOf(item, state.hub.items, doc);
+                if (JSON.stringify(state.demo.routes.map(routeState)) !== known) {
+                    renderDemoFlow(item);
+                }
+            },
+        };
+    }
+
+    function buildDemoStage() {
+        regions.stage.classList.add("rv-demo-stage");
+        regions.viewerHost.className = "rv-demo-screen";
+        regions.tools = h("div", {
+            class: "rv-toolbar",
+        });
+        regions.notice = h("div", {
+            class: "rv-demo-notice",
+            role: "status",
+        });
+        regions.stage.append(regions.tools, regions.viewerHost, regions.notice);
+    }
+
+    function demoChoice({ name, routes }) {
+        return h("div", {
+            class: "rv-demo-choice",
+        }, h("b", {
+            text: t("demoCase", {
+                name,
+            }),
+        }), h("div", {
+            class: "rv-links rv-links--stacked",
+        }, routes.map(({ link }) => h("button", {
+            type: "button",
+            onclick: () => step(link.to, link.label || name),
+        }, h("span", {
+            text: link.label,
+        }), h("small", {
+            text: `→ ${entityOf(keyOf("item", link.to)).name}`,
+        })))));
+    }
+
+    function renderDemoTools() {
+        const { pinMode, choice, notice } = state.demo;
+        const item = demoItem();
+        const live = Boolean(item) && item.kind === "html" && Boolean(item.src);
+        const mode = (label, on) => h("button", {
+            "type": "button",
+            "class": pinMode === on ? "is-on" : "",
+            "aria-pressed": String(pinMode === on),
+            "onclick": () => setPinMode(on),
+        }, label);
+        const move = (label, onclick) => h("button", {
+            type: "button",
+            class: "rv-button rv-button--quiet",
+            disabled: state.path.length === 1,
+            onclick,
+        }, label);
+        regions.tools.replaceChildren(...[
+            move(`‹ ${t("demoBack")}`, back),
+            live ? h("div", {
+                class: "rv-segment",
+            }, mode(t("demoWalk"), false), mode(t("demoPin"), true)) : null,
+            move(`↺ ${t("demoRestart")}`, restart),
+        ].filter(Boolean));
+        if (choice) {
+            regions.notice.replaceChildren(demoChoice(choice));
+            return;
+        }
+        const hint = live ? t(pinMode ? "demoPinHint" : "demoWalkHint") : "";
+        regions.notice.replaceChildren(...[
+            h("span", {
+                text: notice ? notice.text : hint,
+            }),
+            notice && notice.anchor ? h("button", {
+                type: "button",
+                class: "rv-button rv-button--quiet",
+                onclick: () => {
+                    state.demo.notice = null;
+                    addPin(demoItemKey(), notice.anchor);
+                },
+            }, t("demoPinIt")) : null,
+        ].filter(Boolean));
+    }
+
+    /** A row for one way out: where it leads, what takes one there, and its control framed on the screen. */
+    function demoOutRow({ link, elements }) {
+        const target = entityOf(keyOf("item", link.to));
+        const how = [
+            link.label,
+            link.control && !link.control.startsWith("css:") && link.control !== link.label ? `“${link.control}”` : "",
+            elements.length ? "" : t("demoNoControl"),
+            elements.length && elements.every(Demo.isOff) ? t("demoOff") : "",
+        ].filter(Boolean).join(" · ");
+        // Asked for when pointed at: the screen may have drawn its button anew since this row was built.
+        const controls = () => state.demo.routes
+            .filter((route) => route.link.to === link.to && route.link.label === link.label)
+            .flatMap((route) => route.elements);
+        if (!target) {
+            return h("div", {
+                class: "rv-link-missing",
+            }, h("span", {
+                class: "rv-mono",
+                text: `${link.label} → ${link.to}`,
+            }), h("small", {
+                text: t("notInHub"),
+            }));
+        }
+        const frame = () => viewer && viewer.outline(controls());
+        const unframe = () => viewer && viewer.outline([]);
+
+        return h("button", {
+            type: "button",
+            class: elements.length ? "" : "is-loose",
+            onclick: () => step(target.id, link.label),
+            onpointerenter: frame,
+            onpointerleave: unframe,
+            onfocus: frame,
+            onblur: unframe,
+        }, h("span", {
+            text: `→ ${target.name}`,
+        }), h("small", {
+            text: how,
+        }));
+    }
+
+    function demoInRow(source, link, arrived) {
+        return h("button", {
+            type: "button",
+            class: arrived ? "is-on" : "",
+            onclick: () => step(source.id, null),
+        }, h("span", {
+            text: `← ${source.name}`,
+        }), h("small", {
+            text: arrived ? `${link.label} · ${t("demoArrived")}` : link.label,
+        }));
+    }
+
+    function renderDemoFlow(item) {
+        const { path, hub } = state;
+        // Until the page is up nothing is known of its controls; a row works all the same.
+        const routes = state.demo.routes.length ? state.demo.routes : Demo.routesOf(item, hub.items, null);
+        const arrivedFrom = path.length > 1 ? path[path.length - 2].id : null;
+        const incoming = hub.items.filter((source) => source.status !== "archived").flatMap((source) => source.links
+            .filter((link) => link.to === item.id)
+            .map((link) => demoInRow(source, link, source.id === arrivedFrom)));
+        const section = (label, rows, className) => [
+            h("div", {
+                class: "rv-label",
+                text: label,
+            }),
+            rows.length ? h("div", {
+                class: className,
+            }, rows) : h("p", {
+                class: "rv-muted",
+                text: t("none"),
+            }),
+        ];
+        regions.flow.replaceChildren(...[
+            path.length > 1 ? section(t("demoPath"), path.map((entry, index) => {
+                const walked = entityOf(keyOf("item", entry.id));
+
+                return h("button", {
+                    "type": "button",
+                    "disabled": index === path.length - 1,
+                    "title": entry.via,
+                    "onclick": () => Demo.backTo(path, index),
+                }, walked ? walked.name : entry.id);
+            }), "rv-demo-path") : [],
+            section(t("demoOut"), routes.map(demoOutRow), "rv-links rv-links--stacked"),
+            section(t("demoIn"), incoming, "rv-links rv-links--stacked"),
+        ].flat());
+    }
+
+    function renderDemo() {
+        const item = demoItem();
+        if (!item) {
+            setScreen("rv-scroll", h("div", {
+                class: "rv-center",
+            }, h("h2", {
+                text: t("demoUnknown"),
+            }), hubLink(t("backToHub"))));
+            return;
+        }
+        renderEntry(demoItemKey(), false);
+    }
+
+    window.addEventListener("popstate", readDemo);
+
     function render() {
         if (!state.hub) {
             return;
         }
         renderHeader();
+        if (state.path) {
+            renderDemo();
+            return;
+        }
         if (state.sent) {
             renderSent();
             return;

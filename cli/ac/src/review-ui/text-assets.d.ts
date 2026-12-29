@@ -10,6 +10,11 @@ declare module "*/review-ui/common.js" {
     export default text;
 }
 
+declare module "*/review-ui/demo.js" {
+    const text: string;
+    export default text;
+}
+
 declare module "*/label-ui/label.js" {
     const text: string;
     export default text;

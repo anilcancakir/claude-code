@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DISABLE_CODE_SIGN_CLONE, findChrome } from "./design-shot.ts";
-import { upsertDecision } from "./review-hub.ts";
+import { upsertDecision, upsertItem } from "./review-hub.ts";
 import { startReviewServer } from "./review-server.ts";
 import type { RunningReviewServer } from "./review-server.ts";
 import { ReviewStore } from "./review-store.ts";
@@ -68,6 +68,49 @@ test.skipIf(CHROME === undefined)("a live frame shows its document as a screen w
         return [label, Number(frame.match(/height: (\d+)px/)?.[1])];
     }));
     expect(heights).toEqual(Object.fromEntries(FRAMES.map(({ label, height }) => [label, height])));
+}, 60_000);
+
+test.skipIf(CHROME === undefined)("a demo follows the buttons of the screens and asks which case one stands for", async () => {
+    const root = mkdtempSync(join(tmpdir(), "ac-review-demo-"));
+    roots.push(root);
+    const { store } = ReviewStore.init(root, { title: "T", lang: "en" });
+    // Each screen presses its own button once it is up, as a reviewer would.
+    const press = "<script>onload = () => setTimeout(() => document.querySelector('button').click(), 300)</script>";
+    writeFileSync(join(root, "a.html"), `<!DOCTYPE html><body><button>Go on</button>${press}</body>`);
+    writeFileSync(join(root, "b.html"), `<!DOCTYPE html><body><button>Next</button><i>Skip</i>${press}</body>`);
+    const screen = { kind: "html" as const, width: 390 };
+    upsertItem(store, {
+        ...screen,
+        id: "a",
+        name: "Screen A",
+        src: "a.html",
+        links: [{ to: "b", label: "Go on (nothing entered)" }],
+    });
+    upsertItem(store, {
+        ...screen,
+        id: "b",
+        name: "Screen B",
+        src: "b.html",
+        links: [
+            { to: "a", label: "Found", control: "Next" },
+            { to: "c", label: "Not found", control: "Next" },
+            { to: "c", label: "Timed out" },
+        ],
+    });
+    upsertItem(store, { id: "c", name: "Screen C", body: "Not drawn yet." });
+    const server = await startReviewServer({ root, port: 0 });
+    servers.push(server);
+
+    const dom = await renderedDom(CHROME ?? "", new URL("/review#demo=a", server.url).href, join(root, "profile"));
+
+    const choice = dom.match(/<div class="rv-demo-choice">.*?<\/div><\/div>/s)?.[0] ?? "";
+    expect(dom).toContain("Step 2");
+    expect(dom).toMatch(/<iframe[^>]*src="files\/b\.html"/);
+    expect(choice.match(/<span>[^<]*<\/span><small>[^<]*<\/small>/g)).toEqual([
+        "<span>Found</span><small>→ Screen A</small>",
+        "<span>Not found</span><small>→ Screen C</small>",
+    ]);
+    expect(dom).toContain("Timed out · no button on the screen, press here");
 }, 60_000);
 
 /** The page's DOM once its scripts and the frames' late measure (1 s) have run. */

@@ -129,6 +129,25 @@ export function upsertItem(store: ReviewStore, input: ItemInput): Item {
     });
 }
 
+/** Adds `link` to an item, or replaces the one with the same target and label; the other links stay. */
+export function upsertLink(store: ReviewStore, id: string, link: Link): { added: boolean } {
+    return store.transact((hub) => {
+        const item = findItem(hub, id);
+        const index = item.links.findIndex((existing) => existing.to === link.to && existing.label === link.label);
+        const added = index === -1;
+        if (added) {
+            item.links.push(link);
+        } else {
+            item.links[index] = link;
+        }
+        item.updated = store.timestamp();
+        return {
+            result: { added },
+            event: { type: "upsert", target: "item", id, round: hub.round },
+        };
+    });
+}
+
 /** Adds a decision at the end, or updates the one with the same id in its position. */
 export function upsertDecision(store: ReviewStore, input: DecisionInput): Decision {
     const { note, ...fields } = input;
