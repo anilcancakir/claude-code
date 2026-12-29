@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.65.0] - 2026-12-29
+
 ### Added
 
 - `ac:review-hub` flows can be walked as a live demo. Start it at any screen of the Flow tab: the screen runs on the left at its phone or web size, pressing its real button opens the linked screen, and the right side shows the way you came, what leads on, what leads here, and takes pins and notes for the screen you are on. A press beside the buttons frames the ones that lead on; a button that stands for several cases asks which one. The header counts the screens seen, and notes left on other screens stay listed until one button sends them all.
