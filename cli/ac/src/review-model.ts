@@ -163,9 +163,14 @@ export interface Group {
     description?: string;
 }
 
+/**
+ * One way out of an item. `control` is what the user presses to take it, for a flow demo that follows real
+ * clicks: the control's visible name, or `css:<selector>`. Absent, the label is taken as that name.
+ */
 export interface Link {
     to: string;
     label: string;
+    control?: string;
 }
 
 /**
@@ -437,6 +442,7 @@ function parseLink(value: unknown, path: string): Link {
     return {
         to: parseId(link.to, at(path, "to")),
         label: string(link.label, at(path, "label")),
+        control: optional(link.control, at(path, "control"), nonEmpty),
     };
 }
 

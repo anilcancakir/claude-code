@@ -104,6 +104,27 @@ describe("ac review add", () => {
         expect(item?.notes.map((note) => note.text)).toEqual(["first draft"]);
     });
 
+    test("a link names its control after `::`, and `link` sets one link without restating the others", () => {
+        review([
+            "add", "you", "--dir", root, "--name", "You", "--body", "Height and weight.",
+            "--link", "face=Continue::Devam", "--link", "why=Nothing entered",
+        ]);
+        const set = review(["link", "you", "why=Nothing entered::css:.next", "--dir", root]);
+        const added = review(["link", "you", "back=Back", "--dir", root]);
+        const shown = review(["show", "you", "--dir", root]);
+        const unknown = review(["link", "ghost", "back=Back", "--dir", root]);
+
+        expect(set.out).toBe("updated link you -> why\n");
+        expect(added.out).toBe("added link you -> back\n");
+        expect(new ReviewStore(root).read().items[0]?.links).toEqual([
+            { to: "face", label: "Continue", control: "Devam" },
+            { to: "why", label: "Nothing entered", control: "css:.next" },
+            { to: "back", label: "Back" },
+        ]);
+        expect(shown.out).toContain("link face: Continue [Devam]\n");
+        expect(unknown.err).toBe("unknown item \"ghost\"\n");
+    });
+
     test("needs --name for a new item only; drawing a planned item without --status sends it to review", () => {
         const nameless = review(["add", "plan", "--dir", root, "--body", "A planned screen."]);
         review(["add", "plan", "--dir", root, "--name", "Plan", "--body", "A planned screen.", "--status", "planned"]);

@@ -1625,6 +1625,149 @@ textarea:focus-visible {
     opacity: 0.6;
 }
 
+.rv-flow-play {
+    position: absolute;
+    top: 8px;
+    right: 8px;
+    min-width: 44px;
+    padding: 8px;
+    text-align: center;
+}
+
+/* Demo: one device screen on the stage, whole, with its tools above and a line of help below */
+
+.rv-demo-start {
+    display: block;
+    margin: 16px 0;
+    text-align: center;
+}
+
+.rv-demo-stage {
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    padding: 16px 32px;
+}
+
+.rv-demo-stage .rv-toolbar {
+    flex: none;
+    justify-content: center;
+}
+
+.rv-demo-screen {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+}
+
+.rv-live--screen {
+    box-shadow: 0 12px 40px rgba(0, 0, 0, 0.35);
+}
+
+.rv-live--screen iframe {
+    transition: opacity 120ms ease-out;
+}
+
+.rv-live--screen.is-loading iframe {
+    opacity: 0;
+}
+
+.rv-outline {
+    position: absolute;
+    border-radius: var(--radius-m);
+    box-shadow: 0 0 0 3px var(--accent), 0 0 0 5px var(--surface);
+    background: color-mix(in srgb, var(--accent) 18%, transparent);
+}
+
+/* As long as OUTLINE_MS in common.js. */
+.rv-outline.is-flash {
+    animation: rv-flash 900ms ease-out both;
+}
+
+@keyframes rv-flash {
+    60% {
+        opacity: 1;
+    }
+
+    100% {
+        opacity: 0;
+    }
+}
+
+.rv-demo-notice {
+    position: relative;
+    flex: none;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    min-height: 44px;
+    margin-top: 8px;
+    color: var(--text-dim);
+    font-size: 14px;
+    text-align: center;
+}
+
+.rv-demo-choice {
+    position: absolute;
+    bottom: 0;
+    left: 50%;
+    transform: translateX(-50%);
+    width: min(420px, 100%);
+    padding: 16px;
+    border: 1px solid var(--accent);
+    border-radius: var(--radius-l);
+    background: var(--raised);
+    color: var(--text);
+    text-align: left;
+    box-shadow: 0 12px 40px rgba(0, 0, 0, 0.5);
+}
+
+.rv-demo-choice .rv-links {
+    margin-top: 12px;
+}
+
+.rv-links--stacked button,
+.rv-links--stacked .rv-link-missing {
+    flex-direction: column;
+    gap: 2px;
+}
+
+.rv-links .is-on {
+    border-color: var(--accent);
+}
+
+.rv-links .is-loose {
+    border-style: dashed;
+}
+
+.rv-demo-path {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px;
+}
+
+.rv-demo-path button {
+    padding: 4px 8px;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-s);
+    background: transparent;
+    color: var(--text-muted);
+    font-size: 13px;
+    cursor: pointer;
+}
+
+.rv-demo-path button:not(:last-child)::after {
+    content: " ›";
+}
+
+.rv-demo-path button:disabled {
+    border-color: var(--accent);
+    color: var(--text);
+    cursor: default;
+}
+
 .rv-flow-thumb {
     flex: none;
     display: flex;
@@ -1710,6 +1853,10 @@ textarea:focus-visible {
 
     .rv-stage {
         padding: 16px;
+    }
+
+    .rv-demo-stage {
+        height: 100dvh;
     }
 
     .rv-panel {

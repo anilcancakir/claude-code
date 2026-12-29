@@ -120,6 +120,29 @@ const ReviewUI = (() => {
             "showingVersion": "Showing an earlier version: {label}",
             "backToCurrent": "Back to current",
             "openLarge": "Open {name} large",
+            "demo": "Demo",
+            "demoStart": "Start the demo here",
+            "demoOf": "Start the demo at {name}",
+            "demoStep": "Step {n}",
+            "demoBackToFlow": "Back to the flow",
+            "demoBack": "Back",
+            "demoRestart": "Restart",
+            "demoWalk": "Walk",
+            "demoPin": "Pin",
+            "demoWalkHint": "Press the buttons of the screen. ← back, R restart, C pin.",
+            "demoPinHint": "Click what should change. Esc returns to walking.",
+            "demoPath": "The way here",
+            "demoOut": "From here",
+            "demoIn": "To here",
+            "demoNoControl": "no button on the screen, press here",
+            "demoOff": "off until the screen is filled in",
+            "demoCase": "“{name}”: which case?",
+            "demoUnlinked": "“{name}” leads nowhere in the flow.",
+            "demoPinIt": "Pin it",
+            "demoMissed": "The framed buttons lead on.",
+            "demoNoRoutes": "No button here leads on; use the list on the right.",
+            "demoUnknown": "This screen is not in the hub.",
+            "demoArrived": "you came from here",
         },
         tr: {
             "page.hub": "{title} · inceleme merkezi",
@@ -239,6 +262,29 @@ const ReviewUI = (() => {
             "showingVersion": "Önceki bir sürüm gösteriliyor: {label}",
             "backToCurrent": "Güncel sürüme dön",
             "openLarge": "{name} öğesini büyük aç",
+            "demo": "Demo",
+            "demoStart": "Demoyu buradan başlat",
+            "demoOf": "Demoyu {name} ekranından başlat",
+            "demoStep": "Adım {n}",
+            "demoBackToFlow": "Akışa dön",
+            "demoBack": "Geri",
+            "demoRestart": "Baştan",
+            "demoWalk": "Gez",
+            "demoPin": "İşaretle",
+            "demoWalkHint": "Ekrandaki düğmelere bas. ← geri, R baştan, C işaretle.",
+            "demoPinHint": "Değişmesi gereken yere tıkla. Esc ile gezmeye dönersin.",
+            "demoPath": "Geldiğin yol",
+            "demoOut": "Buradan nereye",
+            "demoIn": "Buraya nereden",
+            "demoNoControl": "ekranda düğmesi yok, buradan geç",
+            "demoOff": "ekran doldurulunca açılır",
+            "demoCase": "“{name}”: hangi durum?",
+            "demoUnlinked": "“{name}” akışta bir yere gitmiyor.",
+            "demoPinIt": "İşaretle",
+            "demoMissed": "Çerçeveli düğmeler ilerletir.",
+            "demoNoRoutes": "Bu ekranda ilerleten düğme yok; sağdaki listeden geç.",
+            "demoUnknown": "Bu ekran merkezde yok.",
+            "demoArrived": "buradan geldin",
         },
     };
     const VERDICTS = [
@@ -251,6 +297,8 @@ const ReviewUI = (() => {
     const QUOTE_CONTEXT = 32;
     const VIDEO_PIN_WINDOW = 0.75;
     const DEFAULT_FRAME_WIDTH = 390;
+    // As long as the `rv-flash` animation in app.css.
+    const OUTLINE_MS = 900;
     // A frame whose document cannot be measured gets a screen-like height: a phone below this width, else 16:10.
     const PORTRAIT_BELOW = 600;
     const PHONE_RATIO = 844 / 390;
@@ -948,6 +996,18 @@ const ReviewUI = (() => {
         }
     }
 
+    function queryAll(doc, selector) {
+        try {
+            return [...doc.querySelectorAll(selector)];
+        } catch (error) {
+            // As in queryAnchor: a selector written by hand can be malformed, and then matches nothing.
+            if (error instanceof DOMException && error.name === "SyntaxError") {
+                return [];
+            }
+            throw error;
+        }
+    }
+
     function toggleButton(label, on, onclick) {
         return h("button", {
             "type": "button",
@@ -1006,6 +1066,9 @@ const ReviewUI = (() => {
      * Live HTML surface: the iframe is sized to its document, measured at the height of a screen, so it scrolls
      * only when the document has no height of its own. It is scaled down when the column is narrower, and in pin
      * mode a capture-phase click listener turns clicks into `element` pins.
+     *
+     * With `ctx.screen`, an element, the frame is one screen of a device instead: it keeps the screen's height,
+     * scrolls inside, and is scaled to fit that element whole. Clicks outside pin mode go to `ctx.onClick`.
      */
     function liveSurface(ctx, item, host) {
         const width = item.width || DEFAULT_FRAME_WIDTH;
@@ -1021,9 +1084,12 @@ const ReviewUI = (() => {
         const layer = h("div", {
             class: "rv-layer",
         });
+        const outlines = h("div", {
+            class: "rv-layer",
+        });
         const box = h("div", {
-            class: "rv-live",
-        }, inner, layer);
+            class: ctx.screen ? "rv-live rv-live--screen is-loading" : "rv-live",
+        }, inner, outlines, layer);
         const hint = h("p", {
             class: "rv-hint",
         });
@@ -1031,6 +1097,8 @@ const ReviewUI = (() => {
         let scale = 1;
         let docObserver = null;
         let lateTimer = null;
+        let outlineTimer = null;
+        let liveTimer = null;
         // Opened from file:// the frame is another origin and contentDocument is null: the frame then keeps a
         // screen-like height, scrolls itself, and element pins fall back to their stored x, y.
         let opaque = false;
@@ -1048,7 +1116,8 @@ const ReviewUI = (() => {
         }
 
         function fit() {
-            scale = Math.min(1, (host.clientWidth || width) / width);
+            const room = ctx.screen && height ? ctx.screen.clientHeight / height : 1;
+            scale = Math.min(1, (host.clientWidth || width) / width, room);
             iframe.style.width = `${width}px`;
             iframe.style.height = `${height}px`;
             inner.style.transform = scale < 1 ? `scale(${scale})` : "";
@@ -1086,30 +1155,62 @@ const ReviewUI = (() => {
             if (!current || !current.documentElement) {
                 return;
             }
-            const size = documentSize(current.documentElement);
+            const size = ctx.screen ? {
+                height: screenHeight,
+                scrolls: true,
+            } : documentSize(current.documentElement);
             height = size.height;
             iframe.setAttribute("scrolling", size.scrolls ? "auto" : "no");
             fit();
         }
 
-        function onFrameClick(event) {
-            if (!ctx.state.pinMode) {
-                return;
-            }
-            event.preventDefault();
-            event.stopPropagation();
+        function clickAnchor(event, target) {
             const current = doc();
-            const target = event.target.nodeType === Node.ELEMENT_NODE ? event.target : event.target.parentElement;
             const rect = target.getBoundingClientRect();
             const root = current.documentElement;
-            ctx.addPin({
+
+            return {
                 kind: "element",
                 selector: cssPath(target, current),
                 x: round4(event.pageX / root.scrollWidth),
                 y: round4(event.pageY / root.scrollHeight),
                 fx: round4(rect.width ? (event.clientX - rect.left) / rect.width : 0.5),
                 fy: round4(rect.height ? (event.clientY - rect.top) / rect.height : 0.5),
-            });
+            };
+        }
+
+        function onFrameClick(event) {
+            const target = event.target.nodeType === Node.ELEMENT_NODE ? event.target : event.target.parentElement;
+            if (!ctx.state.pinMode) {
+                if (ctx.onClick) {
+                    ctx.onClick(event, target, clickAnchor(event, target));
+                }
+                return;
+            }
+            event.preventDefault();
+            event.stopPropagation();
+            ctx.addPin(clickAnchor(event, target));
+        }
+
+        /** Frames `elements` until the next call; with `flash` the frames fade by themselves. */
+        function outline(elements, flash) {
+            clearTimeout(outlineTimer);
+            outlines.replaceChildren(...elements.map((element) => {
+                const rect = element.getBoundingClientRect();
+
+                return h("span", {
+                    class: flash ? "rv-outline is-flash" : "rv-outline",
+                    style: {
+                        left: `${rect.left * scale}px`,
+                        top: `${rect.top * scale}px`,
+                        width: `${rect.width * scale}px`,
+                        height: `${rect.height * scale}px`,
+                    },
+                });
+            }));
+            if (flash) {
+                outlineTimer = setTimeout(() => outlines.replaceChildren(), OUTLINE_MS);
+            }
         }
 
         function applyPinMode() {
@@ -1135,16 +1236,33 @@ const ReviewUI = (() => {
             // The observer has to come from the frame's own realm to watch its elements.
             docObserver = new iframe.contentWindow.ResizeObserver(() => measure());
             docObserver.observe(current.documentElement);
-            current.addEventListener("scroll", draw);
+            // Captured, because the scroll of a box inside the page does not bubble.
+            current.addEventListener("scroll", () => {
+                outline([]);
+                draw();
+            }, true);
             if (ctx.editable) {
                 current.addEventListener("click", onFrameClick, true);
             }
+            if (ctx.onKey) {
+                current.addEventListener("keydown", ctx.onKey);
+            }
             applyPinMode();
             measure();
+            box.classList.remove("is-loading");
             clearTimeout(lateTimer);
             lateTimer = setTimeout(measure, 1000);
+            if (ctx.onLive) {
+                // Again every second: a screen draws and swaps its buttons while it is used.
+                clearInterval(liveTimer);
+                liveTimer = setInterval(() => ctx.onLive(current), 1000);
+                ctx.onLive(current);
+            }
         });
         hostObserver.observe(host);
+        if (ctx.screen) {
+            hostObserver.observe(ctx.screen);
+        }
 
         function draw() {
             const current = doc();
@@ -1166,7 +1284,7 @@ const ReviewUI = (() => {
             }));
         }
 
-        const toolbar = ctx.editable ? h("div", {
+        const toolbar = ctx.editable && !ctx.screen ? h("div", {
             class: "rv-toolbar",
         }, toggleButton(t("pinMode"), ctx.state.pinMode, (event) => {
             ctx.state.pinMode = !ctx.state.pinMode;
@@ -1180,16 +1298,28 @@ const ReviewUI = (() => {
             nodes: [
                 toolbar,
                 box,
-                ctx.editable ? hint : null,
+                ctx.editable && !ctx.screen ? hint : null,
             ],
             draw,
-            focus() {},
+            outline,
+            applyPinMode,
+            focus(pin) {
+                const current = doc();
+                const element = current && ctx.screen ? queryAnchor(current, pin.anchor.selector) : null;
+                if (element) {
+                    element.scrollIntoView({
+                        block: "center",
+                    });
+                }
+            },
             destroy() {
                 hostObserver.disconnect();
                 if (docObserver) {
                     docObserver.disconnect();
                 }
                 clearTimeout(lateTimer);
+                clearTimeout(outlineTimer);
+                clearInterval(liveTimer);
             },
         };
     }
@@ -1556,17 +1686,26 @@ const ReviewUI = (() => {
      * Options: `editable` turns clicks into pins through `onAddPin(anchor)`; `onMissing(indexes)` hears which
      * of the current pins a markdown text no longer contains. The returned controller redraws with
      * `setPins(pins, ghosts)`, where ghosts are earlier pins drawn muted and never edited.
+     *
+     * A demo passes `screen`, the element a live html frame has to fit into as one device screen, and starts
+     * outside pin mode. It hears `onLive(doc)` when the page is up and every second after, `onClick(event, target,
+     * anchor)` for a click that does not pin, and `onKey(event)` for keys pressed inside the frame, which never
+     * reach the page around it.
      */
     function createViewer(host, item, options) {
         const state = {
             mode: "live",
-            pinMode: true,
+            pinMode: !options.screen || Boolean(options.pinMode),
         };
         let pins = [];
         let ghosts = [];
         let surface = null;
         const ctx = {
             editable: Boolean(options.editable),
+            screen: options.screen || null,
+            onLive: options.onLive,
+            onClick: options.onClick,
+            onKey: options.onKey,
             state,
             addPin: (anchor) => options.onAddPin(anchor),
             reportMissing: (indexes) => options.onMissing && options.onMissing(indexes),
@@ -1598,7 +1737,7 @@ const ReviewUI = (() => {
             const stage = h("div", {
                 class: "rv-viewer-stage",
             });
-            const modes = item.kind === "html" && item.still ? h("div", {
+            const modes = item.kind === "html" && item.still && !ctx.screen ? h("div", {
                 class: "rv-toolbar",
             }, [
                 toggleButton(t("live"), state.mode === "live", () => switchMode("live")),
@@ -1652,10 +1791,22 @@ const ReviewUI = (() => {
                     return;
                 }
                 const wantsStill = pin.anchor.kind === "point";
-                if (item.kind === "html" && item.still && wantsStill !== (state.mode === "still")) {
+                if (item.kind === "html" && item.still && !ctx.screen && wantsStill !== (state.mode === "still")) {
                     switchMode(wantsStill ? "still" : "live");
                 }
                 surface.focus(pin, index + 1);
+            },
+            /** Turns clicks in a live frame into pins or back; the other kinds pin as they always do. */
+            setPinMode(on) {
+                state.pinMode = on;
+                if (surface.applyPinMode) {
+                    surface.applyPinMode();
+                }
+            },
+            outline(elements, flash) {
+                if (surface.outline) {
+                    surface.outline(elements, Boolean(flash));
+                }
             },
             destroy() {
                 surface.destroy();
@@ -1672,6 +1823,7 @@ const ReviewUI = (() => {
         h,
         staticData: STATIC,
         fileUrl,
+        queryAll,
         readText,
         postJson,
         watchHub,
