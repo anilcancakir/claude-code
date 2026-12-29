@@ -1,6 +1,6 @@
 import { after, test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { appendToFixture, buildFixtureCorpus } from "./history-fixtures.ts";
@@ -101,6 +101,69 @@ test("content mode returns real hits from a freshly synced archive", async () =>
     assert.ok(text.length > 0);
     assert.match(text, /session:/);
     assert.ok(text.includes(corpus.mainSessionId) || text.includes(corpus.projectBSessionId));
+});
+
+test("no mode returns a turn of a hidden project, and the others stay", async () => {
+    const { corpus, deps } = await setup();
+    const hidden = { ...deps, hiddenProjects: ["/tmp/PROJ-b"] };
+
+    for (const output_mode of ["content", "sessions", "projects", "count"]) {
+        const text = await runSearch({ pattern: "ZRQPHX-PROJECT-B-PROSE", output_mode }, hidden);
+        assert.match(text, /^(No matches|0 match)/m, `${output_mode}: ${text}`);
+        assert.ok(!text.includes("/tmp/PROJ-b"), "the answer must not name the hidden project");
+    }
+
+    const read = await runSearch({ output_mode: "read", session_id: corpus.projectBSessionId }, hidden);
+    assert.match(read, /^No turns found/m);
+
+    const other = await runSearch({ pattern: "ZRQPHX", output_mode: "sessions" }, hidden);
+    assert.ok(other.includes(corpus.mainSessionId));
+    assert.ok(!other.includes(corpus.projectBSessionId));
+});
+
+test("a hidden project does not hide a folder that only starts with its name", async () => {
+    const { corpus, deps } = await setup();
+
+    const text = await runSearch(
+        { pattern: "ZRQPHX-PROJECT-B-PROSE", output_mode: "sessions" },
+        { ...deps, hiddenProjects: ["/tmp/proj", "/tmp/proj_b"] },
+    );
+
+    assert.ok(text.includes(corpus.projectBSessionId));
+});
+
+test("a session whose project is unknown is hidden along with the private ones", async () => {
+    const { deps } = await setup();
+    const sessionId = "00000000-0000-4000-8000-00000000d901";
+    const folder = join(deps.projectsRoot ?? "", "-tmp-unknown");
+    mkdirSync(folder);
+    // The project is read from the first 64 KB of a transcript, so a longer opening line leaves it unknown.
+    writeFileSync(join(folder, `${sessionId}.jsonl`), `${JSON.stringify({
+        type: "user",
+        uuid: "00000000-0000-4000-8000-00000000d902",
+        sessionId,
+        timestamp: "2026-08-01T00:00:00.000Z",
+        message: { role: "user", content: `QVUNKNOWN ${"filler ".repeat(10_000)}` },
+        cwd: "/tmp/proj-b",
+    })}\n`);
+    const read = (hiddenProjects: readonly string[]): Promise<string> => runSearch(
+        { output_mode: "read", session_id: sessionId },
+        { ...deps, hiddenProjects },
+    );
+
+    assert.match(await read([]), /QVUNKNOWN/);
+    assert.match(await read(["/tmp/proj-b"]), /^No turns found/m);
+});
+
+test("the setting alone hides a project when the caller passes nothing", async () => {
+    const { corpus, deps } = await setup();
+    const search = (origin: string): Promise<string> => runSearch(
+        { output_mode: "read", session_id: corpus.projectBSessionId },
+        { ...deps, env: { AC_HISTORY_PRIVATE_PROJECTS: "/tmp/proj-b", CLAUDE_PROJECT_DIR: origin } },
+    );
+
+    assert.match(await search("/tmp/proj-a"), /^No turns found/m);
+    assert.match(await search("/tmp/proj-b/sub"), /ZRQPHX-PROJECT-B-PROSE/);
 });
 
 test("count mode reports more matches than sessions across the fixture corpus", async () => {

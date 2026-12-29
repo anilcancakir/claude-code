@@ -46,6 +46,11 @@ export interface HistoryQueryFilters {
     readonly includeSubagents?: boolean;
     readonly agentType?: string;
     readonly source?: HistorySource;
+    /**
+     * Absolute project folders whose turns, and those of every folder below them, stay out of the result. With any
+     * listed, turns of an unknown project stay out too, since they may belong to one of them.
+     */
+    readonly hiddenProjects?: readonly string[];
 }
 
 /** A text search with no window, which is all the `count` mode needs. */
@@ -608,15 +613,34 @@ function buildFilterFragments(filters: HistoryQueryFilters): FilterFragments {
         params.push(filters.source);
     }
 
+    // 4. A folder hides itself and what is below it, never a sibling that only starts with its name. LIKE ignores
+    //    ASCII case, which matches how a case-insensitive file system treats the same path. The first clause also
+    //    drops a NULL path, so the ones after it never compare against one.
+    const hiddenProjects = filters.hiddenProjects ?? [];
+    if (hiddenProjects.length > 0) {
+        clauses.push("t.project_path <> ''");
+    }
+    for (const root of hiddenProjects) {
+        clauses.push(
+            `NOT (t.project_path LIKE ? ${LIKE_ESCAPE_CLAUSE} OR t.project_path LIKE ? ${LIKE_ESCAPE_CLAUSE})`,
+        );
+        params.push(escapeLike(root), `${escapeLike(root)}/%`);
+    }
+
     return {
         clauses,
         params,
     };
 }
 
-/** Wraps a caller value as a LIKE substring pattern, escaping the two LIKE wildcards inside it. */
+/** Wraps a caller value as a LIKE substring pattern. */
 function toSubstringPattern(value: string): string {
-    return `%${value.replace(/[\\%_]/g, "\\$&")}%`;
+    return `%${escapeLike(value)}%`;
+}
+
+/** Escapes the two LIKE wildcards, and the escape character itself, so the value matches literally. */
+function escapeLike(value: string): string {
+    return value.replace(/[\\%_]/g, "\\$&");
 }
 
 /**

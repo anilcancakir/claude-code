@@ -811,9 +811,10 @@ const PLAN_FILTER_VALUES: Required<HistoryQueryFilters> = {
     includeSubagents: false,
     agentType: "ac:oracle",
     source: "opencode",
+    hiddenProjects: ["/tmp/a", "/tmp/b"],
 };
 
-/** Every subset of {@link PLAN_FILTER_VALUES}, the empty one included: 256 filter sets. */
+/** Every subset of {@link PLAN_FILTER_VALUES}, the empty one included: 512 filter sets. */
 function everyFilterSubset(): HistoryQueryFilters[] {
     const keys = Object.keys(PLAN_FILTER_VALUES) as (keyof HistoryQueryFilters)[];
     const subsets: HistoryQueryFilters[] = [];

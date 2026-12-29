@@ -40,7 +40,8 @@ export const HISTORY_TOOL_NAME = "search-history" as const;
 export const HISTORY_TOOL_DEFINITION: Tool = {
     name: HISTORY_TOOL_NAME,
     description:
-        "Search the user's past Claude Code, opencode and Kiro conversations across every local project. "
+        "Search the user's past Claude Code, opencode and Kiro conversations across every local project "
+        + "the user has not made private. "
         + "`pattern` is "
         + "TOKENIZED FULL-TEXT search with prefix matching, NOT a regular expression: tokens are ANDed "
         + "and punctuation is DROPPED, so write plain words. Case-insensitive, and folds Turkish letters "
