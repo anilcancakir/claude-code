@@ -32,7 +32,7 @@ ac review decision nav --title "How many tabs?" \
   --recommend "4 tabs" --example "Mert reaches Community in one tap."
 ```
 
-`add` on an existing id updates it in place and keeps its history; the kind follows from the `--src` extension. Read `${CLAUDE_SKILL_DIR}/references/presenting.md` for the kind table, variants as a decision (`--option-src`, one artifact per option), `--body` for an item with no file yet, `--previous`, planned and archived items, `import`, and flow links.
+`add` on an existing id updates it in place and keeps its history; the kind follows from the `--src` extension. Read `${CLAUDE_SKILL_DIR}/references/presenting.md` for the kind table, variants as a decision (`--option-src`, one artifact per option), `--body` for an item with no file yet, `--previous`, planned and archived items, `import`, flow links, and the demo in which the user walks a flow by pressing the buttons of its screens.
 
 ## 2. Open the page and watch
 

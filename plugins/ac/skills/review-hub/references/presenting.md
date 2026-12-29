@@ -47,7 +47,27 @@ HTML artifacts run on the review page's own origin so the user can pin elements 
 
 ## Flows
 
-`--link <to>=<label>` on an item draws an arrow from it to item `<to>`, labelled with the action that moves the user there ("Start", "Back", "Pay"). The hub's Flow tab lays the items out from these links, so a screen flow, a video's scene order or a document's reading path shows as a diagram. Give every link the label of the real action; a link to an id the hub does not hold yet shows as a dangling stub, which is how a planned screen appears before it is drawn.
+`--link <to>=<label>[::<control>]` on an item draws an arrow from it to item `<to>`, labelled with the action that moves the user there ("Start", "Back", "Pay"). The hub's Flow tab lays the items out from these links, so a screen flow, a video's scene order or a document's reading path shows as a diagram. Give every link the label of the real action; a link to an id the hub does not hold yet shows as a dangling stub, which is how a planned screen appears before it is drawn.
+
+### Demo: the user walks the flow
+
+From the Flow tab or an item's drawer the user starts a demo at any screen (`<url>review#demo=<id>`). The live screen stands on the left, and pressing its real button opens the linked screen; the right side lists the way walked, what leads on from here and what leads here, and takes pins, a note and a revision request for the screen shown. Those answers arrive as ordinary `REVISE` and `APPROVED` lines.
+
+The demo finds the button of a link by its name, so tell it the name whenever the label is not the text on the button. The control follows the label after `::`, as the visible name or as `css:<selector>`:
+
+```bash
+--link profile="Continue"                                  # the label is the button's name
+--link profile="Continue (all filled in)"                  # a case in parentheses at the end is left out
+--link why="Nothing entered::Continue"                     # the label names a case, the control the button
+--link home="Signed in::css:.button-primary"               # a button whose text changes
+```
+
+- Several links on one control are its cases: a press asks the user which one to follow.
+- A step without a button (after a wait, on a result) needs no control; the user takes it from the list on the right.
+- `ac review link <id> "<to>=<label>::<control>"` sets the control of one link, or adds one, and leaves the others alone; `--link` on `add` replaces them all.
+- An `<a href>` to another item's file leads there without a link, but the Flow tab does not draw it.
+
+After drawing a flow, start its demo once in a headless browser and read the rows under "From here": one that says it has no button, though the screen shows it, needs its control.
 
 ## Watch lines and pins
 
