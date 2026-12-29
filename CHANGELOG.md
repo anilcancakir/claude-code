@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `ac:review-hub` flows can be walked as a live demo. Start it at any screen of the Flow tab: the screen runs on the left at its phone or web size, pressing its real button opens the linked screen, and the right side shows the way you came, what leads on, what leads here, and takes pins and notes for the screen you are on. A press beside the buttons frames the ones that lead on; a button that stands for several cases asks which one.
+- `ac review add --link to=label::control` names the button that takes a link, when the label names a case instead, and `ac review link` sets it for one link without restating the others.
+
 ## [0.64.0] - 2026-12-28
 
 ### Changed
