@@ -867,10 +867,8 @@
         }
     }
 
-    /** Starts a demo of the flow at `item`, on the review page. The node around it must not hear the press. */
+    /** Starts a demo of the flow at `item`, on the review page. */
     function demoLink(item, label) {
-        const stop = (event) => event.stopPropagation();
-
         return h("a", {
             "class": "rv-button rv-flow-play",
             "href": `review#demo=${encodeURIComponent(item.id)}`,
@@ -878,8 +876,6 @@
             "aria-label": t("demoOf", {
                 name: item.name,
             }),
-            "onclick": stop,
-            "onkeydown": stop,
         }, label);
     }
 
@@ -894,16 +890,12 @@
         const thumb = h("div", {
             class: "rv-flow-thumb",
         });
+        // The button lies over the node, beside the demo link: a control inside a button is hidden from a
+        // screen reader.
         const node = h("div", {
-            "class": `rv-flow-node rv-flow-node--${item.status}${portrait(item) ? " is-portrait" : ""}`,
-            "role": "button",
-            "tabindex": "0",
-            "aria-label": item.name,
-            ...activator(() => openItem(item.id)),
-            "onpointerenter": () => highlight(item.id, true),
-            "onpointerleave": () => highlight(item.id, false),
-            "onfocus": () => highlight(item.id, true),
-            "onblur": () => highlight(item.id, false),
+            class: `rv-flow-node rv-flow-node--${item.status}${portrait(item) ? " is-portrait" : ""}`,
+            onpointerenter: () => highlight(item.id, true),
+            onpointerleave: () => highlight(item.id, false),
         }, thumb, h("div", {
             class: "rv-flow-body",
         }, group ? h("span", {
@@ -912,7 +904,15 @@
         }) : null, h("b", {
             title: item.name,
             text: item.name,
-        }), UI.statusChip(item.status)));
+        }), UI.statusChip(item.status)), h("button", {
+            "type": "button",
+            "class": "rv-flow-open",
+            "title": item.name,
+            "aria-label": item.name,
+            "onclick": () => openItem(item.id),
+            "onfocus": () => highlight(item.id, true),
+            "onblur": () => highlight(item.id, false),
+        }));
         if (!UI.staticData) {
             node.append(demoLink(item, "▶"));
         }

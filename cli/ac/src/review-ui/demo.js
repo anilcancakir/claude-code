@@ -9,6 +9,8 @@ const ReviewDemo = (() => {
         "label",
         "select",
         "summary",
+        "textarea",
+        "[contenteditable]",
         "[onclick]",
         "[role=button]",
         "[role=checkbox]",
@@ -19,7 +21,21 @@ const ReviewDemo = (() => {
         "[role=switch]",
         "[role=tab]",
     ].join(",");
+    // Pressed to make something happen; the other controls are fields, which answer for themselves.
+    const BUTTONS = [
+        "a[href]",
+        "button",
+        "input[type=button]",
+        "input[type=image]",
+        "input[type=reset]",
+        "input[type=submit]",
+        "[onclick]",
+        "[role=button]",
+        "[role=link]",
+        "[role=menuitem]",
+    ].join(",");
     const SELECTOR_PREFIX = "css:";
+    const SEEN_KEY = "ac-review-demo-seen";
     const BACK_NAMES = [
         "back",
         "go back",
@@ -27,8 +43,9 @@ const ReviewDemo = (() => {
         "geri dön",
     ];
 
+    /** The dotted and dotless i count as one letter: text drawn in capitals by CSS reads "GİRİŞ YAP". */
     function fold(text) {
-        return String(text ?? "").replace(/\s+/g, " ").trim().toLowerCase();
+        return String(text ?? "").replace(/\s+/g, " ").trim().replace(/[İIı]/g, "i").toLowerCase();
     }
 
     /** What a person would call the control: its label for a screen reader, else the text on it. */
@@ -37,7 +54,7 @@ const ReviewDemo = (() => {
         const name = [
             element.getAttribute("aria-label"),
             element.innerText,
-            element.value,
+            element.matches(BUTTONS) ? element.value : "",
             element.title,
             image && image.alt,
         ].find((candidate) => typeof candidate === "string" && candidate.trim());
@@ -76,6 +93,20 @@ const ReviewDemo = (() => {
         return matching((name) => name === bare);
     }
 
+    function pathOf(item) {
+        return new URL(UI.fileUrl(item.src), location.href).pathname;
+    }
+
+    /** The other item that shows the file at `pathname`; of several, the one as wide as `item`. */
+    function itemAt(pathname, item, items) {
+        if (item.src && pathname === pathOf(item)) {
+            return null;
+        }
+        const found = items.filter((other) => other.src && other.status !== "archived" && pathOf(other) === pathname);
+
+        return found.find((other) => other.width === item.width) || found[0] || null;
+    }
+
     /**
      * Every way out of `item` with the elements that take it, empty when the screen shows none. An `<a href>`
      * to another item's file is a way out too, without a link in the hub. `doc` is null while no page is live.
@@ -95,54 +126,85 @@ const ReviewDemo = (() => {
             link,
             elements: controlsOf(link, doc, named),
         }));
-        const byPath = new Map(items.filter((other) => other.src && other.id !== item.id).map((other) => [
-            new URL(UI.fileUrl(other.src), location.href).pathname,
-            other,
-        ]));
         for (const anchor of doc.querySelectorAll("a[href]")) {
-            const target = visible(anchor) && byPath.get(anchor.pathname);
-            if (target && !routes.some((route) => route.link.to === target.id)) {
-                routes.push({
-                    link: {
-                        to: target.id,
-                        label: controlName(anchor),
-                    },
-                    elements: [
-                        anchor,
-                    ],
-                });
+            const target = visible(anchor) && itemAt(anchor.pathname, item, items);
+            if (!target || routes.some((route) => route.elements.includes(anchor))) {
+                continue;
             }
+            const known = routes.filter((route) => route.link.to === target.id);
+            const route = known.find(({ elements }) => !elements.length) || known[0];
+            if (route) {
+                route.elements.push(anchor);
+                continue;
+            }
+            routes.push({
+                link: {
+                    to: target.id,
+                    label: controlName(anchor),
+                },
+                elements: [
+                    anchor,
+                ],
+            });
         }
 
         return routes;
     }
 
-    /** The routes of the innermost linked control around `target`, none when that control is off. */
+    /**
+     * Whether a press on `inner`, a control without a link, counts for the linked `outer` around it. It does
+     * inside a label, and when `outer` only wraps that one control; a card's own small buttons are not the card.
+     */
+    function standsFor(outer, inner) {
+        if (outer.localName === "label") {
+            return true;
+        }
+
+        return outer.querySelectorAll(CONTROLS).length === 1
+            && (!outer.matches(CONTROLS) || fold(controlName(outer)) === fold(controlName(inner)));
+    }
+
+    /** The routes of the innermost linked control around `target`, and whether that control is off. */
     function hit(target, routes) {
+        let inner = null;
         for (let node = target; node; node = node.parentElement) {
             const found = routes.filter((route) => route.elements.includes(node));
             if (found.length) {
-                return isOff(node) ? [] : found;
+                return {
+                    routes: !inner || standsFor(node, inner) ? found : [],
+                    off: isOff(node),
+                };
+            }
+            if (!inner && node.localName !== "label" && node.matches(CONTROLS)) {
+                inner = node;
             }
         }
 
-        return [];
+        return {
+            routes: [],
+            off: false,
+        };
     }
 
     function controlAt(target) {
         return target.closest(CONTROLS);
     }
 
+    function isButton(control) {
+        return control.matches(BUTTONS);
+    }
+
     function isBack(control) {
         return BACK_NAMES.includes(fold(controlName(control)));
     }
 
-    /** Following this link would leave the screen's own document, which the demo never lets the frame do. */
-    function leavesScreen(control) {
-        return control.localName === "a" && (
-            control.origin !== control.ownerDocument.location.origin
-            || control.pathname !== control.ownerDocument.location.pathname
-        );
+    /** Whether a press at `target` follows an `<a href>` out of the screen's own document. */
+    function leavesScreen(target) {
+        const anchor = target.closest("a[href]");
+        const own = target.ownerDocument.location;
+
+        return Boolean(anchor) && anchor.protocol !== "javascript:"
+            && (anchor.origin !== own.origin || anchor.pathname !== own.pathname);
     }
 
     // ---- The path walked: `#demo=<id>` names the screen, history.state holds the steps that led to it ---------
@@ -163,36 +225,62 @@ const ReviewDemo = (() => {
         ];
     }
 
-    function pushStep(path, id, via) {
+    /**
+     * Makes `path` the path walked. Going back is a new entry too, never `history.go()`: the frame shares the
+     * tab's history, so a link or a `pushState` inside a screen would be counted as a step.
+     */
+    function writePath(path) {
         history.pushState({
-            demo: [
-                ...path,
-                {
-                    id,
-                    via,
-                },
-            ],
-        }, "", `#demo=${encodeURIComponent(id)}`);
+            demo: path,
+        }, "", `#demo=${encodeURIComponent(path[path.length - 1].id)}`);
     }
 
-    /** Goes back to the step at `index`; the page hears it as `popstate`. */
-    function backTo(path, index) {
-        const steps = index - (path.length - 1);
-        if (steps < 0) {
-            history.go(steps);
+    // ---- What was seen: the ids of the screens shown in this tab ---------------------------------------------
+
+    function readSeen() {
+        return new Set(JSON.parse(sessionStorage.getItem(SEEN_KEY) || "[]"));
+    }
+
+    function markSeen(id) {
+        sessionStorage.setItem(SEEN_KEY, JSON.stringify([
+            ...readSeen().add(id),
+        ]));
+    }
+
+    /** The ids of the screens that links lead to from `id`, itself included. */
+    function reachable(id, items) {
+        const byId = new Map(items.map((item) => [
+            item.id,
+            item,
+        ]));
+        const found = new Set([
+            id,
+        ]);
+        for (const current of found) {
+            for (const link of byId.get(current).links) {
+                if (byId.has(link.to)) {
+                    found.add(link.to);
+                }
+            }
         }
+
+        return found;
     }
 
     return {
         controlName,
         routesOf,
+        itemAt,
         hit,
         isOff,
         controlAt,
+        isButton,
         isBack,
         leavesScreen,
         readPath,
-        pushStep,
-        backTo,
+        writePath,
+        readSeen,
+        markSeen,
+        reachable,
     };
 })();
