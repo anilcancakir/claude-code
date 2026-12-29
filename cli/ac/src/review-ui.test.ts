@@ -155,7 +155,7 @@ test.skipIf(CHROME === undefined)("a demo reads file names as a browser writes t
     const later = (code: string) => `<script>onload = () => setTimeout(() => { ${code} }, 300)</script>`;
     writeFileSync(
         join(root, "a.html"),
-        `<!DOCTYPE html><a href="b@2+x.html">On</a>${later("document.querySelector('a').click()")}`,
+        `<!DOCTYPE html><svg><a href="#x"><text y="20">Map</text></a></svg><a href="b@2+x.html">On</a>${later("document.querySelector('svg ~ a').click()")}`,
     );
     // A disabled button sends no click, only the pointer's events.
     const press = "document.querySelector('button').dispatchEvent(new PointerEvent('pointerup', { bubbles: true }))";

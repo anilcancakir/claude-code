@@ -93,6 +93,13 @@ const ReviewDemo = (() => {
         return matching((name) => name === bare);
     }
 
+    /** Where an `<a href>` leads, null for an address that cannot be read. A link inside an SVG keeps it apart. */
+    function linkUrl(anchor) {
+        const href = typeof anchor.href === "string" ? anchor.href : anchor.href.baseVal;
+
+        return URL.canParse(href, anchor.baseURI) ? new URL(href, anchor.baseURI) : null;
+    }
+
     /** The other item that shows the file at `pathname`; of several, the one as wide as `item`. */
     function itemAt(pathname, item, items) {
         const path = UI.plainPath(pathname);
@@ -124,7 +131,8 @@ const ReviewDemo = (() => {
             elements: controlsOf(link, doc, named),
         }));
         for (const anchor of doc.querySelectorAll("a[href]")) {
-            const target = visible(anchor) && itemAt(anchor.pathname, item, items);
+            const url = visible(anchor) && linkUrl(anchor);
+            const target = url && url.origin === doc.location.origin && itemAt(url.pathname, item, items);
             if (!target || routes.some((route) => route.elements.includes(anchor))) {
                 continue;
             }
@@ -205,10 +213,11 @@ const ReviewDemo = (() => {
     /** Whether a press at `target` follows an `<a href>` out of the screen's own document. */
     function leavesScreen(target) {
         const anchor = target.closest("a[href]");
+        const url = anchor && linkUrl(anchor);
         const own = target.ownerDocument.location;
 
-        return Boolean(anchor) && anchor.protocol !== "javascript:"
-            && (anchor.origin !== own.origin || UI.plainPath(anchor.pathname) !== UI.plainPath(own.pathname));
+        return Boolean(url) && url.protocol !== "javascript:"
+            && (url.origin !== own.origin || UI.plainPath(url.pathname) !== UI.plainPath(own.pathname));
     }
 
     // ---- The path walked: `#demo=<id>` names the screen, history.state holds the steps that led to it ---------
