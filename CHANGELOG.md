@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.67.0] - 2026-12-31
+
 ### Added
 
 - Session transcripts can be trimmed on their own. Claude Code keeps every message and screenshot although a resume starts at the last compaction; one session had reached 2.4 GB. With `AC_TRANSCRIPT_TRIM_DAYS=14` a session start, and a turn end at most once in 6 hours, drops what stands before the last compaction, the subagent files that ended before it, and sessions unused for 14 days, in that project only. A 1,133 MB session came to under 30 MB and resumed with the same context. It is off by default because it cannot be undone: `search-history` keeps the conversation for the ages in `AC_HISTORY_RETENTION`, but never screenshots or the output of tools that succeeded. `ac transcript trim --dry-run` shows what would go.
