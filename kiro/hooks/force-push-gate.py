@@ -1,7 +1,7 @@
 """Kiro PreToolUse hook on execute_bash: a force push asks first only when it can land on a protected branch.
 
 Kiro's permission globs cannot tell `git push -f origin feat/x` from `git push -f origin main`, and asking for
-both stalled a rebase-then-push on a feature branch (cookrange, 2026-12-19), so the agents' permission rules
+both stalled a rebase-then-push on a feature branch (2026-12-19), so the agents' permission rules
 leave force pushes to this hook. Protected targets: main, master, develop, trunk, production, release/*, the
 remote's default branch, --all, --mirror, --tags, wildcard refspecs, and any target the hook cannot work out.
 Prints nothing (no opinion) for every other command. Kiro runs an `ask` as a denial in headless mode.

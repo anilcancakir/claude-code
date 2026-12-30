@@ -19,7 +19,7 @@
 #   c. `${${...}}`, a nested expansion.
 #   Each also after a `#` or `!` prefix: `${#a[(i)y]}`, `${!a[(i)y]}` and `${#${x}}` prompted too.
 #   d. A subshell closed right against the `$(...)` around it, `$(cmd | (cd dir && other))`: the parser takes the
-#      `))` for the end of an arithmetic expansion. Measured 2026-10-28 from a watchools run; `(cat) )` with a space,
+#      `))` for the end of an arithmetic expansion. Measured 2026-10-28 from a run; `(cat) )` with a space,
 #      `$( (cmd) | x )`, `$((1+2))`, `$(echo $(date))` and the backtick form all ran unprompted. The deny names the
 #      one-space fix.
 # Ran unprompted, so not denied: `${=x}`, `${~x}`, `${^x}`, `*(.)`, `=(cmd)`, `${x:u}`, `$((1+2))`, `${#x}`,

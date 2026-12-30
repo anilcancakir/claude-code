@@ -147,7 +147,7 @@ if os.path.isfile(claude_md):
 
 # 6. The ac-auto hooks: while an away run's marker exists, a turn that ends early goes back to work once, and
 # the marker cannot be removed before the plan records the final review and QA. No general Bash guard:
-# turning `sed -i` away sent the auto model to Python heredocs instead (cookrange, 12-19).
+# turning `sed -i` away sent the auto model to Python heredocs instead (12-19).
 def hook(name, trigger, script, runner="sh", **extra):
     command = runner + " " + json.dumps(os.path.join(src, "hooks", script))
     return {"name": name, "trigger": trigger, **extra, "timeout": 10, "action": {"type": "command", "command": command}}
