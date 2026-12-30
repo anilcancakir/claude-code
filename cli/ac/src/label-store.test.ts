@@ -139,6 +139,16 @@ const TASK_REFUSALS: ReadonlyArray<[name: string, change: object, message: strin
         'fields[0].image: unknown picture "rear"',
     ],
     ["reserved key", { fields: [{ id: "constructor", label: "A", type: "boolean" }] }, "is reserved"],
+    [
+        "no overlap",
+        { fields: [{ id: "a", label: "A", type: "box", options: ["x"], image: "front", overlap: 0 }] },
+        "fields[0].overlap must be above 0 and at most 1, got 0",
+    ],
+    [
+        "overlap above 1",
+        { fields: [{ id: "a", label: "A", type: "polygon", options: ["x"], image: "front", overlap: 1.5 }] },
+        "fields[0].overlap must be above 0 and at most 1, got 1.5",
+    ],
 ];
 
 test.each(TASK_REFUSALS)("a task is refused: %s", (_name, change, message) => {
@@ -148,6 +158,17 @@ test.each(TASK_REFUSALS)("a task is refused: %s", (_name, change, message) => {
 test("a shape field of a one-picture task names that picture", () => {
     const task = parseTask({ ...SMALL, fields: [{ id: "a", label: "A", type: "box", options: ["x"] }] });
     expect(task.fields[0]?.image).toBe("image");
+});
+
+test("the overlap of a box field may be changed in a task that has items", () => {
+    const box = { id: "car", label: "Car", type: "box", options: ["car"] };
+    const { store } = LabelStore.create(freshRoot(), { ...SMALL, fields: [box] });
+    store.addItems(entries([smallItem("a")]));
+    expect(store.task().fields[0]?.overlap).toBeUndefined();
+
+    store.updateTask((task) => ({ ...task, fields: [{ ...task.fields[0]!, overlap: 0.7 }] }));
+
+    expect(LabelStore.open(store.root, "small").task().fields[0]?.overlap).toBe(0.7);
 });
 
 const PATH_REFUSALS = [

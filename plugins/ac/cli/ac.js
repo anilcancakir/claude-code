@@ -19611,6 +19611,7 @@ function parseField(value, path, images) {
     min: optional4(field.min, `${path}.min`, finite),
     max: optional4(field.max, `${path}.max`, finite),
     tolerance: optional4(field.tolerance, `${path}.tolerance`, nonNegative2),
+    overlap: optional4(field.overlap, `${path}.overlap`, positiveFraction),
     image: optional4(field.image, `${path}.image`, string5),
     threshold: optional4(field.threshold, `${path}.threshold`, fraction2)
   };
@@ -19950,6 +19951,13 @@ function nonNegative2(value, path) {
   }
   return number;
 }
+function positiveFraction(value, path) {
+  const number = finite(value, path);
+  if (number <= 0 || number > 1) {
+    throw new LabelError(`${path} must be above 0 and at most 1, got ${number}`);
+  }
+  return number;
+}
 function whole(value, path, least) {
   const number = finite(value, path);
   if (!Number.isInteger(number) || number < least) {
@@ -20026,6 +20034,9 @@ function exportDataset(store, options) {
   const items = store.items();
   const settings = resolveSettings(options);
   const selection = select(state.task, options);
+  if (settings.holdOut !== undefined) {
+    assertHeldOutExist(items.values(), options.groupBy, settings.holdOut);
+  }
   const realRoot = realpathSync4.native(store.root);
   const out = realTarget(resolve4(options.out));
   assertOutLocation(realRoot, out, items.values());
@@ -20036,7 +20047,7 @@ function exportDataset(store, options) {
     throw new LabelError("no item is settled, so there is nothing to export; see `ac label status`");
   }
   const columns = options.format === "metadata" ? metadataColumns(state.task, rows) : undefined;
-  const report = summarize(options.format, out, settings.split, {
+  const report = summarize(options.format, out, settings, {
     ...collected,
     warnings: [
       ...collected.warnings,
@@ -20061,6 +20072,7 @@ function exportDataset(store, options) {
         split: settings.split,
         groupBy: options.groupBy,
         blockMinutes: options.blockMinutes,
+        holdOut: settings.holdOut === undefined ? undefined : [...settings.holdOut],
         seed: settings.seed,
         onlyHuman: settings.onlyHuman,
         trainOnSample: settings.trainOnSample
@@ -20087,12 +20099,41 @@ function resolveSettings(options) {
       throw new LabelError(`blockMinutes must be a positive number, got ${options.blockMinutes}`);
     }
   }
+  const holdOut = options.holdOut?.length ? new Set(options.holdOut) : undefined;
+  if (holdOut !== undefined) {
+    if (options.groupBy === undefined) {
+      throw new LabelError("holdOut needs groupBy to name the value it holds out");
+    }
+    if (options.blockMinutes !== undefined) {
+      throw new LabelError("holdOut cannot go with blockMinutes, which groups by time block and not by value");
+    }
+    if (split.train + split.val === 0) {
+      throw new LabelError("holdOut needs a train or val share in split for the items it does not hold out");
+    }
+  }
   return {
     split,
     seed: options.seed ?? "1",
     onlyHuman: options.onlyHuman === true,
-    trainOnSample: options.trainOnSample === true
+    trainOnSample: options.trainOnSample === true,
+    holdOut
   };
+}
+function assertHeldOutExist(items, groupBy, holdOut) {
+  const values = new Set;
+  for (const item of items) {
+    const value = metaValue(item, groupBy);
+    if (value !== undefined) {
+      values.add(String(value));
+    }
+  }
+  const unknown = [...holdOut].find((value) => !values.has(value));
+  if (unknown === undefined) {
+    return;
+  }
+  const listed = [...values].sort().slice(0, LISTED_VALUES).map((value) => JSON.stringify(value)).join(", ");
+  const more = values.size > LISTED_VALUES ? ` and ${values.size - LISTED_VALUES} more` : "";
+  throw new LabelError(`no item has "${groupBy}" ${JSON.stringify(unknown)}; the values are ${listed || "none"}${more}`);
 }
 function select(task, options) {
   const { format } = options;
@@ -20196,11 +20237,14 @@ function collectRows(realRoot, state, items, selection, settings, options) {
     }
     const item = items.get(id);
     const key = groupKey(item, options.groupBy, options.blockMinutes);
-    const split = splitOf(settings, key);
+    let split = splitOf(settings, key);
     if (split === "train" && itemState.sample !== null && !settings.trainOnSample) {
-      leftOut.heldOut += 1;
       heldKeys.push(key);
-      continue;
+      if (settings.holdOut === undefined) {
+        leftOut.heldOut += 1;
+        continue;
+      }
+      split = "val";
     }
     if (split === "train") {
       trainKeys.add(key);
@@ -20227,6 +20271,10 @@ function collectRows(realRoot, state, items, selection, settings, options) {
   const warnings = close === 0 ? [] : [
     `${close} blind sample items share a "${options.groupBy}" with training items, so \`ac label compare\` ` + "flatters a model trained on this dataset; trust its result on the test split"
   ];
+  const chosenOn = settings.holdOut === undefined ? 0 : rows.filter(({ item, split }) => split === "val" && state.items.get(item.id).sample !== null).length;
+  if (chosenOn > 0) {
+    warnings.push(`${chosenOn} blind sample items are in val, where a training picks its best epoch, so ` + "`ac label compare` flatters that model too; trust its result on the test split");
+  }
   return { rows, leftOut, exifRotated, warnings };
 }
 function unsettledReason(state) {
@@ -20266,12 +20314,16 @@ function checkPicture(realRoot, item, name) {
     throw error;
   }
 }
+function metaValue(item, key) {
+  const value = Object.hasOwn(item.meta, key) ? item.meta[key] : undefined;
+  return value === null || value === "" ? undefined : value;
+}
 function groupKey(item, groupBy, blockMinutes) {
   if (groupBy === undefined) {
     return item.id;
   }
-  const value = Object.hasOwn(item.meta, groupBy) ? item.meta[groupBy] : undefined;
-  if (value === undefined || value === null || value === "") {
+  const value = metaValue(item, groupBy);
+  if (value === undefined) {
     throw new LabelError(`item "${item.id}" has no meta "${groupBy}", which groupBy needs`);
   }
   if (blockMinutes === undefined) {
@@ -20294,14 +20346,20 @@ function timeSeconds(text) {
   const [, date, time = "00:00", zone = "Z"] = match;
   return Date.parse(`${date}T${time}${zone.replace(/^([+-]\d\d)(\d\d)$/, "$1:$2")}`) / 1000;
 }
-function splitOf({ split, seed }, key) {
+function splitOf({ split, seed, holdOut }, key) {
+  if (holdOut?.has(key)) {
+    return "test";
+  }
   const point = createHash4("sha256").update(`${seed}\x00${key}`).digest().readUInt32BE(0) / 2 ** 32;
+  if (holdOut !== undefined) {
+    return point < split.train / (split.train + split.val) ? "train" : "val";
+  }
   if (point < split.train) {
     return "train";
   }
   return point < split.train + split.val || split.test === 0 ? "val" : "test";
 }
-function summarize(format, out, split, { rows, leftOut, exifRotated, warnings }) {
+function summarize(format, out, { split, holdOut }, { rows, leftOut, exifRotated, warnings }) {
   const splits = {
     train: 0,
     val: 0,
@@ -20334,7 +20392,7 @@ function summarize(format, out, split, { rows, leftOut, exifRotated, warnings })
     leftOut,
     exifRotated,
     warnings: [
-      ...SPLIT_NAMES.filter((name) => split[name] > 0 && splits[name] === 0).map((name) => `the ${name} split is empty`),
+      ...SPLIT_NAMES.filter((name) => name === "test" && holdOut !== undefined ? true : split[name] > 0).filter((name) => splits[name] === 0).map((name) => `the ${name} split is empty`),
       ...warnings
     ]
   };
@@ -20670,7 +20728,7 @@ function realTarget(path) {
     current = dirname6(current);
   }
 }
-var EXPORT_FORMATS, SPLIT_NAMES, GENERATOR = "ac label", MARKER2 = "dataset.json", DEFAULT_SPLIT, PICTURE_EXTENSIONS, FIELD_TYPES_OF, CLASS_NAME_LENGTH = 60, SPLIT_WORD, LATEST_SECONDS = 100000000000, JSON_EXTRAS;
+var EXPORT_FORMATS, SPLIT_NAMES, GENERATOR = "ac label", MARKER2 = "dataset.json", DEFAULT_SPLIT, PICTURE_EXTENSIONS, FIELD_TYPES_OF, LISTED_VALUES = 20, CLASS_NAME_LENGTH = 60, SPLIT_WORD, LATEST_SECONDS = 100000000000, JSON_EXTRAS;
 var init_label_export = __esm(() => {
   init_hub_files();
   init_image_size();
@@ -20748,9 +20806,9 @@ function matches2(field, truth, predicted, picture) {
     case "number":
       return Math.abs(truth - predicted) <= (field.tolerance ?? 0) + EPSILON;
     case "box":
-      return allPaired(truth, predicted, (a, b) => boxIou(a.box, b.box) >= MIN_IOU - EPSILON);
+      return allPaired(truth, predicted, (a, b) => boxIou(a.box, b.box) >= (field.overlap ?? DEFAULT_OVERLAP) - EPSILON);
     case "polygon":
-      return allPaired(truth, predicted, (a, b) => polygonIou(a.points, b.points) >= MIN_IOU - EPSILON);
+      return allPaired(truth, predicted, (a, b) => polygonIou(a.points, b.points) >= (field.overlap ?? DEFAULT_OVERLAP) - EPSILON);
     case "line": {
       const limit = (field.tolerance ?? LINE_TOLERANCE) * Math.hypot(picture.width, picture.height);
       const pixels = (points) => points.map(([x, y]) => [x * picture.width, y * picture.height]);
@@ -21059,7 +21117,7 @@ function toLine([x, y], line) {
   }
   return nearest;
 }
-var Z = 1.96, MIN_IOU = 0.5, LINE_TOLERANCE = 0.02, EPSILON = 0.000000001, GRID = 256, LINE_SAMPLES = 128;
+var Z = 1.96, DEFAULT_OVERLAP = 0.5, LINE_TOLERANCE = 0.02, EPSILON = 0.000000001, GRID = 256, LINE_SAMPLES = 128;
 var init_label_score = __esm(() => {
   init_label_model();
 });
@@ -62682,7 +62740,7 @@ function registerLabelCommands(program) {
     print2(`restored ${item}`);
   }));
   sub("compare <task>", "Compare the runs on the answered blind sample.").option("--json", "Print as JSON.").action(guarded2(runCompare));
-  sub("export <task>", "Write the settled items as a training dataset.").requiredOption("--format <value>", EXPORT_FORMATS.join("|")).requiredOption("--out <dir>", "Dataset directory.").option("--field <id>", "The field of the classes, yolo and coco formats.").option("--image <name>", "The picture of the classes format.").option("--split <train/val/test>", "Percentages adding to 100 or shares adding to 1, such as 80/10/10.").option("--group-by <key>", "Item meta key whose equal values stay in one split.").option("--block-minutes <n>", "With --group-by naming a time, the length of the block kept together.").option("--seed <text>", "Split seed.").option("--only-human", "Leave out every value the model was trusted with.").option("--train-on-sample", "Let blind sample items into train; they can then not measure the new model.").option("--replace", "Overwrite an earlier dataset at --out.").action(guarded2(runExport));
+  sub("export <task>", "Write the settled items as a training dataset.").requiredOption("--format <value>", EXPORT_FORMATS.join("|")).requiredOption("--out <dir>", "Dataset directory.").option("--field <id>", "The field of the classes, yolo and coco formats.").option("--image <name>", "The picture of the classes format.").option("--split <train/val/test>", "Percentages adding to 100 or shares adding to 1, such as 80/10/10.").option("--group-by <key>", "Item meta key whose equal values stay in one split.").option("--block-minutes <n>", "With --group-by naming a time, the length of the block kept together.").option("--hold-out <value>", "With --group-by, the items with this value are the test split and no others " + "are; the rest share train and val as --split says (repeatable).", collect, []).option("--seed <text>", "Split seed.").option("--only-human", "Leave out every value the model was trusted with.").option("--train-on-sample", "Let blind sample items into train; they can then not measure the new model.").option("--replace", "Overwrite an earlier dataset at --out.").action(guarded2(runExport));
   sub("serve", "Serve the labelling hub over HTTP; the first free port of 8766..8799 unless --port.").option("--port <n>", "Port to listen on (0 picks a free one).").option("--open", "Open the browser at the URL.").option("--detach", "Start the server in the background, print its URL and pid, and exit.").action(guarded2(runServe));
   sub("watch [task]", "Tail the user's progress, one line per send or emptied queue; run it under Monitor.").option("--until-send", "Exit 0 right after the first SENT line.").option("--interval <ms>", "Poll interval.", String(DEFAULT_WATCH_INTERVAL_MS)).action(guarded2(runWatch));
 }
@@ -63543,6 +63601,7 @@ function runExport(task, opts) {
     split: opts.split === undefined ? undefined : parseSplit(opts.split),
     groupBy: opts.groupBy,
     blockMinutes: opts.blockMinutes === undefined ? undefined : Number(opts.blockMinutes),
+    holdOut: opts.holdOut,
     seed: opts.seed,
     onlyHuman: opts.onlyHuman,
     trainOnSample: opts.trainOnSample,
@@ -68223,4 +68282,4 @@ registerMediaCommands(program2);
 registerMemoryCommands(program2);
 await program2.parseAsync(process.argv);
 
-//# debugId=4AA43E277A7FAC4464756E2164756E21
+//# debugId=E879C19D058510C064756E2164756E21

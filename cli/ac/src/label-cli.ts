@@ -120,6 +120,7 @@ interface ExportOpts extends DirOpts {
     readonly split?: string;
     readonly groupBy?: string;
     readonly blockMinutes?: string;
+    readonly holdOut: string[];
     readonly seed?: string;
     readonly onlyHuman?: boolean;
     readonly trainOnSample?: boolean;
@@ -282,6 +283,8 @@ export function registerLabelCommands(program: Command): void {
         .option("--split <train/val/test>", "Percentages adding to 100 or shares adding to 1, such as 80/10/10.")
         .option("--group-by <key>", "Item meta key whose equal values stay in one split.")
         .option("--block-minutes <n>", "With --group-by naming a time, the length of the block kept together.")
+        .option("--hold-out <value>", "With --group-by, the items with this value are the test split and no others "
+            + "are; the rest share train and val as --split says (repeatable).", collect, [])
         .option("--seed <text>", "Split seed.")
         .option("--only-human", "Leave out every value the model was trusted with.")
         .option("--train-on-sample", "Let blind sample items into train; they can then not measure the new model.")
@@ -1314,6 +1317,7 @@ function runExport(task: string, opts: ExportOpts): void {
         split: opts.split === undefined ? undefined : parseSplit(opts.split),
         groupBy: opts.groupBy,
         blockMinutes: opts.blockMinutes === undefined ? undefined : Number(opts.blockMinutes),
+        holdOut: opts.holdOut,
         seed: opts.seed,
         onlyHuman: opts.onlyHuman,
         trainOnSample: opts.trainOnSample,

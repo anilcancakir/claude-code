@@ -144,7 +144,7 @@ interface Judgement {
 type TruthOf = (item: ItemState, field: string) => FieldValue | undefined;
 
 const Z = 1.96;
-const MIN_IOU = 0.5;
+const DEFAULT_OVERLAP = 0.5;
 const LINE_TOLERANCE = 0.02;
 /** Float slack, so that a difference of exactly the tolerance passes (1.2 - 1.1 is above 0.1). */
 const EPSILON = 1e-9;
@@ -168,7 +168,8 @@ export function wilson(right: number, n: number): Interval | null {
 /**
  * Whether `predicted` is right against the human's `truth`; a null on either side never is. Both values
  * must have been parsed for `field`. Shapes must pair one to one by label: boxes and polygons at an IoU of
- * 0.5 or more, lines within `field.tolerance` of the diagonal of `picture` (only lines read `picture`).
+ * `field.overlap` (0.5) or more, lines within `field.tolerance` of the diagonal of `picture` (only lines
+ * read `picture`).
  */
 export function matches(
     field: Field,
@@ -192,10 +193,10 @@ export function matches(
             return Math.abs((truth as number) - (predicted as number)) <= (field.tolerance ?? 0) + EPSILON;
         case "box":
             return allPaired(truth as BoxShape[], predicted as BoxShape[], (a, b) =>
-                boxIou(a.box, b.box) >= MIN_IOU - EPSILON);
+                boxIou(a.box, b.box) >= (field.overlap ?? DEFAULT_OVERLAP) - EPSILON);
         case "polygon":
             return allPaired(truth as PointsShape[], predicted as PointsShape[], (a, b) =>
-                polygonIou(a.points, b.points) >= MIN_IOU - EPSILON);
+                polygonIou(a.points, b.points) >= (field.overlap ?? DEFAULT_OVERLAP) - EPSILON);
         case "line": {
             const limit = (field.tolerance ?? LINE_TOLERANCE) * Math.hypot(picture.width, picture.height);
             const pixels = (points: Point[]) => points.map(([x, y]): Point => [x * picture.width, y * picture.height]);
