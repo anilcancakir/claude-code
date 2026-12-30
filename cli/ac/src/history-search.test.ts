@@ -214,6 +214,7 @@ function depsFor(store: HistoryStore, overrides: Partial<HistorySearchDeps> = {}
         projectsRoot: PROJECTS_ROOT,
         fs: hostileFs(),
         now: 1_750_000_200_000,
+        env: {}, // The developer's own AC_HISTORY_PRIVATE_PROJECTS would add a filter and a note to every answer.
         ...overrides,
     };
 }
