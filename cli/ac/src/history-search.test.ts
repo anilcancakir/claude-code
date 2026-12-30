@@ -105,6 +105,7 @@ function createFakeStore(options: FakeStoreOptions = {}): { store: HistoryStore;
         schemaVersion: 1,
         writable: options.writable ?? true,
         getManifestEntry: (): undefined => undefined,
+        forgetTranscript: (): void => {},
         ingest: (): HistoryIngestResult => {
             state.ingestCalls += 1;
 

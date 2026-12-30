@@ -26,6 +26,12 @@ import type {
 const HEAD_WINDOW_BYTES = 65536;
 const TAIL_WINDOW_BYTES = 65536;
 
+/**
+ * How much of a body one read takes. A JavaScript string holds at most 512 MB and a session with many
+ * screenshots passes 1 GB, so a whole body cannot be decoded at once.
+ */
+const BODY_WINDOW_BYTES = 64 * 1024 * 1024;
+
 /** One file's size and last-modified time, the two facts `decideRead` and the mtime sort need. */
 export interface HistoryFileStat {
     readonly size: number;
@@ -121,6 +127,8 @@ export interface HistorySyncOptions {
     readonly headWindowBytes?: number;
     /** Overrides {@link TAIL_WINDOW_BYTES} for tests; production callers should leave this unset. */
     readonly tailWindowBytes?: number;
+    /** Overrides {@link BODY_WINDOW_BYTES} for tests; production callers should leave this unset. */
+    readonly bodyWindowBytes?: number;
 }
 
 /** The first transcript a pass could not read, with the filesystem error it hit. */
@@ -415,6 +423,55 @@ interface ProcessedFile {
     readonly redactions: number;
 }
 
+/** The offset just after the last newline in `[start, end)`, or `start` when that range holds none. */
+async function findLastLineEnd(
+    path: string,
+    start: number,
+    end: number,
+    readFileRange: ReadFileRangeFn,
+): Promise<number> {
+    for (let until = end; until > start;) {
+        const from = Math.max(start, until - TAIL_WINDOW_BYTES);
+        const newline = (await readFileRange(path, from, until)).lastIndexOf(0x0a);
+        if (newline !== -1) {
+            return from + newline + 1;
+        }
+        until = from;
+    }
+    return start;
+}
+
+/**
+ * Yields the lines of `[start, end)`, one window at a time; `end` must sit just after a newline. Yields
+ * `undefined` and stops when the file was cut meanwhile, because the lines so far are then no whole body.
+ */
+async function* readLineWindows(
+    path: string,
+    start: number,
+    end: number,
+    windowBytes: number,
+    readFileRange: ReadFileRangeFn,
+): AsyncGenerator<readonly string[] | undefined> {
+    let size = windowBytes;
+    for (let from = start; from < end;) {
+        const until = Math.min(from + size, end);
+        const buffer = await readFileRange(path, from, until);
+        if (buffer.length < until - from) {
+            yield undefined;
+            return;
+        }
+        const { lines, advanceBy } = splitDelta(buffer, false);
+        if (advanceBy === 0 && until === end) {
+            yield undefined;
+            return;
+        }
+        // A line longer than the window needs a larger one.
+        size = advanceBy === 0 ? size * 2 : windowBytes;
+        from += advanceBy;
+        yield lines;
+    }
+}
+
 /** Sums every redaction count across every kind into one total for the report. */
 function sumRedactionCounts(redactions: Partial<Record<string, number>>): number {
     let total = 0;
@@ -444,6 +501,7 @@ async function processFile(
         readonly io: HistoryTranscriptIo;
         readonly headWindowBytes: number;
         readonly tailWindowBytes: number;
+        readonly bodyWindowBytes: number;
     },
 ): Promise<ProcessedFile> {
     const classified = file.transcript;
@@ -472,17 +530,15 @@ async function processFile(
         return { ingested: false, rowsAdded: 0, quarantined: 0, skipped: 0, redactions: 0 };
     }
 
-    // 2. Read only what is needed: the delta from the cursor when appending, the whole file on
-    //    a full re-read.
+    // 2. Take only what is needed: the delta from the cursor when appending, the whole file on
+    //    a full re-read, and in both cases nothing past the last complete line.
     const readStart = decision === "append-from-cursor" ? priorCursor : 0;
-    const bodyBuffer = await deps.io.readFileRange(file.path, readStart, file.stat.size);
-    const { lines, advanceBy } = splitDelta(bodyBuffer, false);
-    const newCursor = readStart + advanceBy;
+    const newCursor = await findLastLineEnd(file.path, readStart, file.stat.size, deps.io.readFileRange);
 
     // 3. A non-up-to-date decision does not guarantee new content: a file whose only unconsumed
     //    bytes are still a torn, newline-less tail advances by zero every single pass. Skip the
     //    write entirely rather than re-ingesting nothing forever.
-    if (lines.length === 0 && newCursor === priorCursor) {
+    if (newCursor === readStart && newCursor === priorCursor) {
         return { ingested: false, rowsAdded: 0, quarantined: 0, skipped: 0, redactions: 0 };
     }
 
@@ -515,22 +571,29 @@ async function processFile(
     const rows: DistillRow[] = [];
     const quarantined: HistoryQuarantineEntry[] = [];
     let skippedLines = 0;
-    for (const line of lines) {
-        const outcome = deps.format.distillLine(line, ctx, classified);
-        if (outcome.outcome === "rows") {
-            rows.push(...outcome.rows);
-        } else if (outcome.outcome === "skipped") {
-            // A block type the distiller KNOWS and deliberately does not index. Counted here,
-            // never handed to the store: quarantining these is the defect this fixture's
-            // correction exists to catch.
-            skippedLines += 1;
-        } else if (outcome.outcome === "quarantine") {
-            quarantined.push({
-                sessionId: classified.sessionId,
-                projectPath: ctx.projectPath,
-                sourcePath: file.path,
-                raw: outcome.raw,
-            });
+    const windows = readLineWindows(file.path, readStart, newCursor, deps.bodyWindowBytes, deps.io.readFileRange);
+    for await (const lines of windows) {
+        if (lines === undefined) {
+            // Cut while it was read. The next pass sees the new size and decides afresh.
+            return { ingested: false, rowsAdded: 0, quarantined: 0, skipped: 0, redactions: 0 };
+        }
+        for (const line of lines) {
+            const outcome = deps.format.distillLine(line, ctx, classified);
+            if (outcome.outcome === "rows") {
+                rows.push(...outcome.rows);
+            } else if (outcome.outcome === "skipped") {
+                // A block type the distiller KNOWS and deliberately does not index. Counted here,
+                // never handed to the store: quarantining these is the defect this fixture's
+                // correction exists to catch.
+                skippedLines += 1;
+            } else if (outcome.outcome === "quarantine") {
+                quarantined.push({
+                    sessionId: classified.sessionId,
+                    projectPath: ctx.projectPath,
+                    sourcePath: file.path,
+                    raw: outcome.raw,
+                });
+            }
         }
     }
 
@@ -591,6 +654,7 @@ export async function syncArchive(opts: HistorySyncOptions): Promise<HistorySync
     };
     const headWindowBytes = opts.headWindowBytes ?? HEAD_WINDOW_BYTES;
     const tailWindowBytes = opts.tailWindowBytes ?? TAIL_WINDOW_BYTES;
+    const bodyWindowBytes = opts.bodyWindowBytes ?? BODY_WINDOW_BYTES;
 
     const { files, vanished } = await walkAndStat(opts.root, format, listSessionFiles, io.statFile);
     const selected = opts.maxFiles === undefined ? files : files.slice(0, opts.maxFiles);
@@ -612,6 +676,7 @@ export async function syncArchive(opts: HistorySyncOptions): Promise<HistorySync
                 io,
                 headWindowBytes,
                 tailWindowBytes,
+                bodyWindowBytes,
             });
         } catch (err) {
             // One file's filesystem failure is that file's failure. Both causes are reachable

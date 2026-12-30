@@ -43,6 +43,7 @@ import { registerRepoCommands } from "./repo.ts";
 import { registerReplaceCommands } from "./replace.ts";
 import { registerTextCommands } from "./text.ts";
 import { defaultTmpSweepDeps, sweepTempDirs } from "./tmp-sweep.ts";
+import { archiveProject, defaultTranscriptTrimDeps, TranscriptTrimError, trimTranscripts } from "./transcript-trim.ts";
 
 const program = new Command();
 
@@ -379,6 +380,54 @@ tmp
             }
         } catch (error) {
             if (!(error instanceof LeaseError)) {
+                throw error;
+            }
+            process.stderr.write(`${error.message}\n`);
+            process.exitCode = 1;
+        }
+    });
+
+const transcript = program
+    .command("transcript")
+    .description("Keep the session transcripts of Claude Code from filling the disk.");
+
+interface TranscriptTrimOpts {
+    readonly project: string;
+    readonly days: string;
+    readonly session?: string;
+    readonly dryRun?: boolean;
+    readonly detach?: boolean;
+}
+
+transcript
+    .command("trim")
+    .description(
+        "In one project's transcript folder: drop what stands before a session's last compaction, remove the "
+            + "subagent files that ended before it, and remove sessions unused for --days days. A resume still works. "
+            + "Leaves a live session's own transcript alone, and every file for a day after its last change (a reboot "
+            + "since then ends the wait) and until the history archive has read all of it. This cannot be undone.",
+    )
+    .requiredOption("--project <dir>", "The project's folder under ~/.claude/projects, as a name or a full path.")
+    .requiredOption("--days <n>", "Age at which an unused session is removed whole.")
+    .option("--session <id>", "A session to leave alone as live, for a hook that runs before it is registered.")
+    .option("--dry-run", "Print the verdicts without changing a transcript.")
+    .option("--detach", "Relaunch the trim detached and exit at once (a hook must not wait).")
+    .action(async (opts: TranscriptTrimOpts): Promise<void> => {
+        try {
+            const report = await trimTranscripts(
+                {
+                    ...opts,
+                    days: Number(opts.days),
+                },
+                defaultTranscriptTrimDeps(archiveProject),
+            );
+            for (const outcome of report.outcomes) {
+                const saved = outcome.savedBytes === 0 ? "" : ` (${Math.round(outcome.savedBytes / 1e6)} MB)`;
+                process.stdout.write(`${outcome.status} ${outcome.path}: ${outcome.reason}${saved}\n`);
+            }
+            process.stdout.write(`${Math.round(report.savedBytes / 1e6)} MB in total\n`);
+        } catch (error) {
+            if (!(error instanceof TranscriptTrimError)) {
                 throw error;
             }
             process.stderr.write(`${error.message}\n`);

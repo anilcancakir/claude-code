@@ -48,6 +48,7 @@ function createFakeStore(options: FakeStoreOptions = {}): HistoryStore {
         schemaVersion: 1,
         writable: true,
         getManifestEntry: (): undefined => undefined,
+        forgetTranscript: (): void => {},
         ingest: (): HistoryIngestResult => ({
             rowsAdded: 0,
             rowsIgnored: 0,

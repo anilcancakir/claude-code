@@ -71,6 +71,9 @@ function createFakeStore(): { readonly store: HistoryStore; readonly state: Fake
         getManifestEntry(transcriptKey: string): HistoryManifestEntry | undefined {
             return state.manifest.get(transcriptKey);
         },
+        forgetTranscript(transcriptKey: string): void {
+            state.manifest.delete(transcriptKey);
+        },
         ingest(request: HistoryIngestRequest): HistoryIngestResult {
             state.ingestCalls.push(request);
 
@@ -600,6 +603,35 @@ test("a non-ENOENT stat failure propagates rather than being swallowed", async (
     };
 
     await expect(syncArchive({ root: corpus.root, store, fs: fsDeps })).rejects.toThrow("EACCES");
+});
+
+test("a body larger than one read window ingests the same rows, long lines and torn tail included", async () => {
+    const corpus = buildFixtureCorpus(freshRoot());
+    const whole = createFakeStore();
+    const windowed = createFakeStore();
+
+    await syncArchive({ root: corpus.root, store: whole.store });
+    await syncArchive({ root: corpus.root, store: windowed.store, bodyWindowBytes: 100 });
+
+    expect(windowed.state.rows).toEqual(whole.state.rows);
+    expect(windowed.state.quarantine).toEqual(whole.state.quarantine);
+    expect([...windowed.state.manifest].map(([key, entry]) => [key, entry.cursor, entry.headFingerprint]))
+        .toEqual([...whole.state.manifest].map(([key, entry]) => [key, entry.cursor, entry.headFingerprint]));
+});
+
+test("a file cut while it is read stores nothing, so the next pass reads it whole", async () => {
+    const corpus = buildFixtureCorpus(freshRoot());
+    const { store, state } = createFakeStore();
+    const fsDeps: HistorySyncDeps = {
+        readFileRange: async (path: string, start: number, end: number): Promise<Buffer> => {
+            const bytes = (await readFileAsync(path)).subarray(start, end);
+            return path === corpus.projectBSessionPath && end - start === 100 ? bytes.subarray(0, 50) : bytes;
+        },
+    };
+
+    await syncArchive({ root: corpus.root, store, fs: fsDeps, bodyWindowBytes: 100 });
+
+    expect(state.manifest.has(keyFor(corpus.root, corpus.projectBSessionPath))).toBe(false);
 });
 
 test("a clean pass carries no firstFailure", async () => {

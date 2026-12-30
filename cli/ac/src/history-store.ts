@@ -313,6 +313,12 @@ export interface HistoryStore {
     /** False when the file was written by a newer build; reads still work, writes refuse. */
     readonly writable: boolean;
     getManifestEntry(transcriptKey: string): HistoryManifestEntry | undefined;
+    /**
+     * Drops one file's read position, never its turns, so the next sync reads the file from its start.
+     * A file that lost lines from its middle keeps its head, and {@link ingest} would otherwise take the
+     * old, larger position for the work of a faster sync and refuse every line written since.
+     */
+    forgetTranscript(transcriptKey: string): void;
     ingest(request: HistoryIngestRequest): HistoryIngestResult;
     upsertSession(record: HistorySessionRecord): void;
     lookupSessions(sessionIds: readonly string[]): Map<string, HistorySessionRecord>;
@@ -751,9 +757,12 @@ function createStore(
             //    has, this pass writes nothing and leaves the further-along cursor alone. The
             //    fingerprint has to match for that to hold: a different head means the file was
             //    rewritten, the caller is doing a full re-read, and the cursor legitimately moves
-            //    backwards.
+            //    backwards. It also does when the caller saw the stored cursor itself and the file
+            //    now ends before it: the file was cut in the middle, behind the same head.
             const stored = readManifest(request.transcriptKey);
+            const wasCut = request.cursor < request.priorCursor && stored?.cursor === request.priorCursor;
             if (stored !== undefined
+                && !wasCut
                 && stored.headFingerprint === request.headFingerprint
                 && stored.cursor >= request.cursor) {
                 rollback();
@@ -988,6 +997,10 @@ function createStore(
         prune,
         compact,
         getManifestEntry: readManifest,
+        forgetTranscript: (transcriptKey: string): void => {
+            assertWritable();
+            db.prepare("DELETE FROM manifest WHERE transcript_key = ?").run(transcriptKey);
+        },
         ingest,
         upsertSession: (record: HistorySessionRecord): void => {
             assertWritable();
