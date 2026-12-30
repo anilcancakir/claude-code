@@ -33,7 +33,7 @@ const LONG_POINTER_BYTES = 200;
 /**
  * Cosine similarity from which two notes count as near-duplicate candidates. Tuned on the kodizm.com memory
  * directory (177 notes): a verified duplicate, two notes on one production timezone trap, scores 0.32, and 0.3
- * yields 4 pairs there against 13 at 0.25. The watchools directory (106 notes) tops out at 0.27.
+ * yields 4 pairs there against 13 at 0.25. Another directory (106 notes) tops out at 0.27.
  */
 const DUP_THRESHOLD = 0.3;
 

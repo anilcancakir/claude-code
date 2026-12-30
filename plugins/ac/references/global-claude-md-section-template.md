@@ -195,7 +195,7 @@ the same sentence: the listing is the matching surface, this section is the bind
 was read as an instruction to add one. With "commit trailer" in the author rule's list (from
 2026-09-23), a my-car commit on 2026-10-08 carried a `Co-Authored-By` naming the operator, who was
 already the author; the next wording listed `Co-Authored-By` and `Signed-off-by` with the git email,
-and a watchools commit twelve minutes after it shipped (2026-10-16) carried that trailer too. Seen
+and a commit twelve minutes after it shipped (2026-10-16) carried that trailer too. Seen
 from 2026-09-17 to 2026-10-15 in six projects, briefs and commits also passed
 `git -c user.email=<author email>` or `--author`, so commits went out under the author address
 instead of the global `git config user.email`. The sentence leaves git config alone and bans both
