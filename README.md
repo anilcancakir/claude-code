@@ -84,7 +84,7 @@ Plan-then-execute is a crowded category. Three things here are not common:
 |---|---:|---|
 | Skills | 21 | `ac:flow`, `ac:plan`, `ac:execute`, `ac:auto`, `ac:qa`, `ac:product`, `ac:frontend-design`, `ac:designer`, `ac:review-hub`, `ac:label-hub`, `ac:commit`, `ac:install`, `ac:init-project`, `ac:memory`, plus seven authoring and reference skills |
 | Agents | 13 | four advisory, four tiered workers, one screen drafter, two reviewers, one verifier, one QA tester |
-| Hooks | 30 | eight `PreToolUse`, six `Stop`, five each of `PostToolUse` and `SessionStart`, two each of `SubagentStop` and `SessionEnd`, one each of `PreCompact` and `UserPromptSubmit`, from 26 scripts |
+| Hooks | 32 | eight `PreToolUse`, seven `Stop`, six `SessionStart`, five `PostToolUse`, two each of `SubagentStop` and `SessionEnd`, one each of `PreCompact` and `UserPromptSubmit`, from 27 scripts |
 | Output styles | 1 | `ac:concise`, opt-in and never forced |
 | MCP tools | 6 | docs lookup, code search, web fetch and search (five, through the kodizm service) and a local history search |
 

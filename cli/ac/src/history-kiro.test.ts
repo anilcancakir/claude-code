@@ -45,6 +45,9 @@ function createFakeStore(): FakeStore {
         schemaVersion: 1,
         writable: true,
         getManifestEntry: (key: string): HistoryManifestEntry | undefined => manifest.get(key),
+        forgetTranscript: (key: string): void => {
+            manifest.delete(key);
+        },
         ingest(request: HistoryIngestRequest): HistoryIngestResult {
             ingestCalls.push(request);
             let rowsAdded = 0;

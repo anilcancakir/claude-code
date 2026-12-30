@@ -35833,9 +35833,9 @@ __export(exports_esm2, {
 });
 
 // src/index.ts
-import { statSync as statSync24 } from "node:fs";
+import { statSync as statSync25 } from "node:fs";
 import { execFileSync as execFileSync4 } from "node:child_process";
-import { resolve as resolve17 } from "node:path";
+import { resolve as resolve18 } from "node:path";
 
 // node_modules/commander/index.js
 var { Argument } = require_argument();
@@ -46081,6 +46081,7 @@ function fingerprint(bytes) {
 // src/history-sync.ts
 var HEAD_WINDOW_BYTES = 65536;
 var TAIL_WINDOW_BYTES = 65536;
+var BODY_WINDOW_BYTES = 64 * 1024 * 1024;
 function errnoCode(err) {
   if (typeof err !== "object" || err === null || !("code" in err)) {
     return;
@@ -46217,6 +46218,36 @@ async function walkAndStat(root, format, listSessionFiles, statFile) {
   files.sort((a, b) => b.stat.mtimeMs - a.stat.mtimeMs);
   return { files, vanished };
 }
+async function findLastLineEnd(path, start, end, readFileRange) {
+  for (let until = end;until > start; ) {
+    const from = Math.max(start, until - TAIL_WINDOW_BYTES);
+    const newline = (await readFileRange(path, from, until)).lastIndexOf(10);
+    if (newline !== -1) {
+      return from + newline + 1;
+    }
+    until = from;
+  }
+  return start;
+}
+async function* readLineWindows(path, start, end, windowBytes, readFileRange) {
+  let size = windowBytes;
+  for (let from = start;from < end; ) {
+    const until = Math.min(from + size, end);
+    const buffer = await readFileRange(path, from, until);
+    if (buffer.length < until - from) {
+      yield undefined;
+      return;
+    }
+    const { lines, advanceBy } = splitDelta(buffer, false);
+    if (advanceBy === 0 && until === end) {
+      yield undefined;
+      return;
+    }
+    size = advanceBy === 0 ? size * 2 : windowBytes;
+    from += advanceBy;
+    yield lines;
+  }
+}
 function sumRedactionCounts(redactions) {
   let total = 0;
   for (const count of Object.values(redactions)) {
@@ -46242,10 +46273,8 @@ async function processFile(file, store, deps) {
     return { ingested: false, rowsAdded: 0, quarantined: 0, skipped: 0, redactions: 0 };
   }
   const readStart = decision === "append-from-cursor" ? priorCursor : 0;
-  const bodyBuffer = await deps.io.readFileRange(file.path, readStart, file.stat.size);
-  const { lines, advanceBy } = splitDelta(bodyBuffer, false);
-  const newCursor = readStart + advanceBy;
-  if (lines.length === 0 && newCursor === priorCursor) {
+  const newCursor = await findLastLineEnd(file.path, readStart, file.stat.size, deps.io.readFileRange);
+  if (newCursor === readStart && newCursor === priorCursor) {
     return { ingested: false, rowsAdded: 0, quarantined: 0, skipped: 0, redactions: 0 };
   }
   const storageHeadLength = Math.min(deps.headWindowBytes, newCursor);
@@ -46267,19 +46296,25 @@ async function processFile(file, store, deps) {
   const rows = [];
   const quarantined = [];
   let skippedLines = 0;
-  for (const line of lines) {
-    const outcome = deps.format.distillLine(line, ctx, classified);
-    if (outcome.outcome === "rows") {
-      rows.push(...outcome.rows);
-    } else if (outcome.outcome === "skipped") {
-      skippedLines += 1;
-    } else if (outcome.outcome === "quarantine") {
-      quarantined.push({
-        sessionId: classified.sessionId,
-        projectPath: ctx.projectPath,
-        sourcePath: file.path,
-        raw: outcome.raw
-      });
+  const windows = readLineWindows(file.path, readStart, newCursor, deps.bodyWindowBytes, deps.io.readFileRange);
+  for await (const lines of windows) {
+    if (lines === undefined) {
+      return { ingested: false, rowsAdded: 0, quarantined: 0, skipped: 0, redactions: 0 };
+    }
+    for (const line of lines) {
+      const outcome = deps.format.distillLine(line, ctx, classified);
+      if (outcome.outcome === "rows") {
+        rows.push(...outcome.rows);
+      } else if (outcome.outcome === "skipped") {
+        skippedLines += 1;
+      } else if (outcome.outcome === "quarantine") {
+        quarantined.push({
+          sessionId: classified.sessionId,
+          projectPath: ctx.projectPath,
+          sourcePath: file.path,
+          raw: outcome.raw
+        });
+      }
     }
   }
   const session = classified.isSubagent ? undefined : {
@@ -46323,6 +46358,7 @@ async function syncArchive(opts) {
   };
   const headWindowBytes = opts.headWindowBytes ?? HEAD_WINDOW_BYTES;
   const tailWindowBytes = opts.tailWindowBytes ?? TAIL_WINDOW_BYTES;
+  const bodyWindowBytes = opts.bodyWindowBytes ?? BODY_WINDOW_BYTES;
   const { files, vanished } = await walkAndStat(opts.root, format, listSessionFiles, io.statFile);
   const selected = opts.maxFiles === undefined ? files : files.slice(0, opts.maxFiles);
   let rowsAdded = 0;
@@ -46340,7 +46376,8 @@ async function syncArchive(opts) {
         format,
         io,
         headWindowBytes,
-        tailWindowBytes
+        tailWindowBytes,
+        bodyWindowBytes
       });
     } catch (err) {
       const code = errnoCode(err);
@@ -47076,7 +47113,8 @@ function createStore(db, databasePath, schemaVersion, retention, busyTimeoutMs) 
     }
     try {
       const stored = readManifest(request.transcriptKey);
-      if (stored !== undefined && stored.headFingerprint === request.headFingerprint && stored.cursor >= request.cursor) {
+      const wasCut = request.cursor < request.priorCursor && stored?.cursor === request.priorCursor;
+      if (stored !== undefined && !wasCut && stored.headFingerprint === request.headFingerprint && stored.cursor >= request.cursor) {
         rollback();
         return emptyIngestResult(redactions, { skipped: true });
       }
@@ -47219,6 +47257,10 @@ function createStore(db, databasePath, schemaVersion, retention, busyTimeoutMs) 
     prune,
     compact,
     getManifestEntry: readManifest,
+    forgetTranscript: (transcriptKey) => {
+      assertWritable();
+      db.prepare("DELETE FROM manifest WHERE transcript_key = ?").run(transcriptKey);
+    },
     ingest,
     upsertSession: (record) => {
       assertWritable();
@@ -47651,6 +47693,7 @@ function observeBusyWrites(store) {
       schemaVersion: store.schemaVersion,
       writable: store.writable,
       getManifestEntry: (transcriptKey) => store.getManifestEntry(transcriptKey),
+      forgetTranscript: (transcriptKey) => store.forgetTranscript(transcriptKey),
       ingest: (request) => {
         const result = store.ingest(request);
         if (result.busy) {
@@ -67268,6 +67311,590 @@ function formatAge(millis) {
   return minutes < 120 ? `${minutes} min` : `${Math.floor(minutes / 60)} h`;
 }
 
+// src/transcript-trim.ts
+import {
+  closeSync as closeSync8,
+  fstatSync as fstatSync2,
+  openSync as openSync8,
+  readdirSync as readdirSync15,
+  readFileSync as readFileSync24,
+  readSync as readSync4,
+  renameSync as renameSync7,
+  rmSync as rmSync8,
+  statSync as statSync24,
+  utimesSync as utimesSync2,
+  writeSync as writeSync5
+} from "node:fs";
+import { uptime } from "node:os";
+import { basename as basename17, dirname as dirname13, join as join35, relative as relative12, resolve as resolve17 } from "node:path";
+class TranscriptTrimError extends Error {
+}
+var HOUR_MILLIS2 = 3600000;
+var DAY_MILLIS = 24 * HOUR_MILLIS2;
+var QUIET_MILLIS = DAY_MILLIS;
+var SESSION_FILE = /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl$/;
+var CAME_BACK = "came back into use during the trim";
+var READ_BYTES = 4 * 1024 * 1024;
+var BOUNDARY_WINDOW_BYTES = 3000;
+var BOUNDARY_MARK = Buffer.from('"compact_boundary"');
+var DRAFT_FILE = /\.jsonl\.trim-\d+$/;
+var SUBAGENT_FILE = /^agent-(a[0-9a-f]{16})\.jsonl$/;
+var SUBAGENT_ID = /a[0-9a-f]{16}/g;
+var DROPPED_TYPES = new Set([
+  "user",
+  "assistant",
+  "attachment",
+  "system",
+  "api-request",
+  "api-request-blob",
+  "api-request-route",
+  "api-request-shape",
+  "call-started",
+  "queue-operation"
+]);
+var LAST_ONLY_TYPES = new Set([
+  "last-prompt",
+  "mode",
+  "permission-mode",
+  "atis-latch",
+  "ai-title",
+  "custom-title",
+  "agent-name",
+  "session-owner",
+  "worktree-state",
+  "relocated",
+  "cost-state",
+  "tools-used"
+]);
+var LAST_ONLY_ATTACHMENTS = new Set([
+  "prompt_snapshot",
+  "language"
+]);
+function defaultTranscriptTrimDeps(archive) {
+  const projectsRoot = resolveProjectsRoot();
+  return {
+    projectsRoot,
+    now: Date.now,
+    bootedAt: Date.now() - uptime() * 1000,
+    liveSessions: () => readLiveSessions(join35(dirname13(projectsRoot), "sessions"), psList().map((entry) => entry.pid)),
+    archive,
+    spawnDetached: relaunchDetached
+  };
+}
+async function archiveProject(projectDir, options = { retention: resolveRetention() }) {
+  const root = dirname13(projectDir);
+  const store = await openHistoryStore(options);
+  try {
+    if (!store.writable) {
+      throw new TranscriptTrimError("the history archive is read only: a newer ac wrote it");
+    }
+    const files = listFiles(projectDir).map((file) => file.path).filter((path) => path.endsWith(".jsonl"));
+    await syncArchive({
+      root,
+      store,
+      fs: { listSessionFiles: () => Promise.resolve(files) }
+    });
+  } catch (error) {
+    store.close();
+    throw error;
+  }
+  return {
+    hasRead: (path, size) => store.getManifestEntry(relative12(root, path))?.cursor === size,
+    forget: (path) => store.forgetTranscript(relative12(root, path)),
+    close: store.close
+  };
+}
+async function trimTranscripts(input, deps) {
+  if (!Number.isInteger(input.days) || input.days < 1) {
+    throw new TranscriptTrimError(`days must be a whole number from 1, not ${input.days}`);
+  }
+  const projectDir = resolve17(deps.projectsRoot, input.project);
+  if (dirname13(projectDir) !== resolve17(deps.projectsRoot)) {
+    throw new TranscriptTrimError(`${JSON.stringify(input.project)} is not a folder of ${deps.projectsRoot}`);
+  }
+  if (input.detach === true) {
+    deps.spawnDetached([
+      "transcript",
+      "trim",
+      "--project",
+      projectDir,
+      "--days",
+      String(input.days),
+      ...input.session === undefined ? [] : ["--session", input.session],
+      ...input.dryRun === true ? ["--dry-run"] : []
+    ]);
+    return {
+      outcomes: [],
+      savedBytes: 0,
+      detached: true
+    };
+  }
+  const archive = await deps.archive(projectDir);
+  const run = new TrimRun(input, deps, archive);
+  try {
+    for (const name of readdirSync15(projectDir).sort()) {
+      const session = SESSION_FILE.exec(name)?.[1];
+      if (session !== undefined) {
+        run.session(join35(projectDir, name), session);
+      } else if (DRAFT_FILE.test(name)) {
+        run.draft(join35(projectDir, name));
+      }
+    }
+  } finally {
+    archive.close();
+  }
+  return {
+    outcomes: run.outcomes,
+    savedBytes: run.outcomes.reduce((total, outcome) => total + outcome.savedBytes, 0),
+    detached: false
+  };
+}
+
+class TrimRun {
+  outcomes = [];
+  input;
+  deps;
+  archive;
+  constructor(input, deps, archive) {
+    this.input = input;
+    this.deps = deps;
+    this.archive = archive;
+  }
+  draft(path) {
+    const stats = statOrUndefined(path);
+    if (stats === undefined || this.deps.now() - lastTouched(stats) < QUIET_MILLIS) {
+      return;
+    }
+    if (this.input.dryRun !== true) {
+      rmSync8(path, { force: true });
+    }
+    this.outcomes.push({
+      path,
+      status: this.input.dryRun === true ? "would remove" : "removed",
+      reason: "left by an interrupted trim",
+      savedBytes: stats.size
+    });
+  }
+  session(path, session) {
+    const stats = statOrUndefined(path);
+    if (stats === undefined) {
+      return;
+    }
+    const folder = path.slice(0, -".jsonl".length);
+    const live = this.isLive(session);
+    const agents = listFiles(join35(folder, "subagents")).filter((file) => file.path.endsWith(".jsonl"));
+    const newest = Math.max(lastTouched(stats), ...agents.map((agent) => lastTouched(agent.stats)));
+    if (!live && this.deps.now() - newest > this.input.days * DAY_MILLIS) {
+      this.removeSession({ path, stats }, session, folder, agents);
+      return;
+    }
+    const boundary = findLastBoundary(path);
+    if (boundary === undefined) {
+      this.keep(path, "no compaction yet");
+      return;
+    }
+    const compactedAt = Date.parse(boundary.record.timestamp ?? "");
+    for (const agent of agents) {
+      const id = SUBAGENT_FILE.exec(basename17(agent.path))?.[1];
+      if (id === undefined || !(agent.stats.mtimeMs < compactedAt)) {
+        continue;
+      }
+      if (boundary.namedAgents.has(id)) {
+        this.keep(agent.path, "the session's context still names it");
+        continue;
+      }
+      this.removeAgent(agent, live);
+    }
+    if (live) {
+      this.keep(path, "a running Claude Code process owns this session");
+      return;
+    }
+    this.trimSession(path, stats, session, boundary);
+  }
+  removeSession(main, session, folder, agents) {
+    const { path, stats } = main;
+    const files = [main, ...agents];
+    const reason = files.map((file) => this.unfinished(file, false)).find(Boolean);
+    if (reason !== undefined) {
+      this.keep(path, reason);
+      return;
+    }
+    const savedBytes = stats.size + listFiles(folder).reduce((total, file) => total + file.stats.size, 0);
+    if (this.input.dryRun !== true) {
+      if (!files.every(isUnchanged) || this.isLive(session)) {
+        this.keep(path, CAME_BACK);
+        return;
+      }
+      rmSync8(folder, {
+        force: true,
+        recursive: true
+      });
+      rmSync8(path, { force: true });
+    }
+    this.outcomes.push({
+      path,
+      status: this.input.dryRun === true ? "would remove" : "removed",
+      reason: `unused for over ${this.input.days} days`,
+      savedBytes
+    });
+  }
+  removeAgent(agent, live) {
+    const reason = this.unfinished(agent, live);
+    if (reason !== undefined) {
+      this.keep(agent.path, reason);
+      return;
+    }
+    if (this.input.dryRun !== true) {
+      if (!isUnchanged(agent)) {
+        this.keep(agent.path, CAME_BACK);
+        return;
+      }
+      rmSync8(agent.path, { force: true });
+      rmSync8(agent.path.replace(/\.jsonl$/, ".meta.json"), { force: true });
+    }
+    this.outcomes.push({
+      path: agent.path,
+      status: this.input.dryRun === true ? "would remove" : "removed",
+      reason: "ended before the session's last compaction",
+      savedBytes: agent.stats.size
+    });
+  }
+  trimSession(path, stats, session, boundary) {
+    const reason = this.unfinished({ path, stats }, false);
+    if (reason !== undefined) {
+      this.keep(path, reason);
+      return;
+    }
+    const plan = planTrim(path, boundary);
+    if (typeof plan === "string") {
+      this.keep(path, plan);
+      return;
+    }
+    const size = this.input.dryRun === true ? countKept(path, plan) : this.rewrite(path, stats, session, plan);
+    if (size === undefined) {
+      this.keep(path, CAME_BACK);
+      return;
+    }
+    if (size === stats.size) {
+      this.keep(path, "nothing left before the last compaction");
+      return;
+    }
+    this.outcomes.push({
+      path,
+      status: this.input.dryRun === true ? "would trim" : "trimmed",
+      reason: "kept from the last compaction on",
+      savedBytes: stats.size - size
+    });
+  }
+  rewrite(path, before, session, plan) {
+    const draft = `${path}.trim-${process.pid}`;
+    try {
+      const size = writeKept(path, plan, draft, before.mode & 511);
+      if (size === before.size) {
+        return size;
+      }
+      utimesSync2(draft, before.atimeMs / 1000, before.mtimeMs / 1000);
+      if (!isUnchanged({ path, stats: before }) || this.isLive(session)) {
+        return;
+      }
+      this.archive.forget(path);
+      renameSync7(draft, path);
+      return size;
+    } finally {
+      rmSync8(draft, { force: true });
+    }
+  }
+  isLive(session) {
+    return session === this.input.session || this.deps.liveSessions().has(session);
+  }
+  unfinished(file, live) {
+    const rested = this.deps.now() - lastTouched(file.stats);
+    const fromBeforeBoot = lastTouched(file.stats) < this.deps.bootedAt;
+    if (rested < QUIET_MILLIS && (live || !fromBeforeBoot)) {
+      return `changed ${Math.max(0, Math.floor(rested / HOUR_MILLIS2))} h ago, minimum 24 h`;
+    }
+    return this.archive.hasRead(file.path, file.stats.size) ? undefined : "not read into the history archive to its end";
+  }
+  keep(path, reason) {
+    this.outcomes.push({
+      path,
+      status: "kept",
+      reason,
+      savedBytes: 0
+    });
+  }
+}
+function planTrim(path, boundary) {
+  const { preserved } = boundary;
+  if (preserved.size === 0 && boundary.record.compactMetadata?.preservedSegment !== undefined) {
+    return "the compaction names a preserved segment without its messages";
+  }
+  const keep = new Set;
+  const newestSetting = new Map;
+  const requests = new Map;
+  const contents = new Map;
+  const behind = new Set;
+  const laterRequests = [];
+  let line = -1;
+  for (const bytes of readLines2(path)) {
+    line += 1;
+    const record = parseRecord2(bytes);
+    if (record === undefined) {
+      return `line ${line + 1} is not a JSON record`;
+    }
+    const type = record.type ?? "";
+    if (line >= boundary.line) {
+      if (typeof record.parentUuid === "string" && behind.has(record.parentUuid)) {
+        return "a message after the last compaction continues one from before it";
+      }
+      if (type === "api-request") {
+        laterRequests.push(record);
+      }
+      continue;
+    }
+    if (record.uuid !== undefined && preserved.has(record.uuid)) {
+      keep.add(line);
+    } else if (isTypedByUser(record)) {
+      keep.add(line);
+    } else if (LAST_ONLY_TYPES.has(type)) {
+      newestSetting.set(type, line);
+    } else if (LAST_ONLY_ATTACHMENTS.has(record.attachment?.type ?? "")) {
+      newestSetting.set(`attachment ${record.attachment?.type}`, line);
+    } else if (!DROPPED_TYPES.has(type)) {
+      keep.add(line);
+    } else if (type === "api-request" && record.id !== undefined) {
+      requests.set(record.id, {
+        line,
+        record: {
+          base: record.base,
+          tail: record.tail,
+          shapeHash: record.shapeHash
+        }
+      });
+    } else if (type === "api-request-blob" || type === "api-request-shape") {
+      contents.set(record.hash ?? record.shapeHash ?? "", line);
+    }
+    if (record.uuid !== undefined && !preserved.has(record.uuid)) {
+      behind.add(record.uuid);
+    }
+  }
+  newestSetting.forEach((settingLine) => keep.add(settingLine));
+  keepRequestChain(laterRequests, requests, contents, keep);
+  return {
+    from: boundary.line,
+    keep
+  };
+}
+function keepRequestChain(pending, requests, contents, keep) {
+  for (let request = pending.pop();request !== undefined; request = pending.pop()) {
+    for (const hash of [...request.tail ?? [], request.shapeHash ?? ""]) {
+      const line = contents.get(hash);
+      if (line !== undefined) {
+        keep.add(line);
+      }
+    }
+    const base = requests.get(request.base ?? "");
+    if (base !== undefined && !keep.has(base.line)) {
+      keep.add(base.line);
+      pending.push(base.record);
+    }
+  }
+}
+function isTypedByUser(record) {
+  if (record.type === "attachment") {
+    return record.attachment?.type === "queued_command" && record.attachment.origin?.kind === "human";
+  }
+  if (record.type !== "user") {
+    return false;
+  }
+  if (record.toolUseResult !== undefined) {
+    return typeof record.toolUseResult === "object" && record.toolUseResult !== null && "answers" in record.toolUseResult;
+  }
+  return record.isMeta !== true && record.isCompactSummary !== true && record.isSidechain !== true && (record.turnOrigin ?? "human") === "human";
+}
+function findLastBoundary(path) {
+  let last;
+  let namedAgents = new Set;
+  let line = -1;
+  for (const bytes of readLines2(path)) {
+    line += 1;
+    if (last !== undefined) {
+      collectAgentIds(bytes, namedAgents);
+    }
+    if (!bytes.subarray(0, BOUNDARY_WINDOW_BYTES).includes(BOUNDARY_MARK)) {
+      continue;
+    }
+    const record = parseRecord2(bytes);
+    if (record?.type === "system" && record.subtype === "compact_boundary") {
+      const messages = record.compactMetadata?.preservedMessages;
+      namedAgents = new Set;
+      collectAgentIds(bytes, namedAgents);
+      last = {
+        line,
+        record,
+        preserved: new Set(messages?.allUuids ?? messages?.uuids ?? []),
+        namedAgents
+      };
+    }
+  }
+  if (last !== undefined && last.preserved.size > 0) {
+    collectPreservedAgentIds(path, last, namedAgents);
+  }
+  return last;
+}
+function collectPreservedAgentIds(path, boundary, namedAgents) {
+  let line = -1;
+  for (const bytes of readLines2(path)) {
+    line += 1;
+    if (line === boundary.line) {
+      return;
+    }
+    if (boundary.preserved.has(parseRecord2(bytes)?.uuid ?? "")) {
+      collectAgentIds(bytes, namedAgents);
+    }
+  }
+}
+function collectAgentIds(bytes, into) {
+  bytes.toString("latin1").match(SUBAGENT_ID)?.forEach((id) => into.add(id));
+}
+function* keptLines(path, plan) {
+  let line = -1;
+  for (const bytes of readLines2(path)) {
+    line += 1;
+    if (line >= plan.from || plan.keep.has(line)) {
+      yield bytes;
+    }
+  }
+}
+function countKept(path, plan) {
+  let size = 0;
+  for (const bytes of keptLines(path, plan)) {
+    size += bytes.length;
+  }
+  return size;
+}
+function writeKept(path, plan, draft, mode) {
+  const target = openSync8(draft, "wx", mode);
+  try {
+    for (const bytes of keptLines(path, plan)) {
+      for (let written = 0;written < bytes.length; ) {
+        written += writeSync5(target, bytes, written);
+      }
+    }
+    return fstatSync2(target).size;
+  } finally {
+    closeSync8(target);
+  }
+}
+function* readLines2(path) {
+  const file = openSync8(path, "r");
+  try {
+    let pending = [];
+    for (;; ) {
+      const chunk = Buffer.allocUnsafe(READ_BYTES);
+      const length = readSync4(file, chunk, 0, READ_BYTES, null);
+      if (length === 0) {
+        break;
+      }
+      let start = 0;
+      for (let end = chunk.indexOf(10);end !== -1 && end < length; end = chunk.indexOf(10, start)) {
+        const rest = chunk.subarray(start, end + 1);
+        yield pending.length === 0 ? rest : Buffer.concat([...pending, rest]);
+        pending = [];
+        start = end + 1;
+      }
+      if (start < length) {
+        pending.push(chunk.subarray(start, length));
+      }
+    }
+    if (pending.length > 0) {
+      yield Buffer.concat(pending);
+    }
+  } finally {
+    closeSync8(file);
+  }
+}
+function parseRecord2(bytes) {
+  const text = bytes.toString("utf8").trim();
+  if (text === "") {
+    return { type: "system" };
+  }
+  try {
+    const value = JSON.parse(text);
+    return typeof value === "object" && value !== null ? value : undefined;
+  } catch (error) {
+    if (error instanceof SyntaxError) {
+      return;
+    }
+    throw error;
+  }
+}
+function readLiveSessions(sessionsDir, runningPids) {
+  const running = new Set(runningPids);
+  const live = new Set;
+  for (const name of readdirSync15(sessionsDir)) {
+    const pid = Number(/^(\d+)\.json$/.exec(name)?.[1] ?? Number.NaN);
+    if (!running.has(pid)) {
+      continue;
+    }
+    const text = readTextOrUndefined(join35(sessionsDir, name));
+    if (text === undefined) {
+      continue;
+    }
+    const { sessionId } = JSON.parse(text);
+    if (typeof sessionId !== "string") {
+      throw new TranscriptTrimError(`${name} names no session`);
+    }
+    live.add(sessionId);
+  }
+  return live;
+}
+function listFiles(dir) {
+  let entries;
+  try {
+    entries = readdirSync15(dir, {
+      recursive: true,
+      withFileTypes: true
+    });
+  } catch (error) {
+    if (isErrno(error, "ENOENT")) {
+      return [];
+    }
+    throw error;
+  }
+  return entries.filter((entry) => entry.isFile()).flatMap((entry) => {
+    const path = join35(entry.parentPath, entry.name);
+    const stats = statOrUndefined(path);
+    return stats === undefined ? [] : [{
+      path,
+      stats
+    }];
+  });
+}
+function statOrUndefined(path) {
+  return undefinedWhenGone(() => statSync24(path));
+}
+function readTextOrUndefined(path) {
+  return undefinedWhenGone(() => readFileSync24(path, "utf8"));
+}
+function undefinedWhenGone(read) {
+  try {
+    return read();
+  } catch (error) {
+    if (isErrno(error, "ENOENT")) {
+      return;
+    }
+    throw error;
+  }
+}
+function lastTouched(stats) {
+  return Math.max(stats.mtimeMs, stats.ctimeMs);
+}
+function isUnchanged(file) {
+  const now = statOrUndefined(file.path);
+  return now !== undefined && now.ino === file.stats.ino && now.size === file.stats.size && now.mtimeMs === file.stats.mtimeMs;
+}
+
 // src/index.ts
 var program2 = new Command2;
 program2.name("ac").description("ac CLI. Companion runtime for the ac Claude Code plugin.").version(AC_VERSION);
@@ -67439,6 +68066,29 @@ tmp.command("sweep").description("Remove your flutter_tools.XXXXXX directories (
     process.exitCode = 1;
   }
 });
+var transcript = program2.command("transcript").description("Keep the session transcripts of Claude Code from filling the disk.");
+transcript.command("trim").description("In one project's transcript folder: drop what stands before a session's last compaction, remove the " + "subagent files that ended before it, and remove sessions unused for --days days. A resume still works. " + "Leaves a live session's own transcript alone, and every file for a day after its last change (a reboot " + "since then ends the wait) and until the history archive has read all of it. This cannot be undone.").requiredOption("--project <dir>", "The project's folder under ~/.claude/projects, as a name or a full path.").requiredOption("--days <n>", "Age at which an unused session is removed whole.").option("--session <id>", "A session to leave alone as live, for a hook that runs before it is registered.").option("--dry-run", "Print the verdicts without changing a transcript.").option("--detach", "Relaunch the trim detached and exit at once (a hook must not wait).").action(async (opts) => {
+  try {
+    const report = await trimTranscripts({
+      ...opts,
+      days: Number(opts.days)
+    }, defaultTranscriptTrimDeps(archiveProject));
+    for (const outcome of report.outcomes) {
+      const saved = outcome.savedBytes === 0 ? "" : ` (${Math.round(outcome.savedBytes / 1e6)} MB)`;
+      process.stdout.write(`${outcome.status} ${outcome.path}: ${outcome.reason}${saved}
+`);
+    }
+    process.stdout.write(`${Math.round(report.savedBytes / 1e6)} MB in total
+`);
+  } catch (error) {
+    if (!(error instanceof TranscriptTrimError)) {
+      throw error;
+    }
+    process.stderr.write(`${error.message}
+`);
+    process.exitCode = 1;
+  }
+});
 var history = program2.command("history").description("Command-line front end for the local Claude Code history archive that backs the " + "search-history MCP tool.");
 history.command("search <pattern>").description("Search the history archive. pattern is tokenized full-text with prefix matching, not a " + "regex, and punctuation is dropped rather than matched, so 'C++' searches for 'c'. " + "Turkish folding works in both directions: 'gozden' finds 'gözden' and 'calisiyor' " + "finds 'çalışıyor', so type a Turkish word either way.").option("--path <value>", "Filter to project paths containing this substring.").option("--output-mode <value>", "content|sessions|projects|count|read. projects rolls the hits up per project, busiest first.", "content").option("--head-limit <value>", `Max hits per page (1-${HISTORY_HEAD_LIMIT_MAX}).`, String(HISTORY_HEAD_LIMIT_DEFAULT)).option("--offset <value>", "Page offset.", "0").option("--since <value>", "ISO date/time lower bound.").option("--until <value>", "ISO date/time upper bound.").option("--role <value>", "user|assistant|any", "any").option("--kind <value>", "prose|tool_use|tool_error|any", "any").option("--no-include-subagents", "Exclude subagent turns (included by default).").option("--agent-type <value>", "Filter to one subagent agent type, e.g. ac:librarian.").option("--source <value>", "claude-code|opencode|kiro; all three when omitted.").option("--session-id <value>", "Session to open a window on; required (and pattern is ignored) when --output-mode is read.").action(async (pattern, opts) => {
   const store = await openHistoryStore({ retention: resolveRetention() });
@@ -67471,7 +68121,7 @@ history.command("prune").description("Delete the turns past their age now and sh
   const retention = resolveRetention();
   const store = await openHistoryStore({ retention });
   try {
-    const before = statSync24(store.databasePath).size;
+    const before = statSync25(store.databasePath).size;
     process.stdout.write(`Deleting tool calls after ${retention.tools}, replies after ${retention.replies} and everything after ` + `${retention.all} days (0 keeps for good). This can take minutes.
 `);
     const { removed, finished } = store.prune();
@@ -67479,7 +68129,7 @@ history.command("prune").description("Delete the turns past their age now and sh
       throw new Error("another process is writing to the history archive; try again");
     }
     const compacted = store.compact();
-    const after = statSync24(store.databasePath).size;
+    const after = statSync25(store.databasePath).size;
     process.stdout.write(`Removed ${removed} expired turns and ${compacted.removed} repeated skill texts; ` + `${Math.round(before / 1e6)} MB to ${Math.round(after / 1e6)} MB.
 ` + (compacted.shrunk ? "" : `Another process is reading the file; it shrinks once that one is done.
 `));
@@ -67555,7 +68205,7 @@ function resolvePrWatchHead(head) {
   }
 }
 program2.command("kiro-sync [dir]").description("Mirror a Claude Code project for Kiro CLI: .claude/rules, nested CLAUDE.md files and @imports become " + ".kiro/steering files, nameless skills get a named copy, and .mcp.json servers plus the " + "project's local-scope servers from ~/.claude.json merge into .kiro/settings/mcp.json. Prints a line only when something changed.").action((dir) => {
-  const result = syncKiro(resolve17(dir ?? process.cwd()));
+  const result = syncKiro(resolve18(dir ?? process.cwd()));
   if (result.written + result.removed > 0) {
     process.stdout.write(`kiro-sync: ${result.written} written, ${result.removed} removed (${result.root})
 `);
@@ -67573,4 +68223,4 @@ registerMediaCommands(program2);
 registerMemoryCommands(program2);
 await program2.parseAsync(process.argv);
 
-//# debugId=4C8F6B1B8D5877D864756E2164756E21
+//# debugId=1D4685644FDC374F64756E2164756E21

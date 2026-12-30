@@ -346,6 +346,7 @@ function observeBusyWrites(store: HistoryStore): { store: HistoryStore; wasBusy:
             getManifestEntry: (transcriptKey: string): HistoryManifestEntry | undefined => (
                 store.getManifestEntry(transcriptKey)
             ),
+            forgetTranscript: (transcriptKey: string): void => store.forgetTranscript(transcriptKey),
             ingest: (request: HistoryIngestRequest): HistoryIngestResult => {
                 const result = store.ingest(request);
                 if (result.busy) {
