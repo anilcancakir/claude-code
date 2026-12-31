@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `ac:vision-model` chooses the kind of model for a camera or picture feature and proves it with an exam before anything is trained. It says which question wants which kind of model, how to keep an exam honest, and what to train first when the ready models fall short, with numbers from three projects. `score.py` compares several ways on the same pictures.
+- `ac:label-hub` says how to let a detector draw several boxes and Claude choose the right one, which gives labels that are right more often than the detector's surest box.
+- `ac label export --hold-out <value>`, with `--group-by`, makes the items of the named values the test split and no others, and shares the rest between train and val as `--split` says. With few places, devices or drives a split by hash could leave test empty; now the one kept for the exam is named. Blind sample items outside it go to val, and the export warns that `ac label compare` then flatters a model trained on it.
+- A `box` or `polygon` field takes `overlap`, the IoU from which a predicted shape counts as right on the blind sample (default 0.5). Where one large thing fills the picture, a box drawn blindly over the middle often reaches 0.5, so such a task wants a stricter value.
+
 ## [0.67.0] - 2026-12-31
 
 ### Added

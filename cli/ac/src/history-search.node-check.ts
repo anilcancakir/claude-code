@@ -86,6 +86,7 @@ function setup(): Promise<Harness> {
             deps: {
                 store,
                 projectsRoot,
+                env: {}, // Not the developer's own AC_HISTORY_PRIVATE_PROJECTS.
             },
         };
     })();

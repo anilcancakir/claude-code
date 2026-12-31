@@ -58,6 +58,11 @@ export interface ExportOptions {
     groupBy?: string;
     /** With `groupBy` naming a time, the length of the time block that stays in one split. */
     blockMinutes?: number;
+    /**
+     * Values of `groupBy` whose items are the test split, and no others are; the rest share train and val in
+     * the proportion of `split`.
+     */
+    holdOut?: readonly string[];
     seed?: string;
     /** Leaves out every value the model was trusted with. */
     onlyHuman?: boolean;
@@ -126,6 +131,8 @@ const FIELD_TYPES_OF: Record<Exclude<ExportFormat, "metadata">, readonly FieldTy
         "polygon",
     ],
 };
+/** How many of the existing values the refusal of an unknown held-out value names. */
+const LISTED_VALUES = 20;
 /** Longest class directory name in code points; four bytes each still fit a file name. */
 const CLASS_NAME_LENGTH = 60;
 /** Words Hugging Face reads as a split when they stand alone in a folder name, whatever split the folder is in. */
@@ -170,6 +177,7 @@ interface Settings {
     seed: string;
     onlyHuman: boolean;
     trainOnSample: boolean;
+    holdOut: ReadonlySet<string> | undefined;
 }
 
 interface ClassDirectory {
@@ -181,7 +189,9 @@ interface ClassDirectory {
  * Writes the settled items of the store's task as a dataset directory: `metadata` (Hugging Face image
  * folder), `classes` (one directory per class), `yolo` (Ultralytics) or `coco`. Each item lands in the split
  * its group key hashes to, so exporting again after adding items moves no old item. A blind sample item that
- * lands in train is left out: the sample is what a model trained on this dataset is measured with next.
+ * lands in train is left out: the sample is what a model trained on this dataset is measured with next. With
+ * `holdOut` the named groups are the test split, the rest hash into train or val, and such a sample item goes
+ * to val instead.
  *
  * The dataset is built beside `out` and renamed into place, so a failure leaves `out` as it was. Throws
  * LabelError when the options do not fit the task, a picture is missing, changed or outside the project,
@@ -194,6 +204,9 @@ export function exportDataset(store: LabelStore, options: ExportOptions): Export
     const items = store.items();
     const settings = resolveSettings(options);
     const selection = select(state.task, options);
+    if (settings.holdOut !== undefined) {
+        assertHeldOutExist(items.values(), options.groupBy!, settings.holdOut);
+    }
     const realRoot = realpathSync.native(store.root);
     const out = realTarget(resolve(options.out));
     assertOutLocation(realRoot, out, items.values());
@@ -204,7 +217,7 @@ export function exportDataset(store: LabelStore, options: ExportOptions): Export
         throw new LabelError("no item is settled, so there is nothing to export; see `ac label status`");
     }
     const columns = options.format === "metadata" ? metadataColumns(state.task, rows) : undefined;
-    const report = summarize(options.format, out, settings.split, {
+    const report = summarize(options.format, out, settings, {
         ...collected,
         warnings: [
             ...collected.warnings,
@@ -231,6 +244,7 @@ export function exportDataset(store: LabelStore, options: ExportOptions): Export
                 split: settings.split,
                 groupBy: options.groupBy,
                 blockMinutes: options.blockMinutes,
+                holdOut: settings.holdOut === undefined ? undefined : [...settings.holdOut],
                 seed: settings.seed,
                 onlyHuman: settings.onlyHuman,
                 trainOnSample: settings.trainOnSample,
@@ -258,12 +272,45 @@ function resolveSettings(options: ExportOptions): Settings {
             throw new LabelError(`blockMinutes must be a positive number, got ${options.blockMinutes}`);
         }
     }
+    const holdOut = options.holdOut?.length ? new Set(options.holdOut) : undefined;
+    if (holdOut !== undefined) {
+        if (options.groupBy === undefined) {
+            throw new LabelError("holdOut needs groupBy to name the value it holds out");
+        }
+        if (options.blockMinutes !== undefined) {
+            throw new LabelError("holdOut cannot go with blockMinutes, which groups by time block and not by value");
+        }
+        if (split.train + split.val === 0) {
+            throw new LabelError("holdOut needs a train or val share in split for the items it does not hold out");
+        }
+    }
     return {
         split,
         seed: options.seed ?? "1",
         onlyHuman: options.onlyHuman === true,
         trainOnSample: options.trainOnSample === true,
+        holdOut,
     };
+}
+
+/** A mistyped value would otherwise hold out nothing, and leave the items it meant in train. */
+function assertHeldOutExist(items: Iterable<Item>, groupBy: string, holdOut: ReadonlySet<string>): void {
+    const values = new Set<string>();
+    for (const item of items) {
+        const value = metaValue(item, groupBy);
+        if (value !== undefined) {
+            values.add(String(value));
+        }
+    }
+    const unknown = [...holdOut].find((value) => !values.has(value));
+    if (unknown === undefined) {
+        return;
+    }
+    const listed = [...values].sort().slice(0, LISTED_VALUES).map((value) => JSON.stringify(value)).join(", ");
+    const more = values.size > LISTED_VALUES ? ` and ${values.size - LISTED_VALUES} more` : "";
+    throw new LabelError(
+        `no item has "${groupBy}" ${JSON.stringify(unknown)}; the values are ${listed || "none"}${more}`,
+    );
 }
 
 /** The fields and pictures the format writes. */
@@ -393,12 +440,16 @@ function collectRows(
 
         const item = items.get(id)!;
         const key = groupKey(item, options.groupBy, options.blockMinutes);
-        const split = splitOf(settings, key);
-        // Left out rather than moved to test, where it would leak what its group teaches in train.
+        let split = splitOf(settings, key);
+        // Left out rather than moved to test, where it would leak what its group teaches in train. With
+        // holdOut, test is the named groups and nothing else, so it goes to val.
         if (split === "train" && itemState.sample !== null && !settings.trainOnSample) {
-            leftOut.heldOut += 1;
             heldKeys.push(key);
-            continue;
+            if (settings.holdOut === undefined) {
+                leftOut.heldOut += 1;
+                continue;
+            }
+            split = "val";
         }
         if (split === "train") {
             trainKeys.add(key);
@@ -427,6 +478,13 @@ function collectRows(
         `${close} blind sample items share a "${options.groupBy}" with training items, so \`ac label compare\` `
             + "flatters a model trained on this dataset; trust its result on the test split",
     ];
+    const chosenOn = settings.holdOut === undefined ? 0 : rows.filter(({ item, split }) => (
+        split === "val" && state.items.get(item.id)!.sample !== null
+    )).length;
+    if (chosenOn > 0) {
+        warnings.push(`${chosenOn} blind sample items are in val, where a training picks its best epoch, so `
+            + "`ac label compare` flatters that model too; trust its result on the test split");
+    }
     return { rows, leftOut, exifRotated, warnings };
 }
 
@@ -473,12 +531,18 @@ export function checkPicture(realRoot: string, item: Item, name: string): { real
     }
 }
 
+/** The meta value `key` of an item; undefined when it has none to group by. */
+function metaValue(item: Item, key: string): string | number | boolean | undefined {
+    const value = Object.hasOwn(item.meta, key) ? item.meta[key] : undefined;
+    return value === null || value === "" ? undefined : value;
+}
+
 function groupKey(item: Item, groupBy: string | undefined, blockMinutes: number | undefined): string {
     if (groupBy === undefined) {
         return item.id;
     }
-    const value = Object.hasOwn(item.meta, groupBy) ? item.meta[groupBy] : undefined;
-    if (value === undefined || value === null || value === "") {
+    const value = metaValue(item, groupBy);
+    if (value === undefined) {
         throw new LabelError(`item "${item.id}" has no meta "${groupBy}", which groupBy needs`);
     }
     if (blockMinutes === undefined) {
@@ -507,8 +571,14 @@ function timeSeconds(text: string): number {
     return Date.parse(`${date}T${time}${zone.replace(/^([+-]\d\d)(\d\d)$/, "$1:$2")}`) / 1000;
 }
 
-function splitOf({ split, seed }: Settings, key: string): SplitName {
+function splitOf({ split, seed, holdOut }: Settings, key: string): SplitName {
+    if (holdOut?.has(key)) {
+        return "test";
+    }
     const point = createHash("sha256").update(`${seed}\0${key}`).digest().readUInt32BE(0) / 2 ** 32;
+    if (holdOut !== undefined) {
+        return point < split.train / (split.train + split.val) ? "train" : "val";
+    }
     if (point < split.train) {
         return "train";
     }
@@ -519,7 +589,7 @@ function splitOf({ split, seed }: Settings, key: string): SplitName {
 function summarize(
     format: ExportFormat,
     out: string,
-    split: SplitRatios,
+    { split, holdOut }: Settings,
     { rows, leftOut, exifRotated, warnings }: Collected,
 ): ExportReport {
     const splits: Record<SplitName, number> = {
@@ -556,7 +626,9 @@ function summarize(
         exifRotated,
         warnings: [
             ...SPLIT_NAMES
-                .filter((name) => split[name] > 0 && splits[name] === 0)
+                // Held-out groups make up test, whatever share the split gives it.
+                .filter((name) => (name === "test" && holdOut !== undefined ? true : split[name] > 0))
+                .filter((name) => splits[name] === 0)
                 .map((name) => `the ${name} split is empty`),
             ...warnings,
         ],

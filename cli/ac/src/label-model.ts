@@ -57,6 +57,8 @@ export interface Field {
     min?: number;
     max?: number;
     tolerance?: number;
+    /** The IoU from which a box or polygon prediction counts as the true shape. */
+    overlap?: number;
     image?: string;
     threshold?: number;
 }
@@ -661,6 +663,7 @@ function parseField(value: unknown, path: string, images: readonly string[]): Fi
         min: optional(field.min, `${path}.min`, finite),
         max: optional(field.max, `${path}.max`, finite),
         tolerance: optional(field.tolerance, `${path}.tolerance`, nonNegative),
+        overlap: optional(field.overlap, `${path}.overlap`, positiveFraction),
         image: optional(field.image, `${path}.image`, string),
         threshold: optional(field.threshold, `${path}.threshold`, fraction),
     };
@@ -1052,6 +1055,15 @@ function nonNegative(value: unknown, path: string): number {
     const number = finite(value, path);
     if (number < 0) {
         throw new LabelError(`${path} must be >= 0`);
+    }
+    return number;
+}
+
+/** A share that 0 is not one of: an IoU of 0 would count any shape as the true one. */
+function positiveFraction(value: unknown, path: string): number {
+    const number = finite(value, path);
+    if (number <= 0 || number > 1) {
+        throw new LabelError(`${path} must be above 0 and at most 1, got ${number}`);
     }
     return number;
 }

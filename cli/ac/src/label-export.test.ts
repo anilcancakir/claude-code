@@ -571,6 +571,131 @@ describe("splits", () => {
         expect(json(all.out, "dataset.json").options.trainOnSample).toBe(true);
     });
 
+    /** 40 items in 20 places, two to a place. */
+    const PLACED = Array.from({ length: 40 }, (_, index) => `i${index}`);
+    const placeOf = (index: number): string => `p${Math.floor(index / 2)}`;
+    const HELD = { ...DEFAULTS, groupBy: "place", holdOut: ["p3", "p7"] };
+
+    function placed(store: LabelStore, from = 0, to = PLACED.length): void {
+        labelled(store, PLACED.slice(from, to), PLACED.slice(from, to).map((_, index) => ({
+            place: placeOf(from + index),
+        })));
+    }
+
+    test("puts exactly the held-out groups in test and shares the rest between train and val", () => {
+        const store = makeStore([FIELDS.ok]);
+        placed(store);
+
+        const report = run(store, HELD);
+
+        const found = splitsOnDisk(report.out);
+        expect(PLACED.filter((id) => found.get(id) === "test")).toEqual(["i6", "i7", "i14", "i15"]);
+        expect(report.splits.train).toBeGreaterThan(report.splits.val);
+        expect(report.splits.val).toBeGreaterThan(0);
+        expect(report.splits.train + report.splits.val).toBe(36);
+        expect(report.warnings).toEqual([]);
+        expect(json(report.out, "dataset.json").options).toMatchObject({ groupBy: "place", holdOut: ["p3", "p7"] });
+    });
+
+    test("never puts another item in test, however the split shares it", () => {
+        const store = makeStore([FIELDS.ok]);
+        placed(store);
+
+        const report = run(store, { ...HELD, split: { train: 0.1, val: 0.1, test: 0.8 } });
+
+        expect(report.splits.test).toBe(4);
+    });
+
+    test("keeps every old item in its split when items are added under a held-out group", () => {
+        const store = makeStore([FIELDS.ok]);
+        placed(store, 0, 24);
+        const before = splitsOnDisk(run(store, HELD).out);
+
+        placed(store, 24);
+        const after = splitsOnDisk(run(store, { ...HELD, replace: true }).out);
+
+        expect(after.size).toBe(40);
+        for (const [id, split] of before) {
+            expect(after.get(id)).toBe(split);
+        }
+    });
+
+    test("sends blind sample items outside the held-out groups to val, not out", () => {
+        const store = makeStore([FIELDS.ok]);
+        placed(store);
+        const plain = splitsOnDisk(run(store, HELD).out);
+        const sampled = PLACED.filter((_, index) => index % 2 === 0);
+        store.append({ type: "sample", items: sampled });
+        for (const id of sampled) {
+            store.append({ type: "answer", item: id, by: "me", mode: "blind", values: { ok: true } });
+        }
+
+        const report = run(store, { ...HELD, replace: true });
+
+        const found = splitsOnDisk(report.out);
+        expect(report.leftOut.heldOut).toBe(0);
+        expect(found.size).toBe(40);
+        expect(sampled.filter((id) => found.get(id) === "test")).toEqual(["i6", "i14"]);
+        expect(sampled.filter((id) => found.get(id) === "train")).toEqual([]);
+        expect(sampled.filter((id) => found.get(id) === "val")).toHaveLength(18);
+        // The sample items moved out of train leave their place's other item behind.
+        const moved = sampled.filter((id) => plain.get(id) === "train");
+        expect(moved.length).toBeGreaterThan(0);
+        expect(report.warnings.join()).toContain(`${moved.length} blind sample items share a "place"`);
+        expect(report.warnings.join()).toContain("18 blind sample items are in val, where a training picks its best epoch");
+
+        const all = run(store, { ...HELD, trainOnSample: true, replace: true });
+        expect([...splitsOnDisk(all.out)].sort()).toEqual([...plain].sort());
+    });
+
+    test("expects a test split even when the split gives test none", () => {
+        const store = makeStore([FIELDS.ok]);
+        placed(store);
+        store.append({ type: "discard", item: "i6" });
+        store.append({ type: "discard", item: "i7" });
+
+        const report = run(store, {
+            ...HELD,
+            holdOut: ["p3"],
+            split: { train: 0.9, val: 0.1, test: 0 },
+        });
+
+        expect(report.splits.test).toBe(0);
+        expect(report.warnings).toEqual(["the test split is empty"]);
+    });
+
+    test("matches a held-out value against the text of a number", () => {
+        const store = makeStore([FIELDS.ok]);
+        labelled(store, ["a", "b"], [{ drive: 7 }, { drive: 8 }]);
+
+        const report = run(store, { ...DEFAULTS, groupBy: "drive", holdOut: ["7"] });
+
+        expect(splitsOnDisk(report.out).get("a")).toBe("test");
+        expect(splitsOnDisk(report.out).get("b")).not.toBe("test");
+    });
+
+    test("refuses a held-out value no item has, naming at most 20 of those there are", () => {
+        const store = makeStore([FIELDS.ok]);
+        const names = Array.from({ length: 25 }, (_, index) => `s${String(index).padStart(2, "0")}`);
+        labelled(store, names.map((name) => `i-${name}`), names.map((place) => ({ place })));
+        const listed = names.slice(0, 20).map((name) => `"${name}"`).join(", ");
+
+        expect(() => run(store, { ...HELD, holdOut: ["s03", "attic"] }))
+            .toThrow(`no item has "place" "attic"; the values are ${listed} and 5 more`);
+        expect(existsSync(join(store.root, "dataset"))).toBe(false);
+    });
+
+    test("refuses holdOut without groupBy, with blockMinutes, and with nothing to share the rest", () => {
+        const store = makeStore([FIELDS.ok]);
+        placed(store);
+
+        expect(() => run(store, { ...DEFAULTS, holdOut: ["p3"] })).toThrow("holdOut needs groupBy");
+        expect(() => run(store, { ...HELD, blockMinutes: 10 })).toThrow("holdOut cannot go with blockMinutes");
+        expect(() => run(store, { ...HELD, split: { train: 0, val: 0, test: 1 } }))
+            .toThrow("holdOut needs a train or val share");
+        expect(existsSync(join(store.root, "dataset"))).toBe(false);
+    });
+
     test("warns about a split that came out empty", () => {
         const store = makeStore([FIELDS.ok]);
         labelled(store, ["a"]);

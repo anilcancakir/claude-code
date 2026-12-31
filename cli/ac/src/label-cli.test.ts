@@ -251,6 +251,34 @@ describe("ac label", () => {
         expect(refused.err).toContain("every item outside it is answered already");
     });
 
+    test("takes several held-out values and puts their items in test", () => {
+        for (const id of ["a", "b", "c"]) {
+            picture(`shots/${id}.png`);
+        }
+        const items = jsonl("items.jsonl", ["a", "b", "c"].map((id) => ({
+            id,
+            image: `shots/${id}.png`,
+            meta: { place: `shelf-${id}` },
+        })));
+        expect(label("init", "lanes", "--from", "task.json").code).toBe(0);
+        expect(label("add", "lanes", "--items", items).code).toBe(0);
+        for (const id of ["a", "b", "c"]) {
+            expect(label("answer", "lanes", id, ...ANSWER).code).toBe(0);
+        }
+        const args = ["export", "lanes", "--format", "metadata", "--out", "dataset", "--group-by", "place"];
+
+        const exported = label(...args, "--hold-out", "shelf-a", "--hold-out", "shelf-c", "--split", "100/0/0");
+        const unknown = label(...args, "--hold-out", "shelf-z", "--replace");
+
+        expect(exported.code).toBe(0);
+        expect(exported.out).toContain("splits: train 1, val 0, test 2");
+        expect(JSON.parse(readFileSync(join(root, "dataset", "dataset.json"), "utf8")).options.holdOut)
+            .toEqual(["shelf-a", "shelf-c"]);
+        expect(unknown.code).toBe(1);
+        expect(unknown.err)
+            .toBe('no item has "place" "shelf-z"; the values are "shelf-a", "shelf-b", "shelf-c"\n');
+    });
+
     test("says that a written dataset is missing from the log when its event cannot be stored", () => {
         seed();
         const log = join(root, ".ac", "label", "lanes", "events.jsonl");

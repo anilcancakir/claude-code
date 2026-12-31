@@ -169,6 +169,22 @@ test("polygons match by rasterised overlap", () => {
     expect(same(polygons, [square], [])).toBe(false);
 });
 
+test("a field's overlap sets how much a predicted shape must cover the true one, 0.5 without one", () => {
+    // An IoU of 0.6.
+    const truth = [box(0, 0)];
+    const predicted = [box(0.05, 0)];
+    expect(same(field("box"), truth, predicted)).toBe(true);
+    expect(same(field("box", { overlap: 0.6 }), truth, predicted)).toBe(true);
+    expect(same(field("box", { overlap: 0.7 }), truth, predicted)).toBe(false);
+    expect(same(field("box", { overlap: 1 }), truth, truth)).toBe(true);
+
+    // Half the square, an IoU of 0.525 on the grid.
+    const square = shape([[0, 0], [0.4, 0], [0.4, 0.4], [0, 0.4]]);
+    const half = shape([[0, 0], [0.4, 0], [0.4, 0.21], [0, 0.21]]);
+    expect(same(field("polygon"), [square], [half])).toBe(true);
+    expect(same(field("polygon", { overlap: 0.7 }), [square], [half])).toBe(false);
+});
+
 test("lines match by mean distance in picture pixels, however many points drew them", () => {
     const lines = field("line");
     const two = shape([[0, 0.5], [1, 0.5]]);

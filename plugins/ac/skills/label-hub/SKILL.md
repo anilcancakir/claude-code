@@ -6,7 +6,7 @@ when_to_use: "Use when pictures need labels for training, a model's labels need 
 
 # Label hub
 
-A model labels each picture with a confidence, the user answers in the browser only the doubtful items and a random blind sample, and `export` writes the dataset. Tasks live in `.ac/label/`.
+Whether a model has to be trained at all, and which kind, is `ac:vision-model`; come here once pictures need labels. A model labels each picture with a confidence, the user answers in the browser only the doubtful items and a random blind sample, and `export` writes the dataset. Tasks live in `.ac/label/`.
 
 ## Rules
 
@@ -24,6 +24,8 @@ The CLI is `node "${CLAUDE_PLUGIN_ROOT}/cli/ac.js" label`, written `ac label` be
 ## 1. Write the task with the user
 
 Look at 10 to 20 pictures, then agree on the fields, options and guide: what counts as yes, border cases, when "unsure" is right. The guide is the model's prompt and the user's instructions, so ambiguity costs twice. Fields that need different pictures or attention are separate tasks.
+
+For a `box` field where one large thing fills the picture, set `overlap` to 0.7, because a box drawn blindly over the middle of the picture often reaches the default 0.5. Such a trivial answer is scored in section 4.
 
 Read `${CLAUDE_SKILL_DIR}/references/task-schema.md` before writing a task, items, predictions or answers file. Keep the task draft outside `.ac/`; `init` on it again applies edits.
 
@@ -61,6 +63,8 @@ ac label compare shelf
 
 Once the sample is answered, take the cheapest run whose `weakest field` has a lower bound that reaches the target (`sample accuracy` pools the fields and hides a bad one; `*` marks a run that lacks answers another run gave: finish it before you choose it, its place in the table is not comparable); overlapping intervals are no proof of a difference. The sample picks and measures the model, so the winner's number is slightly flattering. Tell the user the choice, projected cost (a pilot prints it) and time (`s/100` divided by `--parallel`) before the rest.
 
+Where one large thing fills the picture, also score the box over the middle of it before you trust a number. Do it right after section 5, when the run over all items has turned active: `predict` that box on every item as a run of its own, with confidence 0, and read it in `compare`. Never `activate` it. Predicted first, it would turn active by itself, and with a high confidence be accepted as labels.
+
 ## 5. Label everything
 
 ```bash
@@ -94,6 +98,16 @@ ac label activate shelf own-v1
 ```
 
 The first run over the whole task turns active by itself while no run is active, after pilots too, and so does a cascade. A run that is already active is never replaced: the output prints the `activate` command, or pass `--activate`.
+
+### When a detector draws and a model judges
+
+A detector told in words finds the thing but often draws a part, a neighbour or the whole room, and Claude judges boxes better than it draws them. So let the detector draw several and Claude choose:
+
+1. Run the detector with a low limit and keep near doubles (overlap up to 0.85), so that the right way to draw the thing is among them. Check on a few pictures that the words find the thing: a detector takes any word, nonsense too, and then finds little or nothing. So never give its empty list a confidence at or above the task's threshold, because that is accepted without review.
+2. Draw at most nine numbered boxes on a copy of each picture and `add` the copies to a second task with two fields: `right` (`multi`, options `1` to `9`: for each thing the one box that holds it whole and little else; with several kinds, print the kind beside the number and ask for it too) and `all_boxed` (`boolean`: every thing has a right box). Label it with `sonnet`, `--per 1`.
+3. Turn the answers into a predictions file for the first task: the chosen boxes with the judge's confidence, and a confidence of 0 where `all_boxed` is not yes, where it names a number that is not on the picture, and where two chosen boxes overlap by half, so that the user draws there. Keep an answer without any box under the threshold too: in the trial below the judge twice missed a thing that was there. `predict` it as a new run.
+
+In one trial on 23 photos of large machines the detector's surest box was good (overlap 0.7) for 12. The judge settled 11 and left 12 to the user; all 11 were right, but they show 9 machines in one room, which proves no more than 66 %. So have the user answer a blind sample (section 4) before you trust it with the rest.
 
 ## 6. Review
 
@@ -132,7 +146,8 @@ ac label export shelf --format metadata --out dataset/shelf
 `metadata` (Hugging Face image folder) holds every field and alone keeps lines; `classes` needs a boolean or choice field; `yolo` and `coco` need a box or polygon field. Only items with every field settled go in; report the `left out` line.
 
 - Frames of one drive or minute in both train and test make the test meaningless: `--group-by <meta key>`, plus `--block-minutes` for a time. A few long blocks can leave val or test empty (the export says so): use shorter blocks or another `--split`.
-- Re-exporting with the same `--split`, `--seed` and grouping moves no old item, so the test split stays stable.
+- With few places, homes, devices or drives, name the one kept for the exam, because a split by hash can leave test empty: `--group-by <meta key> --hold-out <value>` (repeatable, not with `--block-minutes`). Exactly those items are test; the rest share train and val as `--split` says, and blind sample items among them go to val, where a training picks its best epoch: trust the test split then, not `compare`.
+- Re-exporting with the same `--split`, `--seed`, grouping and held-out values moves no old item, so the test split stays stable.
 - `--only-human` drops what the model was trusted with.
 - Blind sample items never go into train (`heldOut` in the output), because the next model is measured on them. With few items that can empty train: add items, or pass `--train-on-sample` and measure the next model in a new task with new pictures.
 - `metadata` spells lists, shapes, `_source`, `_confidence` and `_meta` as JSON text; `dataset.json` names them in `jsonColumns`.
@@ -143,7 +158,7 @@ ac label export shelf --format metadata --out dataset/shelf
 
 ## 9. Next round
 
-Train, `predict` with the new model as a new run, `compare` on the same sample, `activate`: the queue then holds only what the new model is unsure about. The comparison is fair only for a model that never trained on the sample; when the export warned that sample items share a group with training items, go by its result on the test split. New pictures: `add` and label them with the active run. To measure on them, use a new task: `init` with the same draft under another id, and `sample` before the first review. The page's "Model differed" list shows where the guide is unclear or the user slipped; its count appears once the sample is answered.
+Train (`ac:vision-model` says what first and how to prove it), `predict` with the new model as a new run, `compare` on the same sample, `activate`: the queue then holds only what the new model is unsure about. The comparison is fair only for a model that never trained on the sample; when the export warned that sample items share a group with training items, go by its result on the test split. New pictures: `add` and label them with the active run. To measure on them, use a new task: `init` with the same draft under another id, and `sample` before the first review. The page's "Model differed" list shows where the guide is unclear or the user slipped; its count appears once the sample is answered.
 
 ## Known limits
 

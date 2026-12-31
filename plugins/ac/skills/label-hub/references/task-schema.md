@@ -41,10 +41,11 @@ Each field:
 | `unit` | string | shown to the model for a `number` |
 | `min`, `max` | numbers | `min` must not exceed `max`; they bound a `number` |
 | `tolerance` | number | 0 or more. `number`: how far a prediction may be and still count as right (default 0, exact). `line`: share of the picture diagonal (default 0.02) |
+| `overlap` | number | above 0 up to 1 (default 0.5). `box` and `polygon`: the overlap (IoU) from which a predicted shape counts as the true one |
 | `image` | string | one of `images`; a shape field must name one when there are several, else it gets the only one |
 | `threshold` | number | 0..1, overrides the task's |
 
-Right on the blind sample means: same value (`boolean`, `choice`), same set (`multi`), within tolerance (`number`, `line`), or shapes paired one to one by label at an overlap (IoU) of 0.5 or more (`box`, `polygon`).
+Right on the blind sample means: same value (`boolean`, `choice`), same set (`multi`), within tolerance (`number`, `line`), or shapes paired one to one by label at an overlap (IoU) of the field's `overlap` or more (`box`, `polygon`).
 
 ## Items file
 
@@ -145,7 +146,7 @@ Edit your draft and run `init` again. It refuses, writing nothing, when the chan
 - removing an option a human answer used, superseded answers included;
 - a `min` or `max` that excludes a human answer.
 
-Everything else may change: title, guide, language, labels, unit, tolerance, thresholds, target, new fields and new options. A stored prediction that the new options or range no longer admit counts as unlabelled. A threshold set with `ac label threshold` beats the one in the file. A run does not ask again about items it already predicted, so after adding a field or changing the guide label with a new `--run` name.
+Everything else may change: title, guide, language, labels, unit, tolerance, overlap, thresholds, target, new fields and new options. A stored prediction that the new options or range no longer admit counts as unlabelled. A threshold set with `ac label threshold` beats the one in the file. A run does not ask again about items it already predicted, so after adding a field or changing the guide label with a new `--run` name.
 
 ## Writing the guide
 
