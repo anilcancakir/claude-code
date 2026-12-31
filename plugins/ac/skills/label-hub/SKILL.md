@@ -63,7 +63,7 @@ ac label compare shelf
 
 Once the sample is answered, take the cheapest run whose `weakest field` has a lower bound that reaches the target (`sample accuracy` pools the fields and hides a bad one; `*` marks a run that lacks answers another run gave: finish it before you choose it, its place in the table is not comparable); overlapping intervals are no proof of a difference. The sample picks and measures the model, so the winner's number is slightly flattering. Tell the user the choice, projected cost (a pilot prints it) and time (`s/100` divided by `--parallel`) before the rest.
 
-Where one large thing fills the picture, also score the box over the middle of it before you trust a number: once the sample is answered and the run you chose is active, `predict` that box on every item as a run of its own, with confidence 0, and read it in `compare`. Never `activate` it. Predicted first, it would turn active by itself, and with a high confidence be accepted as labels.
+Where one large thing fills the picture, also score the box over the middle of it before you trust a number. Do it right after section 5, when the run over all items has turned active: `predict` that box on every item as a run of its own, with confidence 0, and read it in `compare`. Never `activate` it. Predicted first, it would turn active by itself, and with a high confidence be accepted as labels.
 
 ## 5. Label everything
 
