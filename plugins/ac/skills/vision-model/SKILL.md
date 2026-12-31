@@ -40,9 +40,9 @@ Run at least two different ways on the same pictures, the cheap one included, an
 python3 ${CLAUDE_SKILL_DIR}/scripts/score.py rows.jsonl
 ```
 
-A row is `{"arm": "sonnet", "thing": "leg-press", "right": true}`. It prints the share right for each arm, averaged over things, with a 95 % interval. Overlapping intervals neither prove a difference nor rule one out; compare the arms thing by thing. All right on few things is weak proof: 20 of 20 shows at least 83 %, and a 90 % mark needs 35.
+A row is `{"arm": "sonnet", "thing": "leg-press", "right": true}`. It prints the share right for each arm, averaged over things, with a 95 % interval. Overlapping intervals neither prove a difference nor rule one out; compare the arms thing by thing. All right on few things is weak proof: 20 of 20 shows at least 83 %, and a 90 % mark needs 36.
 
-Reference result, 2026-12-31, 28 photos of 20 gym objects in one gym, 55 kinds, right kind among the first three, nothing trained:
+Reference result, 2026-12-31, 28 photos that show the whole thing, of 20 gym objects in one gym, 55 kinds, right kind among the first three, nothing trained:
 
 | Way | Right | Right kind removed: says "none of these" | USD a photo |
 |---|---|---|---|
@@ -51,7 +51,7 @@ Reference result, 2026-12-31, 28 photos of 20 gym objects in one gym, 55 kinds, 
 | Sonnet 5.6 | 20 of 20, so at least 83 % | 88 % | 0.012 |
 
 - Picture and text together kept the right kind among the first 20 on every whole photo, but on only 14 to 15 of 20 close-ups: shorten the list only for photos that show the whole thing.
-- Ask for a field `enough_view`. Sonnet set it to false on all 9 close-ups it got wrong, and on 3 of the 11 it got right. It can start the "step back" guidance.
+- Ask for a field `enough_view`. On 20 close-ups, which the table leaves out, Sonnet named 11 right; it set the field to false on all 9 it got wrong, and on 3 of the 11. It can start the "step back" guidance.
 - Do not trust the stated confidence: 0.8 stood beside wrong answers. Let the person confirm the name.
 
 Finding the machine in the same photos (23 whole machines, box right at IoU 0.7, the best box chosen with the truth known): YOLOE-26 with the words "gym equipment" l 18, m 11, s 7, n 1; picked by a rule without the truth, l has 11; "always the middle 70 % of the picture" 5 (but 20 at IoU 0.5, so 0.5 proves nothing there). A detector tuned on household things found none, it boxed parts. Apple's subject mask was clean on about 9 of 28. So the large open detector proposes boxes and a judge (Claude or the user) has to choose; its phone sizes do not replace training.

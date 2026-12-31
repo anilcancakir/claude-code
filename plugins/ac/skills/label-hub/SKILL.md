@@ -25,7 +25,7 @@ The CLI is `node "${CLAUDE_PLUGIN_ROOT}/cli/ac.js" label`, written `ac label` be
 
 Look at 10 to 20 pictures, then agree on the fields, options and guide: what counts as yes, border cases, when "unsure" is right. The guide is the model's prompt and the user's instructions, so ambiguity costs twice. Fields that need different pictures or attention are separate tasks.
 
-For a `box` field where one large thing fills the picture, set `overlap` to 0.7, because a box drawn blindly over the middle of the picture often reaches the default 0.5. Score such a trivial answer before trusting a number: `predict` that box on every item as its own run and read it in `compare`.
+For a `box` field where one large thing fills the picture, set `overlap` to 0.7, because a box drawn blindly over the middle of the picture often reaches the default 0.5. Such a trivial answer is scored in section 4.
 
 Read `${CLAUDE_SKILL_DIR}/references/task-schema.md` before writing a task, items, predictions or answers file. Keep the task draft outside `.ac/`; `init` on it again applies edits.
 
@@ -62,6 +62,8 @@ ac label compare shelf
 ```
 
 Once the sample is answered, take the cheapest run whose `weakest field` has a lower bound that reaches the target (`sample accuracy` pools the fields and hides a bad one; `*` marks a run that lacks answers another run gave: finish it before you choose it, its place in the table is not comparable); overlapping intervals are no proof of a difference. The sample picks and measures the model, so the winner's number is slightly flattering. Tell the user the choice, projected cost (a pilot prints it) and time (`s/100` divided by `--parallel`) before the rest.
+
+Where one large thing fills the picture, also score the box over the middle of it before you trust a number: once the sample is answered and the run you chose is active, `predict` that box on every item as a run of its own, with confidence 0, and read it in `compare`. Never `activate` it. Predicted first, it would turn active by itself, and with a high confidence be accepted as labels.
 
 ## 5. Label everything
 
@@ -101,7 +103,7 @@ The first run over the whole task turns active by itself while no run is active,
 
 A detector told in words finds the thing but often draws a part, a neighbour or the whole room, and Claude judges boxes better than it draws them. So let the detector draw several and Claude choose:
 
-1. Run the detector with a low limit and keep near doubles (overlap up to 0.85), so that the right way to draw the thing is among them. Check on a few pictures that the words find the thing: a detector takes any word, nonsense too, and then finds little or nothing. So never give its empty list a confidence above the task's threshold, because that is accepted without review.
+1. Run the detector with a low limit and keep near doubles (overlap up to 0.85), so that the right way to draw the thing is among them. Check on a few pictures that the words find the thing: a detector takes any word, nonsense too, and then finds little or nothing. So never give its empty list a confidence at or above the task's threshold, because that is accepted without review.
 2. Draw at most nine numbered boxes on a copy of each picture and `add` the copies to a second task with two fields: `right` (`multi`, options `1` to `9`: for each thing the one box that holds it whole and little else; with several kinds, print the kind beside the number and ask for it too) and `all_boxed` (`boolean`: every thing has a right box). Label it with `sonnet`, `--per 1`.
 3. Turn the answers into a predictions file for the first task: the chosen boxes with the judge's confidence, and a confidence of 0 where `all_boxed` is not yes, where it names a number that is not on the picture, and where two chosen boxes overlap by half, so that the user draws there. Keep an answer without any box under the threshold too: in the trial below the judge twice missed a thing that was there. `predict` it as a new run.
 
