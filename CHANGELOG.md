@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.68.1] - 2027-01-02
+
+### Changed
+
+- The Kiro port follows `ac` 0.68.0 and is checked on kiro-cli 3.14.0. `ac-flow` writes its plan before the research and keeps every request in it in your words, has `ac-oracle` read a large plan before anything is built, works past six slices in stages instead of asking, and also answers "plan this". The agents join several searches and reads in one command, because Kiro bills every call, and pass all test files to one test command.
+- `kiro/install.sh` puts `ac-text` on the PATH beside `ac-replace`, sets Sonnet 5.6 to medium effort and no longer copies the `claude-cloud` skill, which only Claude Code can use.
+- The Kiro agents can be started without a user present, for example by Claude Code as a background worker: `ac-main` then takes its recommended option instead of asking and lists what it assumed, and `ac-worker` also takes a brief shorter than its six sections. Workers no longer `git stash` in a checkout they may share.
+
+### Fixed
+
+- `kiro/install.sh` leaves a file it did not write alone. A skill of your own in `~/.kiro/skills` was overwritten when a Claude Code skill had the same name.
+
 ## [0.68.0] - 2027-01-01
 
 ### Added
