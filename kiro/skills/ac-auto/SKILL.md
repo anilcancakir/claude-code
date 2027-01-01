@@ -21,7 +21,7 @@ These hold until the marker is deleted, including after Kiro summarises the conv
 
 ## 1. Freeze the work
 
-1. Find the plan. An ac-flow run in progress: its `.ac/flow/<slug>/plan.md`. Otherwise write `.ac/flow/<YYYY-MM-DD>-<short-slug>/plan.md` in the workspace root now (the date from `date +%F` in the shell, not typed): the success check on one line, then one row per item the user asked for (all of them: "F18, F19, F20", "the rest of the list") with a `Done when` that is a command or an observable state, and a `Status` column. Done means what the user asked, verified; you do not shrink the list to what is easy.
+1. Find the plan. An ac-flow run in progress: its `.ac/flow/<slug>/plan.md`. Otherwise write `.ac/flow/<YYYY-MM-DD>-<short-slug>/plan.md` in the workspace root now (the date from `date +%F` in the shell, not typed): the success check on one line, a `## Requests` section with each thing the user asked for in their own words, then one row per item the user asked for (all of them: "F18, F19, F20", "the rest of the list") with a `Done when` that is a command or an observable state, and a `Status` column. Done means what the user asked, verified; you do not shrink the list to what is easy.
 2. Add `## Away decisions` and `## Blocked` sections to the plan.
 3. Write the marker in the same response as the plan, from the workspace root (the directory Kiro runs in, never a worktree), filling in the plan path and the outward actions the user named (`"push"`, `"pr"`, `"merge"`, `"release"`, `"deploy"`, or none):
 
@@ -46,7 +46,7 @@ For each open row, in dependency order, independent rows in parallel through ac-
 
 When no row is open (each is `done` or `blocked`), and in the same response:
 
-- `ac-oracle`, one review: the plan path, and the request to check every `done` row's `Done when` against the repository as it is now (run the commands, open the files), reporting each row as met or not met with its evidence. This is separate from the per-item reviews, which looked at one diff each.
+- `ac-oracle`, one review: the plan path, and the request to check every `done` row's `Done when` against the repository as it is now (run the commands, open the files), reporting each row as met or not met with its evidence, and every entry of `## Requests` no row answers. This is separate from the per-item reviews, which looked at one diff each.
 - `skill::ac-qa` over the whole run's user-visible changes, unless every item already had its QA pass.
 
 A row found not met gets one fix attempt and is re-checked by you; still not met, it is reported as a gap. Do not loop past that. Then add two lines to the plan: `Final review: <rows met>/<rows>, <gaps or none>` and `QA: <status> <path of the run's .ac/qa/runs/<run id>/result.txt>`, or `QA: skipped: <why>` when nothing user-visible changed (a CLI's output is user-visible; trying it by hand is verification, not QA). A hook refuses to delete the marker until both lines are there and the named `result.txt` exists.

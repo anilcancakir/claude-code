@@ -50,8 +50,12 @@ def write(rel, text):
     if outside(path) or os.path.islink(path):
         print("skip (symlink, left as is)", path)
         return
+    same = os.path.exists(path) and open(path).read() == text
+    if os.path.exists(path) and not same and rel not in previous:
+        print("skip (not written by this script, left as is)", path)
+        return
     written.append(rel)
-    if os.path.exists(path) and open(path).read() == text:
+    if same:
         return
     print("write", path)
     if not dry:
@@ -95,8 +99,12 @@ for name in sorted(os.listdir(os.path.join(src, "skills"))):
 # references and scripts load from there, `name` added when missing and `when_to_use` folded into the
 # description (Kiro requires name and description and ignores when_to_use).
 # The plugin's prompt-writer rides along as ac-prompt-writer: the ac media tools point at it for their Gemini
-# prompt guidance. kiro-agents drives Kiro from Claude Code, so a Kiro agent has no use for it.
-CLAUDE_CODE_ONLY = {"kiro-agents"}
+# prompt guidance. kiro-agents drives Kiro from Claude Code and claude-cloud drives Claude Code cloud sessions,
+# so a Kiro agent has no use for them.
+CLAUDE_CODE_ONLY = {
+    "kiro-agents",
+    "claude-cloud",
+}
 skills_dir = os.path.join(claude, "skills")
 copied = [
     (name, os.path.join(skills_dir, name))
@@ -167,23 +175,28 @@ write("hooks/ac.json", json.dumps({
     ],
 }, indent=2) + "\n")
 
-# 6b. ac-replace on PATH, so agents call it by name as Claude Code's do. A wrapper, not a symlink: the plugin's
-# script finds replace.js relative to its own path. Rewritten when missing, a symlink, or ours; another file stays.
-bin_path = os.path.expanduser("~/.local/bin/ac-replace")
-wrapper = (
-    "#!/bin/sh\n# Written by kiro/install.sh: exact SEARCH/REPLACE edits from stdin (ac-replace --help).\n"
-    f"exec {json.dumps(node)} {json.dumps(os.path.join(ac_root, 'cli', 'replace.js'))} replace \"$@\"\n"
-)
-current = None if os.path.islink(bin_path) or not os.path.exists(bin_path) else open(bin_path, errors="replace").read()
-ours = current is None or "Written by kiro/install.sh" in current
-if ours and current != wrapper:
-    print("write", bin_path)
-    if not dry:
-        os.makedirs(os.path.dirname(bin_path), exist_ok=True)
-        if os.path.islink(bin_path):
-            os.remove(bin_path)
-        open(bin_path, "w").write(wrapper)
-        os.chmod(bin_path, 0o755)
+# 6b. ac-replace and ac-text on PATH, so agents call them by name as Claude Code's do. Wrappers, not symlinks:
+# the plugin's scripts find their bundle relative to their own path. Rewritten when missing, a symlink, or ours;
+# another file stays.
+for command, bundle, subcommand, purpose in (
+    ("ac-replace", "replace.js", "replace", "exact SEARCH/REPLACE edits from stdin"),
+    ("ac-text", "ac.js", "text", "visible text of HTML pages and PDFs"),
+):
+    bin_path = os.path.expanduser(f"~/.local/bin/{command}")
+    wrapper = (
+        f"#!/bin/sh\n# Written by kiro/install.sh: {purpose} ({command} --help).\n"
+        f"exec {json.dumps(node)} {json.dumps(os.path.join(ac_root, 'cli', bundle))} {subcommand} \"$@\"\n"
+    )
+    current = None if os.path.islink(bin_path) or not os.path.exists(bin_path) else open(bin_path, errors="replace").read()
+    ours = current is None or "Written by kiro/install.sh" in current
+    if ours and current != wrapper:
+        print("write", bin_path)
+        if not dry:
+            os.makedirs(os.path.dirname(bin_path), exist_ok=True)
+            if os.path.islink(bin_path):
+                os.remove(bin_path)
+            open(bin_path, "w").write(wrapper)
+            os.chmod(bin_path, 0o755)
 
 # 7. Remove what the previous run wrote and this one did not (every write() above has run by now): only those
 # files and links, then a skill directory once nothing else is left in it.
@@ -228,6 +241,7 @@ wanted = {
     # cost 16% more credits for the same answer.
     "chat.modelDefaults": {
         **cli.get("chat.modelDefaults", {}),
+        "claude-sonnet-5.6": {"output_config": {"effort": "medium"}},
         "claude-sonnet-5.5": {"output_config": {"effort": "medium"}},
         "claude-opus-5.5": {"output_config": {"effort": "high"}},
         "claude-haiku-5.5": {"output_config": {"effort": "medium"}},

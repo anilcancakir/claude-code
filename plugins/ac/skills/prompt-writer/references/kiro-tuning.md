@@ -1,4 +1,4 @@
-# Kiro Prompts (kiro-cli 3.10.1, auto model)
+# Kiro Prompts (kiro-cli 3.14.0, auto model)
 
 What a model running inside Kiro already receives, and how to write an agent body, steering file, skill or `invoke_sub_agent` brief on top of it. Read this for any prompt that will run in Kiro CLI, including the `kiro/` port of the ac setup. Rules that hold for every Claude model (effort, prefill, XML tags) stay in `claude-models.md`; this file wins where Kiro differs.
 
@@ -14,7 +14,7 @@ What a model running inside Kiro already receives, and how to write an agent bod
 
 ## Sources and confidence
 
-Captured 2026-12-21 against kiro-cli 3.10.1 (runtime `3.10.1-4ba5d0162f6da858`):
+Captured 2026-12-21 against kiro-cli 3.10.1 (runtime `3.10.1-4ba5d0162f6da858`). Checked again 2027-01-02 on 3.14.0: the head's opening, its `Security, trust and safety` section and its `Work guidelines` came back word for word as below; the rest was not probed again. Global hooks (`~/.kiro/hooks`) also run on a custom subagent's tool calls there, while hooks in the main agent's own file do not (Kiro docs, since 3.14.0).
 
 - **Bundle**: the engine at `~/Library/Application Support/kiro-cli/runtime/<ver>/kas/node_modules/@kiro/agent/dist/server/acp-server.js`. `composeSystemPrompt` (`pH`) appends memory, steering, repositories, knowledge bases and the hook channel to a base prompt; the default agent's profile is the `default-v2` template (frontmatter plus a Mustache body).
 - **Session records**: each session's first record, `payload.type == "session_start"` in `~/.kiro/sessions/<hash>/sess_<id>/messages.jsonl`, holds the client-composed system text in `content`, its parts in `composition`, and the steering documents of `## Included Rules` separately in `steeringDocuments`. Read it with `jq -r 'select(.payload.type=="session_start") | .payload.content' messages.jsonl` (swap `content` for `steeringDocuments` to see the rules).

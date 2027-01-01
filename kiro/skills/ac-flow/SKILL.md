@@ -1,26 +1,41 @@
 ---
 name: "ac-flow"
-description: "Run a medium or large request on the main thread: parallel research, user decisions, build in slices, one ac-oracle review. Use before building anything that touches several files, an unfamiliar area or an open behaviour choice; not for a one-file change."
+description: "Plan and build a medium or large request on the main thread: parallel research, user decisions, build in slices, one ac-oracle review. Use before building anything that touches several files, an unfamiliar area or an open behaviour choice, and when the user says to plan something; not for a one-file change."
 ---
 
 # ac-flow
 
-The default build flow for M and L work. You stay on the main thread: research runs on cheap subagents, the user settles what only they can, you build (L: through workers), and one `ac-oracle` reviews the result. A short plan file carries the run across a summarisation.
+The default flow for M and L work and for a request to plan. You stay on the main thread: you note what the user asked, research runs on cheap subagents, the user settles what only they can, you build (L: through workers), and one `ac-oracle` reviews the result. A short plan file carries the run across a summarisation.
 
 ## Standing rules
 
+- The user's requests are written down, not remembered: `## Requests` in the plan holds each thing they asked for, numbered, in their own words. A message that arrives mid-run adds its line before you act on it. An entry leaves the list only as done, or as left out with the reason, and the report answers every one.
 - Sizes are the ac-main S, M and L. When research changes the picture, resize and say so in one line.
 - Spend: research on `ac-explore` (this repository, Haiku) and `ac-librarian` (outside it, auto), building on `ac-worker-quick` (Haiku) and `ac-worker` (auto), review on `ac-oracle` (auto). Kiro's built-in general agents inherit the session model; do not use them for these jobs.
 - One response per fan-out: every independent `invoke_sub_agent` of a phase goes in the same response, so they run in parallel. Each prompt covers one angle.
 - Subagents run as background jobs. After a fan-out, do what does not depend on them, then end the turn with one line naming what runs; each job notification starts your next turn, where you continue at the phase the plan file shows. That is the only turn end inside a run besides an `ask` and the phase 7 report.
 - The run is the whole request. When a slice or PR lands, start the next ready one in the same turn; a turn that ends on "next is slice X" or on part of the work leaves the user to say "devam" for nothing.
 - A subagent report is a claim: open what it cites before it changes a decision.
-- The phase 6 reviews (one per PR or merge when the work lands in several) are the only reviews, plus ac-auto's final check in away mode. Do not spawn another agent to re-check your own work. In away mode ac-auto's rules win over this skill's questions: take the recommended option instead of calling `ask`.
-- More than six slices, or work that will not finish in this sitting: stop before phase 4 and ask with `ask` whether to go on here or split the request.
+- The plan review of an L (phase 4) and the phase 6 reviews (one per PR or merge when the work lands in several) are the only reviews, plus ac-auto's final check in away mode. Do not spawn another agent to re-check your own work. In away mode ac-auto's rules win over this skill's questions: take the recommended option instead of calling `ask`.
+- Big work stays here. Past six slices, group the table into stages of at most six, each ending in something that works, and finish and verify one stage before the next. Say so in one line; do not ask whether to split it.
 
-## 1. Size and success check
+## 1. Size, success check and notes
 
 One line: "M: <what changes>; done when <checkable condition>". Phases 5 and 6 hold you to it.
+
+Then write `.ac/flow/<YYYY-MM-DD>-<short-slug>/plan.md` (the date from `date +%F`; the slug is fixed for the run) before the research, so a summarisation cannot lose what was asked. Keep it under about 60 lines (L: 120), and after Kiro summarises the conversation re-read it and continue in the phase it names, at the first row that is not `done`:
+
+```markdown
+# <title> (<M | L>)
+Done when: <the success check>
+Phase: <research | interview | plan | build | verify | review>
+
+## Requests
+1. "<the user's words>" -> <step or slice numbers, or "left out: <reason>">
+
+## Decisions
+- <decision>: <value> (<user | default | file:line or URL that settles it>)
+```
 
 ## 2. Research (M and L)
 
@@ -44,9 +59,13 @@ Answer from the code and the research first; ask only a preference, a priority, 
 - L: walk the decisions that shape the result in rounds, each round one `ask` call of up to four questions, until each has an answer or an accepted default; record the defaults you assumed.
 - Each option carries the concrete artifact, your recommendation first, in the user's language. A decision that blocks nothing: take your recommendation and say so.
 
-## 4. Build
+## 4. Plan and build
 
-Before the first edit, write `.ac/flow/<YYYY-MM-DD>-<short-slug>/plan.md` (the slug is fixed for the run): the success check, one line per decision or assumed default, then the steps (M) or the slice table (L) with a Status column (`open`, `running`, `done`, `blocked`). Update a row as it changes and keep the file under about 60 lines. After Kiro summarises the conversation, re-read this file and continue at the first row that is not `done`.
+Before the first edit, add the steps (M) or the slice table (L) to the plan, with a Status column (`open`, `running`, `done`, `blocked`), and update a row as it changes.
+
+- Before a step renames, removes or changes something other code uses, search its other uses and put every hit in a step. That is what plans miss most.
+- L: `ac-oracle` reads the plan once before anything is built. Its prompt starts with the words `PLAN REVIEW`, by which the Stop hook tells it from the review of the finished work, then the plan's absolute path and: "Check this plan against the code: does each request have a slice, what else uses the code a slice changes, can a worker start from the row, do slices that run together share files, can each `Done when` fail." Fix what it confirms, then build. It does not replace the phase 6 review.
+- The user asked only for a plan: show the table and the decisions, and ask with `ask` whether to build it now or change something. A request that also asks for the work goes on without asking.
 
 M: implement it yourself, in an order that keeps each step verifiable.
 
@@ -56,7 +75,7 @@ L: show the slice table in your reply too, and mark rows as they land.
 |---|------|-------|-------|--------|-----------|--------|
 
 - Slices that run together touch disjoint files; two slices on one file are one slice, or run in order.
-- Worker: `ac-worker-quick` for one mechanical file whose edit is fully stated, `ac-worker` for the rest. Do the cross-module or design-heavy slices yourself.
+- Worker: `ac-worker-quick` for one mechanical file whose edit is fully stated, `ac-worker` for the rest. Do a slice yourself when it decides what state is left after a failure or under concurrency, security or money, or an API shape or cause that is still open; the number of files or layers is no reason.
 - Send each ready wave (dependencies met, files disjoint), at most three workers in one response, each with the six-section briefing below. A worker reads only its briefing, so fill every section.
 - After a wave: compare `git diff --stat` with the slice file lists; a hunk no worker claimed is yours to fix or revert. Then run the per-file checks and related tests of the touched files once for the wave, never the full suite here.
 - Fix a worker's small mistakes yourself. Spawn again only for `[BRIEFING GAP]` (repair the briefing) or a tier mismatch (`ac-worker-quick` to `ac-worker`). A dependent slice goes to a fresh worker whose briefing says what the earlier slice produced.
@@ -96,4 +115,4 @@ Fix what they confirm and say which findings you left and why. Record each revie
 
 ## 7. Report
 
-Result first, in Turkish: what changed, what the review and QA found and what you did about it, the defaults you assumed, and what stayed unverified. Set the plan's rows to their final Status.
+Go through `## Requests` first: each one is done, with what shows it, or named as left out. Result first, in Turkish: what changed, what the review and QA found and what you did about it, the defaults you assumed, and what stayed unverified. Set the plan's rows to their final Status.
