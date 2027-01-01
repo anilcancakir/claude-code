@@ -22,6 +22,7 @@ MODELS="$(kiro-cli chat --list-models -f json)"
 
 DRY="$DRY" SRC="$SRC" AC_ROOT="$AC_ROOT" KIRO_HOME="$KIRO_HOME" CLAUDE_HOME="$CLAUDE_HOME" NODE="$NODE" \
   MODELS="$MODELS" python3 -I - <<'PY'
+import atexit
 import json
 import os
 import re
@@ -34,6 +35,18 @@ models = {m["model_id"] for m in json.loads(env["MODELS"])["models"]}
 manifest_path = os.path.join(kiro, "ac-light.json")
 previous = json.load(open(manifest_path))["paths"] if os.path.exists(manifest_path) else []
 written = []
+finished = False
+
+
+def save_manifest():
+    """A run that stops partway keeps the earlier paths too, or the next one would take its own files for foreign."""
+    paths = written if finished else [*previous, *written]
+    if paths and not dry:
+        os.makedirs(kiro, exist_ok=True)
+        json.dump({"paths": sorted(set(paths))}, open(manifest_path, "w"), indent=2)
+
+
+atexit.register(save_manifest)
 
 
 def tokens(text):
@@ -46,21 +59,22 @@ def outside(path):
 
 
 def write(rel, text):
+    """Returns False when the file at `rel` is not ours and stays as it is."""
     path = os.path.join(kiro, rel)
     if outside(path) or os.path.islink(path):
         print("skip (symlink, left as is)", path)
-        return
+        return False
     same = os.path.exists(path) and open(path).read() == text
     if os.path.exists(path) and not same and rel not in previous:
         print("skip (not written by this script, left as is)", path)
-        return
+        return False
     written.append(rel)
-    if same:
-        return
-    print("write", path)
-    if not dry:
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        open(path, "w").write(text)
+    if not same:
+        print("write", path)
+        if not dry:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            open(path, "w").write(text)
+    return True
 
 
 def link(rel, target):
@@ -142,7 +156,9 @@ for name, path in copied:
         .replace("${CLAUDE_SESSION_ID}", "$KIRO_SESSION_ID")
     )
     body = re.sub(r"\bac:([a-z])", r"ac-\1", body)
-    write(f"skills/{name}/SKILL.md", f"---\nname: {json.dumps(name)}\ndescription: {json.dumps(description, ensure_ascii=False)}\n---\n{body}")
+    head = f"---\nname: {json.dumps(name)}\ndescription: {json.dumps(description, ensure_ascii=False)}\n---\n"
+    if not write(f"skills/{name}/SKILL.md", head + body):
+        continue
     for entry in sorted(os.listdir(source)):
         if entry != "SKILL.md" and not entry.startswith(".") and ".bak" not in entry:
             link(f"skills/{name}/{entry}", os.path.join(source, entry))
@@ -285,7 +301,6 @@ if changed:
     if not dry:
         json.dump(cli, open(cli_path, "w"), indent=2)
 
-if not dry:
-    json.dump({"paths": sorted(written)}, open(manifest_path, "w"), indent=2)
+finished = True
 print(f"{len(written)} files in place under {kiro}")
 PY
