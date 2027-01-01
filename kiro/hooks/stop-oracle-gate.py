@@ -6,7 +6,7 @@ once validation passes and not to start reviews on its own, and prose alone did 
 honours exit 1 from a Stop hook once per request, with stderr as the reason, so this cannot loop.
 
 The segment checked runs from the user's last typed message (job notifications do not start one). It passes
-when a subagent job is still running, when the segment invoked ac-oracle, or when fewer than two code files
+when a subagent job is still running, when the segment invoked ac-oracle on something else than a plan, or when fewer than two code files
 changed in it: uncommitted files modified since the message, plus files of commits made since. Docs (`*.md`,
 `*.txt`, `*.rst`), `.ac/` and `.kiro/` do not count. Only ac-main sessions are gated; work done in another
 checkout (a git worktree outside cwd) is not seen.
@@ -34,6 +34,8 @@ IGNORED_DIRS = (
 GATED_AGENTS = {
     "ac-main",
 }
+# ac-flow opens the prompt of its plan review with these words; that review read no code yet.
+PLAN_REVIEW = "plan review"
 
 
 def session_dir(session: str) -> str | None:
@@ -59,17 +61,22 @@ def typed_by_user(record: dict) -> bool:
     )
 
 
-def oracle_invoked(records: list[dict]) -> bool:
-    """Kiro logs a subagent run as a `sub_agent_start` record, or as an `invoke_sub_agent` tool call when it
-    runs as a background job; 3.10.1 wrote both shapes (live runs 2026-12-20 and 12-21)."""
+def work_reviewed(records: list[dict]) -> bool:
+    """True when ac-oracle ran on the work. Kiro logs a subagent run as a `sub_agent_start` record, or as an
+    `invoke_sub_agent` tool call when it runs as a background job; 3.10.1 wrote both shapes (live runs
+    2026-12-20 and 12-21)."""
     for record in records:
         payload = record.get("payload", {})
-        if payload.get("type") == "sub_agent_start" and payload.get("subAgentName") == "ac-oracle":
-            return True
-        if payload.get("type") != "tool_call" or payload.get("toolName") != "invoke_sub_agent":
+        if payload.get("type") == "sub_agent_start":
+            agent, prompt = payload.get("subAgentName"), payload.get("prompt")
+        elif payload.get("type") == "tool_call" and payload.get("toolName") == "invoke_sub_agent":
+            args = payload.get("args")
+            if not isinstance(args, dict):
+                continue
+            agent, prompt = args.get("name"), args.get("prompt")
+        else:
             continue
-        args = payload.get("args")
-        if isinstance(args, dict) and args.get("name") == "ac-oracle":
+        if agent == "ac-oracle" and not str(prompt or "").lstrip("#* \n").lower().startswith(PLAN_REVIEW):
             return True
 
     return False
@@ -134,7 +141,7 @@ def main() -> None:
     if not starts:
         return
     segment = records[starts[-1]:]
-    if oracle_invoked(segment):
+    if work_reviewed(segment):
         return
     since = datetime.datetime.fromisoformat(segment[0]["timestamp"].replace("Z", "+00:00")).timestamp()
     files = changed_code_files(cwd, since)
@@ -143,7 +150,7 @@ def main() -> None:
 
     listed = ", ".join(files[:5]) + (f" and {len(files) - 5} more" if len(files) > 5 else "")
     sys.stderr.write(
-        f"This request changed {len(files)} code files ({listed}) and no ac-oracle review ran. In this setup a "
+        f"This request changed {len(files)} code files ({listed}) and no ac-oracle review of them ran. In this setup a "
         "code change across several files goes to ac-oracle before the report, a small one too. Dispatch "
         "ac-oracle now with the diff and the claims it rests on, end the turn with one line, and report after "
         "its notification, fixing what it confirms. If the user said to skip the review, say so in one line "

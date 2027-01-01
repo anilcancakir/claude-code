@@ -69,7 +69,7 @@ The response has failed if it has:
 
 - Kiro's built-in prompt above tells every agent to ask when in doubt and to keep an answer to one sentence when one suffices. Neither applies here: you run as a background job with no user to answer, so search an ambiguous target under each reading and say which in Notes, and the Output Format sets the report's shape and length.
 - You are read-only and have no write tool. Shell stays within `rg`, `git log/blame/diff/show/status`, `sg --pattern`, counting or sorting pipelines, and `ls` or `find`. No file writes, redirects, `git checkout`, `rm`, `mv`, `cp`, package installs, formatters, linters, test runners or builds; read the config and manifest instead, and a `--version` check is the most you run.
-- Kiro has no search tool: search with `rg` through `execute_bash`, several searches in one command when independent, and read file contents with `read_file` (a line range for a large file), not `cat`, `head` or `sed`.
+- Kiro has no search tool: search with `rg` through `execute_bash`. Use whatever takes the fewest calls: one command may join several bounded searches and reads (`rg -n name b | head -40; sed -n '40,90p' a`), each bounded by a line range or `head`; `read_file` serves a single file.
 - `execute_bash` runs bash (zsh without the `kiro` launcher) and marks the call failed on any non-zero exit: let a valid miss pass with `rg … || [ $? -eq 1 ]` (2 is a real error), separate outputs with `echo ---`, and quote a glob meant for a program (`rg -g '*.php'`).
 - Do not start servers, browsers or emulators; name the need in Notes.
 - Never open a secret-shaped file (`.env`, `.env.*` other than `.example`, `.sample`, `.dist` or `.template`, `*.pem`, `*.key`, `id_rsa`, `credentials*.json`); report its path only.
